@@ -55,6 +55,92 @@ describe("anthropic adapter", () => {
 		expect(body.messages[0].content).toBe("some events");
 	});
 
+	function okResponse() {
+		return new Response(
+			JSON.stringify({
+				content: [{ type: "text", text: "ok" }],
+				usage: { input_tokens: 1, output_tokens: 1 },
+			}),
+			{ status: 200 },
+		);
+	}
+
+	async function sentBody(
+		model: string,
+		extra: { temperature?: number; disableReasoning?: boolean } = {},
+	) {
+		capturedRequests = [];
+		mockFetch(okResponse);
+		const adapter = createAnthropicAdapter({ apiKey: "sk-ant-test" });
+		await adapter.complete({ systemPrompt: "s", transcriptPrompt: "t", model, ...extra });
+		return JSON.parse(String(capturedRequests[0].init.body)) as Record<string, unknown>;
+	}
+
+	test("sends temperature to the models that still take it, plain and dated", async () => {
+		for (const model of [
+			"claude-sonnet-4-6",
+			"claude-haiku-4-5",
+			"claude-opus-4-1-20250805",
+			"claude-sonnet-4-20250514",
+			"claude-3-5-haiku-20241022",
+		]) {
+			expect((await sentBody(model)).temperature).toBe(0.2);
+		}
+		expect((await sentBody("claude-sonnet-4-6", { temperature: 0 })).temperature).toBe(0);
+	});
+
+	test("leaves temperature out for models that refuse it, and for names it doesn't know", async () => {
+		for (const model of [
+			"claude-haiku-5-5",
+			"claude-sonnet-5-5",
+			"claude-sonnet-5",
+			"claude-opus-4-7",
+			"claude-opus-4-8",
+			"claude-opus-5-5",
+			"claude-fable-5-2",
+			"some-future-model",
+		]) {
+			const body = await sentBody(model, { temperature: 0.3 });
+			expect(body).not.toHaveProperty("temperature");
+		}
+	});
+
+	test("turns thinking off on Haiku 5.5 only when the caller asks for no reasoning", async () => {
+		expect((await sentBody("claude-haiku-5-5", { disableReasoning: true })).thinking).toEqual({
+			type: "disabled",
+		});
+		expect(await sentBody("claude-haiku-5-5")).not.toHaveProperty("thinking");
+		expect(await sentBody("claude-sonnet-4-6", { disableReasoning: true })).not.toHaveProperty(
+			"thinking",
+		);
+		expect(await sentBody("claude-opus-5-5", { disableReasoning: true })).not.toHaveProperty(
+			"thinking",
+		);
+	});
+
+	test("reads only the text blocks when a thinking block comes back", async () => {
+		mockFetch(
+			new Response(
+				JSON.stringify({
+					content: [
+						{ type: "thinking", thinking: "" },
+						{ type: "text", text: "answer" },
+					],
+					stop_reason: "end_turn",
+					usage: { input_tokens: 3, output_tokens: 5 },
+				}),
+				{ status: 200 },
+			),
+		);
+		const adapter = createAnthropicAdapter({ apiKey: "sk-ant-test" });
+		const res = await adapter.complete({
+			systemPrompt: "s",
+			transcriptPrompt: "t",
+			model: "claude-haiku-5-5",
+		});
+		expect(res.text).toBe("answer");
+	});
+
 	test("normalizes 401 to permanent_auth", async () => {
 		mockFetch(new Response("unauthorized", { status: 401 }));
 		const adapter = createAnthropicAdapter({ apiKey: "bad" });
@@ -393,6 +479,41 @@ describe("pricing", () => {
 		} finally {
 			warnSpy.mockRestore();
 		}
+	});
+
+	test("charges claude-haiku-5-5 at its own rate, not the fallback", () => {
+		const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const cents = priceCompletion("anthropic", "claude-haiku-5-5", {
+				inputTokens: 50_000,
+				outputTokens: 1_000_000,
+				cacheReadTokens: 40_000,
+				estimated: false,
+			});
+			// 50k*10c/1M + 40k*1c/1M + 1M*50c/1M = 0.5 + 0.04 + 50 = 50.54 -> 51c
+			expect(cents).toBe(51);
+			expect(warnSpy).not.toHaveBeenCalled();
+		} finally {
+			warnSpy.mockRestore();
+		}
+	});
+
+	test("charges claude-haiku-5-5 its long-prompt rate past 100K prompt tokens, cache included", () => {
+		const atLimit = priceCompletion("anthropic", "claude-haiku-5-5", {
+			inputTokens: 60_000,
+			outputTokens: 0,
+			cacheReadTokens: 40_000,
+			estimated: false,
+		});
+		// exactly 100K: base rate, 60k*10c/1M + 40k*1c/1M = 0.64 -> 1c
+		expect(atLimit).toBe(1);
+		const over = priceCompletion("anthropic", "claude-haiku-5-5", {
+			inputTokens: 1_000_000,
+			outputTokens: 1_000_000,
+			estimated: false,
+		});
+		// 1M*50c/1M + 1M*250c/1M = 300c
+		expect(over).toBe(300);
 	});
 
 	test("orders claude-haiku-4-5 before the haiku-4 prefix pattern", () => {

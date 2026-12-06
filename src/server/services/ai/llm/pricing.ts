@@ -8,6 +8,11 @@ interface ModelRate {
 	outputPer1M: number;
 	/** cents per 1M cached-read tokens (Anthropic); falls back to input price */
 	cacheReadPer1M?: number;
+	/**
+	 * A higher rate for the whole call once the prompt (input, cache writes and cache reads)
+	 * is larger than `aboveTokens`.
+	 */
+	longPrompt?: { aboveTokens: number; rate: Omit<ModelRate, "longPrompt"> };
 }
 
 // Rates are approximate public-list prices as of early 2026. Keep them in
@@ -31,6 +36,20 @@ const MODEL_RATES: Array<{ match: RegExp; rate: ModelRate }> = [
 		// implementation time; overcounting is the safe failure mode here).
 		match: /^claude-fable-5/,
 		rate: { inputPer1M: 1500, outputPer1M: 7500, cacheReadPer1M: 150 },
+	},
+	{
+		// List price 2026-11: $0.10 / $0.50 per 1M up to a 100K-token prompt, $0.50 / $2.50 beyond.
+		// Cache reads are not on the list we had; 10% of input, as for the other Claude models.
+		match: /^claude-haiku-5-5/,
+		rate: {
+			inputPer1M: 10,
+			outputPer1M: 50,
+			cacheReadPer1M: 1,
+			longPrompt: {
+				aboveTokens: 100_000,
+				rate: { inputPer1M: 50, outputPer1M: 250, cacheReadPer1M: 5 },
+			},
+		},
 	},
 	{
 		// Must precede claude-haiku-4[^-]* below — see the ordering note above.
@@ -120,9 +139,14 @@ export function priceCompletion(kind: ProviderKind, model: string, usage: LlmUsa
 		warnedFallbackModels.add(model);
 		console.warn(JSON.stringify({ kind: "pricing_fallback_used", model }));
 	}
-	const rate = matched ?? FALLBACK_RATE;
-
+	const baseRate = matched ?? FALLBACK_RATE;
 	const cacheReadTokens = usage.cacheReadTokens ?? 0;
+	const promptTokens = usage.inputTokens + (usage.cacheWriteTokens ?? 0) + cacheReadTokens;
+	const rate =
+		baseRate.longPrompt && promptTokens > baseRate.longPrompt.aboveTokens
+			? baseRate.longPrompt.rate
+			: baseRate;
+
 	// Anthropic reports `input_tokens` WITHOUT the cached tokens (cache reads and cache creation are
 	// separate counters), so nothing is subtracted and cache creation is billed at 1.25x the input
 	// rate. OpenAI-style usage reports cached tokens INSIDE the prompt count, so they come off the
