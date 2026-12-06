@@ -36,6 +36,8 @@ COPY --chown=bun:bun --from=deps /app/node_modules ./node_modules
 COPY --chown=bun:bun --from=builder /app/dist ./dist
 COPY --chown=bun:bun --from=builder /app/src/server ./src/server
 COPY --chown=bun:bun --from=builder /app/src/shared ./src/shared
+# The server imports resolveHomeDir from src/supervisor/config.ts (update-check.ts).
+COPY --chown=bun:bun --from=builder /app/src/supervisor ./src/supervisor
 COPY --chown=bun:bun --from=builder /app/scripts ./scripts
 COPY --chown=bun:bun --from=builder /app/drizzle ./drizzle
 COPY --chown=bun:bun --from=builder /app/package.json ./
