@@ -16,6 +16,24 @@ const ANTHROPIC_STOP_REASONS = {
 	refusal: "refusal",
 } as const;
 
+/**
+ * Models that still take a sampling temperature on the 2023-06-01 API version: Claude 3.x and the
+ * Claude 4 releases up to 4.6, plain or as a dated snapshot. Newer models refuse it with a 400,
+ * either any non-default value (Haiku 5.5, Sonnet 5.5) or the field itself (Opus 4.7 and later,
+ * Sonnet 5, Fable), so for those, and for any name this doesn't recognise, it is left out.
+ */
+const TEMPERATURE_MODELS = /^claude-[23]|^claude-(?:opus|sonnet|haiku)-4(?:-[0-6])?(?:-\d{8})?$/;
+
+/**
+ * Haiku 5.x thinks by default and counts that toward max_tokens. It accepts `disabled` at its
+ * default effort (medium), so a caller that asked for no reasoning gets none.
+ */
+const DISABLEABLE_THINKING_MODELS = /^claude-haiku-5/;
+
+export function acceptsTemperature(model: string): boolean {
+	return TEMPERATURE_MODELS.test(model);
+}
+
 interface AnthropicRequestParams {
 	apiKey: string;
 	baseUrl?: string;
@@ -35,7 +53,10 @@ export function createAnthropicAdapter(params: AnthropicRequestParams): LlmAdapt
 			const body = {
 				model: request.model,
 				max_tokens: request.maxTokens ?? 1024,
-				temperature: request.temperature ?? 0.2,
+				...(acceptsTemperature(request.model) ? { temperature: request.temperature ?? 0.2 } : {}),
+				...(request.disableReasoning && DISABLEABLE_THINKING_MODELS.test(request.model)
+					? { thinking: { type: "disabled" } }
+					: {}),
 				system: [
 					{
 						type: "text",
