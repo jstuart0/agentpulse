@@ -32,6 +32,11 @@ if [ -z "\${HOME-}" ]; then
 fi
 BUN_BIN=${bun_q}
 INSTALL_DIR=${dir_q}
+# A server certificate saved by the installer's --ca-cert, for a server with a self-signed one.
+if [ -z "\${NODE_EXTRA_CA_CERTS-}" ] && [ -f "\$HOME/.agentpulse/server-ca.pem" ]; then
+  NODE_EXTRA_CA_CERTS="\$HOME/.agentpulse/server-ca.pem"
+  export NODE_EXTRA_CA_CERTS
+fi
 if [ "\${1-}" = update ]; then
   bundle="\$HOME/.agentpulse/updater/current/updater.js"
   if [ ! -f "\$bundle" ]; then

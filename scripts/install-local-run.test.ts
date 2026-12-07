@@ -263,6 +263,8 @@ type Opts = {
 	umask?: string;
 	uname?: "Linux" | "Darwin" | "FreeBSD";
 	arch?: string;
+	/** Leave out ~/dev, the folder a run with no terminal and no --trusted-root falls back to. */
+	noDevDir?: boolean;
 };
 type Result = {
 	code: number | null;
@@ -275,8 +277,14 @@ type Result = {
 	home: string;
 	tmp: string;
 };
+/** The homes go() made a ~/dev in. */
+const madeDev = new Set<string>();
 function go(bash: string, args: string[], o: Opts): Result {
 	const home = o.home ?? fresh("home");
+	if (!o.noDevDir && !existsSync(join(home, "dev"))) {
+		mkdirSync(join(home, "dev"));
+		madeDev.add(home);
+	}
 	const tmp = fresh("tmp");
 	const logFile = join(fresh("log"), "stub.log");
 	writeFileSync(logFile, "");
@@ -289,6 +297,8 @@ function go(bash: string, args: string[], o: Opts): Result {
 		AP_TEST_S: uname,
 		AP_TEST_M: o.arch ?? (uname === "Darwin" ? "arm64" : "x86_64"),
 		PYTHONDONTWRITEBYTECODE: "1",
+		// No terminal, whatever the test runner has: a question would otherwise wait on the developer's one.
+		AP_INSTALL_TTY_IN: join(tmp, "no-terminal"),
 		...o.env,
 	};
 	const bashPath = Bun.which(bash) ?? bash;
@@ -320,7 +330,11 @@ const q = (bash: string, value: string) => shellQuote(bash, value);
 /** The arguments a run that goes all the way needs: no hooks, no service manager. */
 const PLAIN = ["--skip-hooks", "--service", "none"];
 const BANNER = "AgentPulse Local Install";
-const list = (dir: string) => readdirSync(dir).sort();
+/** A directory's entries, without the ~/dev that go() made in a home (it isn't the installer's doing). */
+const list = (dir: string) =>
+	readdirSync(dir)
+		.filter((e) => !(e === "dev" && madeDev.has(dir)))
+		.sort();
 const modeOf = (p: string) => statSync(p).mode & 0o777;
 
 function plistJson(file: string): {
@@ -3493,6 +3507,304 @@ describe("the installer follows releases, never moves a checkout backwards, and 
 			});
 			expect(r.code).not.toBe(0);
 			expect(readFileSync(join(home, "elsewhere.json"), "utf-8")).toBe('{"hostName":"x"}\n');
+		});
+
+		describe("trusted folders (the supervisor refuses a root that holds ~/.agentpulse)", () => {
+			const URL = "https://agentpulse.example.invalid";
+			const env = () => ({ ...bunEnv(), AGENTPULSE_SUPERVISOR_ENROLLMENT_TOKEN: TOKEN });
+			const savedRoots = (home: string) =>
+				JSON.parse(readFileSync(join(home, ".agentpulse", "supervisor.json"), "utf-8"))
+					.trustedRoots as string[];
+			/** A terminal: the answers to read, one per line, and a file the questions are written to. */
+			const terminal = (answers: string[]) => {
+				const dir = fresh("tty");
+				writeFileSync(join(dir, "in"), answers.map((a) => `${a}\n`).join(""));
+				writeFileSync(join(dir, "out"), "");
+				return {
+					vars: { AP_INSTALL_TTY_IN: join(dir, "in"), AP_INSTALL_TTY_OUT: join(dir, "out") },
+					out: () => readFileSync(join(dir, "out"), "utf-8"),
+				};
+			};
+
+			once(
+				"with no terminal, no --trusted-root and no ~/dev: refused before anything is written",
+				(bash) => {
+					const r = go(bash, [...base, URL], { path: supPath(), env: env(), noDevDir: true });
+					expect(r.code).toBe(1);
+					expect(r.stderr).toContain("needs at least one folder it may start agents in");
+					expect(r.stderr).toContain("--trusted-root");
+					expect(existsSync(join(r.home, ".agentpulse", "supervisor.json"))).toBe(false);
+					expect(existsSync(join(r.home, ".agentpulse", "app"))).toBe(false);
+				},
+			);
+
+			once("with no terminal and ~/dev present, ~/dev is used (the old default)", (bash) => {
+				const r = go(bash, [...base, URL], { path: supPath(), env: env() });
+				expect(r.code).toBe(0);
+				expect(savedRoots(r.home)).toEqual([join(r.home, "dev")]);
+				expect(r.stdout).toContain(`Trusted:    ${join(r.home, "dev")}`);
+			});
+
+			once(
+				"--trusted-root, repeated, is saved in order without trailing slashes or repeats",
+				(bash) => {
+					const home = fresh("home");
+					mkdirSync(join(home, "Code"));
+					mkdirSync(join(home, "work"));
+					const r = go(
+						bash,
+						[
+							...base,
+							URL,
+							"--trusted-root",
+							`${join(home, "Code")}/`,
+							"--trusted-root",
+							join(home, "work"),
+							"--trusted-root",
+							join(home, "Code"),
+						],
+						{ path: supPath(), home, env: env(), noDevDir: true },
+					);
+					expect(r.code).toBe(0);
+					expect(savedRoots(home)).toEqual([join(home, "Code"), join(home, "work")]);
+				},
+			);
+
+			once(
+				"--trusted-root refuses the home folder, /, ~/.agentpulse, a missing folder and --skip-supervisor",
+				(bash) => {
+					const home = fresh("home");
+					mkdirSync(join(home, ".agentpulse", "logs"), { recursive: true });
+					for (const [root, words] of [
+						[home, "holds"],
+						["/", "holds"],
+						[join(home, ".agentpulse", "logs"), "is inside"],
+						[join(home, "nope"), "isn't a folder that exists"],
+						["relative/dir", "isn't an absolute path"],
+					]) {
+						const r = go(bash, [...base, URL, "--trusted-root", root], {
+							path: supPath(),
+							home,
+							env: env(),
+						});
+						expect(r.code).toBe(1);
+						expect(r.stderr).toContain("--trusted-root");
+						expect(r.stderr).toContain(words);
+						expect(r.stdout).not.toContain(BANNER);
+					}
+					const skip = go(
+						bash,
+						[...PLAIN, "--skip-supervisor", "--trusted-root", join(home, "dev")],
+						{
+							path: supPath(),
+							env: bunEnv(),
+						},
+					);
+					expect(skip.code).toBe(1);
+					expect(skip.stderr).toContain(
+						"--trusted-root is only used when the supervisor is installed",
+					);
+				},
+			);
+
+			once("a link to the home folder is refused as the home folder is", (bash) => {
+				const home = fresh("home");
+				const other = fresh("other");
+				symlinkSync(home, join(other, "home-link"));
+				const r = go(bash, [...base, URL, "--trusted-root", join(other, "home-link")], {
+					path: supPath(),
+					home,
+					env: env(),
+				});
+				expect(r.code).toBe(1);
+				expect(r.stderr).toContain("holds");
+			});
+
+			once(
+				"on a terminal it asks, suggesting a folder that exists; Enter takes the suggestion",
+				(bash) => {
+					const home = fresh("home");
+					mkdirSync(join(home, "Code"));
+					const tty = terminal([""]);
+					const r = go(bash, [...base, URL], {
+						path: supPath(),
+						home,
+						env: { ...env(), ...tty.vars },
+						noDevDir: true,
+					});
+					expect(r.code).toBe(0);
+					expect(tty.out()).toContain("Trusted folders [~/Code]: ");
+					expect(savedRoots(home)).toEqual([join(home, "Code")]);
+				},
+			);
+
+			once(
+				"an answer naming the home folder is refused and asked again; ~ and commas work",
+				(bash) => {
+					const home = fresh("home");
+					mkdirSync(join(home, "Code"));
+					mkdirSync(join(home, "work"));
+					const tty = terminal(["~", " ~/Code , ~/work/ "]);
+					const r = go(bash, [...base, URL], {
+						path: supPath(),
+						home,
+						env: { ...env(), ...tty.vars },
+						noDevDir: true,
+					});
+					expect(r.code).toBe(0);
+					expect(tty.out()).toContain("✗ ~ can't be used: it holds");
+					expect(savedRoots(home)).toEqual([join(home, "Code"), join(home, "work")]);
+				},
+			);
+
+			once("three answers that can't be used: nothing is installed", (bash) => {
+				const tty = terminal(["/", "", "nope"]);
+				const r = go(bash, [...base, URL], {
+					path: supPath(),
+					env: { ...env(), ...tty.vars },
+					noDevDir: true,
+				});
+				expect(r.code).toBe(1);
+				expect(tty.out()).toContain("Name at least one folder.");
+				expect(existsSync(join(r.home, ".agentpulse", "supervisor.json"))).toBe(false);
+			});
+
+			once(
+				"a usable saved list is kept on a re-run; one holding the home folder is replaced",
+				(bash) => {
+					const home = fresh("home");
+					mkdirSync(join(home, ".agentpulse"), { recursive: true });
+					mkdirSync(join(home, "Code"));
+					writeFileSync(
+						join(home, ".agentpulse", "supervisor.json"),
+						`${JSON.stringify({ trustedRoots: [join(home, "Code")] })}\n`,
+					);
+					const kept = go(bash, [...base, URL], { path: supPath(), home, env: env() });
+					expect(kept.code).toBe(0);
+					expect(savedRoots(home)).toEqual([join(home, "Code")]);
+
+					const broken = fresh("home");
+					mkdirSync(join(broken, ".agentpulse"), { recursive: true });
+					writeFileSync(
+						join(broken, ".agentpulse", "supervisor.json"),
+						`${JSON.stringify({ trustedRoots: [broken], hostName: "kept" })}\n`,
+					);
+					const r = go(bash, [...base, URL], { path: supPath(), home: broken, env: env() });
+					expect(r.code).toBe(0);
+					expect(r.stdout).toContain("The trusted folders saved in");
+					expect(savedRoots(broken)).toEqual([join(broken, "dev")]);
+					expect(
+						JSON.parse(readFileSync(join(broken, ".agentpulse", "supervisor.json"), "utf-8"))
+							.hostName,
+					).toBe("kept");
+				},
+			);
+
+			once(
+				"a full install that can't pick a folder installs the server and says why there's no supervisor",
+				(bash) => {
+					const r = go(bash, PLAIN, { path: mkPath(), env: bunEnv(), noDevDir: true });
+					expect(r.code).toBe(0);
+					expect(r.stdout).toContain("The supervisor won't be installed");
+					expect(existsSync(join(r.home, ".agentpulse", "supervisor.json"))).toBe(false);
+					expect(recordOf(r.home).components).toEqual(["server"]);
+				},
+			);
+		});
+
+		describe("--ca-cert", () => {
+			const URL = "https://agentpulse.example.invalid";
+			const PEM = "-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n";
+			const certFile = (text = PEM) => {
+				const f = join(fresh("cert"), "server.crt");
+				writeFileSync(f, text);
+				return f;
+			};
+			const env = () => ({ ...bunEnv(), AGENTPULSE_SUPERVISOR_ENROLLMENT_TOKEN: TOKEN });
+
+			once(
+				"systemd: the certificate is saved 0600 and the unit trusts it, also after a re-run without it",
+				(bash) => {
+					const home = fresh("home");
+					const first = go(bash, [...base, URL, "--ca-cert", certFile()], {
+						path: supPath(),
+						home,
+						env: env(),
+					});
+					expect(first.code).toBe(0);
+					const saved = join(home, ".agentpulse", "server-ca.pem");
+					expect(readFileSync(saved, "utf-8")).toBe(PEM);
+					expect(modeOf(saved)).toBe(0o600);
+					const unit = join(home, ".config", "systemd", "user", "agentpulse-supervisor.service");
+					expect(readFileSync(unit, "utf-8")).toContain(
+						`Environment=NODE_EXTRA_CA_CERTS=${saved}\n`,
+					);
+					const again = go(bash, [...base, URL], { path: supPath(), home, env: env() });
+					expect(again.code).toBe(0);
+					expect(again.stdout).toContain("Keeping the server certificate saved earlier");
+					expect(readFileSync(unit, "utf-8")).toContain(
+						`Environment=NODE_EXTRA_CA_CERTS=${saved}\n`,
+					);
+				},
+			);
+
+			once("launchd: the plist carries NODE_EXTRA_CA_CERTS", (bash) => {
+				const r = go(
+					bash,
+					[
+						"--service",
+						"launchd",
+						"--supervisor-only",
+						"--server-url",
+						URL,
+						"--ca-cert",
+						certFile(),
+					],
+					{
+						path: supPath(),
+						uname: "Darwin",
+						env: { ...env(), AP_REGISTER_WAIT_SECONDS: "1" },
+					},
+				);
+				expect(r.code).toBe(0);
+				// Read as text: plistlib needs pyexpat, which a broken Homebrew python lacks.
+				const plist = readFileSync(
+					join(r.home, "Library", "LaunchAgents", "dev.agentpulse.supervisor.plist"),
+					"utf-8",
+				);
+				expect(plist).toContain(
+					`    <key>NODE_ENV</key><string>production</string>\n    <key>NODE_EXTRA_CA_CERTS</key><string>${join(r.home, ".agentpulse", "server-ca.pem")}</string>\n  </dict>`,
+				);
+			});
+
+			once("without it, nothing about a certificate is written", (bash) => {
+				const r = go(bash, [...base, URL], { path: supPath(), env: env() });
+				expect(r.code).toBe(0);
+				expect(existsSync(join(r.home, ".agentpulse", "server-ca.pem"))).toBe(false);
+				expect(
+					readFileSync(
+						join(r.home, ".config", "systemd", "user", "agentpulse-supervisor.service"),
+						"utf-8",
+					),
+				).not.toContain("NODE_EXTRA_CA_CERTS");
+			});
+
+			once(
+				"a file that isn't a certificate, holds a key, or is missing is refused before the banner",
+				(bash) => {
+					for (const [file, words] of [
+						[certFile("hello\n"), "must be a PEM certificate"],
+						[certFile(`${PEM}-----BEGIN PRIVATE KEY-----\nx\n`), "holds a private key"],
+						[join(fresh("cert"), "missing.crt"), "isn't a file this user can read"],
+					]) {
+						const r = go(bash, [...base, URL, "--ca-cert", file], { path: supPath(), env: env() });
+						expect(r.code).toBe(1);
+						expect(r.stderr).toContain("--ca-cert");
+						expect(r.stderr).toContain(words);
+						expect(r.stdout).not.toContain(BANNER);
+					}
+				},
+			);
 		});
 	});
 });

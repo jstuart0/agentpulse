@@ -36,6 +36,12 @@ AUTO_SUPERVISOR="true"
 SERVICE_MODE="auto"
 SERVICE_NAME="agentpulse"
 SKIP_SUPERVISOR_GIVEN="false"
+# The folders the supervisor may start agents in, one per line, from --trusted-root; empty means "decide later"
+# (keep a usable saved list, else ask, else ~/dev).
+TRUSTED_ROOTS_GIVEN=""
+TRUSTED_ROOTS=""
+# A certificate the supervisor should trust for the server (--ca-cert), for a server with a self-signed one.
+CA_CERT_GIVEN=""
 
 # An option that takes a value but has none: it is last on the line, or the next
 # word is another option.
@@ -61,6 +67,8 @@ while [[ $# -gt 0 ]]; do
     --skip-supervisor) AUTO_SUPERVISOR="false"; SKIP_SUPERVISOR_GIVEN="true"; shift 1 ;;
     --supervisor-only) SUPERVISOR_ONLY="true"; shift 1 ;;
     --server-url) need_value "$@"; SERVER_URL="$2"; shift 2 ;;
+    --trusted-root) need_value "$@"; TRUSTED_ROOTS_GIVEN="${TRUSTED_ROOTS_GIVEN}${2}"$'\n'; shift 2 ;;
+    --ca-cert) need_value "$@"; CA_CERT_GIVEN="$2"; shift 2 ;;
     --service) need_value "$@"; SERVICE_MODE="$2"; shift 2 ;;
     -h|--help)
       cat <<EOF
@@ -83,6 +91,10 @@ Options:
   --skip-supervisor        Do not auto-install the local supervisor
   --supervisor-only        Install only the supervisor, for a server running elsewhere
   --server-url <url>       The server a --supervisor-only host reports to (https, or http on a trusted network)
+  --trusted-root <dir>     A folder the supervisor may start agents in; repeat it for more than one. Without it
+                           the installer keeps the saved list, else asks, else uses ~/dev. Never your home folder.
+  --ca-cert <file>         The server's certificate (PEM), for a server with a self-signed one: saved as
+                           ~/.agentpulse/server-ca.pem and trusted by the supervisor and by agentpulse update
   --service <mode>         auto | none | systemd | launchd
 
 A --supervisor-only install reads its enrollment token from AGENTPULSE_SUPERVISOR_ENROLLMENT_TOKEN, or asks for it
@@ -634,6 +646,77 @@ ap_local_host_ok() {
   return 0
 }
 
+# Whether path $1 is $2 or inside it ("/" holds everything).
+ap_path_within() {
+  if [[ "$2" == "/" || "$1" == "$2" || "$1" == "$2"/* ]]; then return 0; fi
+  return 1
+}
+
+# Why $1 can't be one of the supervisor's trusted roots, printed, with status 1; nothing and 0 if it can. With
+# $2 = exists the folder must exist (a new choice); a saved one that is gone is left to the supervisor. The
+# supervisor refuses to start with a root that holds ~/.agentpulse (its credential and bridge sockets), so that
+# is refused here, as is a root inside it. Both the path as written and its physical form are judged, as the
+# supervisor judges them.
+ap_trusted_root_problem() {
+  local r="$1" need="${2:-}" phys="" state="${AGENTPULSE_DIR%/}" state_phys home_phys cand s
+  case "$r" in
+    /*) ;;
+    *) echo "isn't an absolute path"; return 1 ;;
+  esac
+  if [[ "$(ap_local_strip_controls "$r")" != "$r" ]]; then
+    echo "contains control characters"; return 1
+  fi
+  if [[ -d "$r" ]]; then
+    phys="$(cd "$r" 2>/dev/null && pwd -P)" || phys=""
+  elif [[ "$need" == "exists" ]]; then
+    echo "isn't a folder that exists"; return 1
+  fi
+  home_phys="$(cd "${HOME}" 2>/dev/null && pwd -P)" || home_phys="${HOME%/}"
+  state_phys="${home_phys%/}/.agentpulse"
+  if [[ -d "$state" ]]; then state_phys="$(cd "$state" 2>/dev/null && pwd -P)" || state_phys="$state"; fi
+  for cand in "$r" "$phys"; do
+    if [[ -z "$cand" ]]; then continue; fi
+    while [[ ${#cand} -gt 1 && "$cand" == */ ]]; do cand="${cand%/}"; done
+    for s in "$state" "$state_phys"; do
+      if ap_path_within "$s" "$cand"; then
+        echo "holds ${state}, where the supervisor keeps its credentials; choose a narrower folder, such as ~/Code"
+        return 1
+      fi
+      if ap_path_within "$cand" "$s"; then
+        echo "is inside ${state}"
+        return 1
+      fi
+    done
+  done
+  return 0
+}
+
+# $1 with "~" or a leading "~/" expanded and trailing slashes dropped.
+ap_trusted_root_tidy() {
+  local r="$1"
+  case "$r" in
+    "~") r="${HOME}" ;;
+    "~/"*) r="${HOME%/}/${r#\~/}" ;;
+  esac
+  while [[ ${#r} -gt 1 && "$r" == */ ]]; do r="${r%/}"; done
+  printf '%s' "$r"
+  return 0
+}
+
+# The lines of $1, empty ones and repeats dropped, each ending in a newline.
+ap_unique_lines() {
+  local line out=""
+  while IFS= read -r line; do
+    if [[ -z "$line" ]]; then continue; fi
+    case "$out" in
+      "$line"$'\n'*|*$'\n'"$line"$'\n'*) continue ;;
+    esac
+    out="${out}${line}"$'\n'
+  done <<<"$1"
+  printf '%s' "$out"
+  return 0
+}
+
 ap_local_validate_args() {
   local digits repo_reason repo_name repo_path repo_ssh repo_scp repo_port
   case "$PORT" in
@@ -729,6 +812,38 @@ ap_local_validate_args() {
     # (nor ;, out of caution) is allowed.
     if [[ -n "$(printf '%s' "$PUBLIC_URL" | LC_ALL=C tr -d 'A-Za-z0-9._~:/?#\133\135@!&()*+,=%-')" ]]; then
       ap_local_arg_bad --public-url "must be an http:// or https:// URL without spaces, quotes, $, ; or <>"
+    fi
+  fi
+  if [[ -n "${TRUSTED_ROOTS_GIVEN}" || -n "${CA_CERT_GIVEN}" ]] && [[ "${AUTO_SUPERVISOR}" != "true" ]]; then
+    if [[ -n "${TRUSTED_ROOTS_GIVEN}" ]]; then
+      ap_local_arg_bad --trusted-root "is only used when the supervisor is installed (it can't be combined with --skip-supervisor)"
+    fi
+    ap_local_arg_bad --ca-cert "is only used when the supervisor is installed (it can't be combined with --skip-supervisor)"
+  fi
+  if [[ -n "${TRUSTED_ROOTS_GIVEN}" ]]; then
+    local root tidy problem roots=""
+    while IFS= read -r root; do
+      if [[ -z "$root" ]]; then continue; fi
+      tidy="$(ap_trusted_root_tidy "$root")"
+      if ! problem="$(ap_trusted_root_problem "$tidy" exists)"; then
+        ap_local_arg_bad --trusted-root "$(printf '%q' "$root") can't be used: it ${problem}"
+      fi
+      roots="${roots}${tidy}"$'\n'
+    done <<<"${TRUSTED_ROOTS_GIVEN}"
+    TRUSTED_ROOTS_GIVEN="$(ap_unique_lines "$roots")"
+  fi
+  if [[ -n "${CA_CERT_GIVEN}" ]]; then
+    if [[ ! -f "${CA_CERT_GIVEN}" || ! -r "${CA_CERT_GIVEN}" ]]; then
+      ap_local_arg_bad --ca-cert "$(printf '%q' "${CA_CERT_GIVEN}") isn't a file this user can read"
+    fi
+    if [[ "$(wc -c <"${CA_CERT_GIVEN}" | tr -d ' ')" -gt 65536 ]]; then
+      ap_local_arg_bad --ca-cert "is larger than a certificate file should be (64 KiB)"
+    fi
+    if ! grep -q -- '-----BEGIN CERTIFICATE-----' "${CA_CERT_GIVEN}"; then
+      ap_local_arg_bad --ca-cert "must be a PEM certificate (a file with -----BEGIN CERTIFICATE-----)"
+    fi
+    if grep -q -- 'PRIVATE KEY' "${CA_CERT_GIVEN}"; then
+      ap_local_arg_bad --ca-cert "holds a private key; give only the server's certificate"
     fi
   fi
   return 0
@@ -1177,6 +1292,11 @@ if [ -z "\${HOME-}" ]; then
 fi
 BUN_BIN=${bun_q}
 INSTALL_DIR=${dir_q}
+# A server certificate saved by the installer's --ca-cert, for a server with a self-signed one.
+if [ -z "\${NODE_EXTRA_CA_CERTS-}" ] && [ -f "\$HOME/.agentpulse/server-ca.pem" ]; then
+  NODE_EXTRA_CA_CERTS="\$HOME/.agentpulse/server-ca.pem"
+  export NODE_EXTRA_CA_CERTS
+fi
 if [ "\${1-}" = update ]; then
   bundle="\$HOME/.agentpulse/updater/current/updater.js"
   if [ ! -f "\$bundle" ]; then
@@ -1403,6 +1523,141 @@ ap_read_enrollment_token() {
   return 0
 }
 
+# The terminal the installer asks on. `curl | bash` gives the script on stdin, so a question goes to /dev/tty.
+# AP_INSTALL_TTY_IN / AP_INSTALL_TTY_OUT name other files: the installer's tests answer through them.
+AP_TTY_IN="${AP_INSTALL_TTY_IN:-/dev/tty}"
+AP_TTY_OUT="${AP_INSTALL_TTY_OUT:-/dev/tty}"
+
+# Whether there is a terminal to ask on (one can be named and still not open: no controlling terminal).
+ap_tty_usable() {
+  if [[ -r "${AP_TTY_IN}" ]] && { : <"${AP_TTY_IN}"; } 2>/dev/null && { : >>"${AP_TTY_OUT}"; } 2>/dev/null; then
+    return 0
+  fi
+  return 1
+}
+
+# The trusted roots saved in supervisor.json by an earlier run, one per line, read without following a link.
+# A value that isn't a plain string is printed as "!", which no check accepts, so the list is asked again.
+ap_saved_trusted_roots() {
+  local f="${AGENTPULSE_DIR}/supervisor.json"
+  if [[ ! -f "$f" || -L "$f" ]]; then return 0; fi
+  python3 - "$f" <<'ROOTS' 2>/dev/null || true
+import json, os, sys
+try:
+    fd = os.open(sys.argv[1], os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd) as f:
+        data = json.load(f)
+except Exception:
+    sys.exit(0)
+roots = data.get("trustedRoots") if isinstance(data, dict) else None
+if not isinstance(roots, list):
+    sys.exit(0)
+for r in roots:
+    ok = isinstance(r, str) and r != "" and not any(ord(c) < 32 or ord(c) == 127 for c in r)
+    print(r if ok else "!")
+ROOTS
+  return 0
+}
+
+# Asks for the trusted roots on the terminal, suggesting $1 (which Enter accepts). Three tries; sets
+# TRUSTED_ROOTS on success.
+ap_ask_trusted_roots() {
+  local suggestion="$1" shown="" answer item tidy problem list ok tries=0
+  if [[ -n "$suggestion" ]]; then
+    shown="$suggestion"
+    case "$shown" in
+      "${HOME%/}"/*) shown="~/${shown#"${HOME%/}"/}" ;;
+    esac
+  fi
+  {
+    echo ""
+    echo "  The supervisor starts agents only inside folders you trust: list the folders that hold your projects,"
+    echo "  separated by commas. Your home folder can't be one, because it holds ~/.agentpulse."
+  } >>"${AP_TTY_OUT}"
+  exec 7<"${AP_TTY_IN}"
+  while [[ "$tries" -lt 3 ]]; do
+    tries=$((tries + 1))
+    if [[ -n "$shown" ]]; then
+      printf '  Trusted folders [%s]: ' "$shown" >>"${AP_TTY_OUT}"
+    else
+      printf '  Trusted folders: ' >>"${AP_TTY_OUT}"
+    fi
+    answer=""
+    IFS= read -r answer <&7 || answer=""
+    answer="${answer#"${answer%%[![:space:]]*}"}"
+    answer="${answer%"${answer##*[![:space:]]}"}"
+    if [[ -z "$answer" ]]; then
+      if [[ -z "$suggestion" ]]; then
+        echo "  ✗ Name at least one folder." >>"${AP_TTY_OUT}"
+        continue
+      fi
+      answer="$suggestion"
+    fi
+    list=""
+    ok="true"
+    while IFS= read -r item; do
+      item="${item#"${item%%[![:space:]]*}"}"
+      item="${item%"${item##*[![:space:]]}"}"
+      if [[ -z "$item" ]]; then continue; fi
+      tidy="$(ap_trusted_root_tidy "$item")"
+      if ! problem="$(ap_trusted_root_problem "$tidy" exists)"; then
+        printf "  ✗ %s can't be used: it %s\n" "$item" "$problem" >>"${AP_TTY_OUT}"
+        ok="false"
+        break
+      fi
+      list="${list}${tidy}"$'\n'
+    done <<<"$(printf '%s' "$answer" | tr ',' '\n')"
+    if [[ "$ok" == "true" && -n "$list" ]]; then
+      exec 7<&-
+      TRUSTED_ROOTS="$(ap_unique_lines "$list")"
+      return 0
+    fi
+  done
+  exec 7<&-
+  return 1
+}
+
+# Decides TRUSTED_ROOTS, before anything is written: --trusted-root; else a saved list every root of which can
+# be used; else the answer on the terminal; else, with no terminal, ~/dev if it exists. Returns 1 if none.
+ap_choose_trusted_roots() {
+  local saved line problem bad="" suggestion="" cand
+  TRUSTED_ROOTS=""
+  if [[ -n "${TRUSTED_ROOTS_GIVEN}" ]]; then
+    TRUSTED_ROOTS="${TRUSTED_ROOTS_GIVEN}"
+    return 0
+  fi
+  saved="$(ap_saved_trusted_roots)"
+  if [[ -n "$saved" ]]; then
+    while IFS= read -r line; do
+      if [[ -z "$line" ]]; then continue; fi
+      if ! problem="$(ap_trusted_root_problem "$line")"; then
+        bad="$(printf '%q' "$line") ${problem}"
+        break
+      fi
+    done <<<"$saved"
+    if [[ -z "$bad" ]]; then
+      TRUSTED_ROOTS="$(ap_unique_lines "$saved")"
+      return 0
+    fi
+    echo "  ! The trusted folders saved in ${AGENTPULSE_DIR}/supervisor.json can't be used: ${bad}."
+  fi
+  for cand in "${HOME%/}/dev" "${HOME%/}/Code" "${HOME%/}/code" "${HOME%/}/src" "${HOME%/}/projects"; do
+    if [[ -d "$cand" ]] && ap_trusted_root_problem "$cand" exists >/dev/null; then
+      suggestion="$cand"
+      break
+    fi
+  done
+  if ap_tty_usable; then
+    if ap_ask_trusted_roots "$suggestion"; then return 0; fi
+    return 1
+  fi
+  if [[ -d "${HOME%/}/dev" ]] && ap_trusted_root_problem "${HOME%/}/dev" exists >/dev/null; then
+    TRUSTED_ROOTS="${HOME%/}/dev"$'\n'
+    return 0
+  fi
+  return 1
+}
+
 ap_local_validate_args
 
 if [[ "${SUPERVISOR_ONLY}" == "true" ]]; then
@@ -1459,6 +1714,24 @@ if [[ "${SUPERVISOR_ONLY}" == "true" ]]; then
   # The server's own setup script (hooks) is run from that server; this host only gets a supervisor.
   AUTO_HOOKS="false"
   ap_read_enrollment_token || exit 1
+fi
+
+# The folders the supervisor may start agents in. Decided before anything is written; a full install whose
+# supervisor won't be configured (auth on and no --api-key) doesn't ask.
+if [[ "${AUTO_SUPERVISOR}" == "true" ]] && [[ "${SUPERVISOR_ONLY}" == "true" || "${DISABLE_AUTH}" == "true" || -n "${API_KEY}" ]]; then
+  if ! ap_choose_trusted_roots; then
+    if [[ "${SUPERVISOR_ONLY}" == "true" ]]; then
+      echo "  ✗ The supervisor needs at least one folder it may start agents in. Re-run with --trusted-root <folder> (repeat it for more than one), or run this where it can ask you. Nothing was installed." >&2
+      exit 1
+    fi
+    echo "  ! The supervisor won't be installed: it needs at least one folder it may start agents in. Re-run with"
+    echo "    --trusted-root <folder> (repeat it for more than one), or run this where it can ask you."
+    AUTO_SUPERVISOR="false"
+  else
+    while IFS= read -r AP_ROOT_LINE; do
+      if [[ -n "${AP_ROOT_LINE}" ]]; then echo "  Trusted:    ${AP_ROOT_LINE}"; fi
+    done <<<"${TRUSTED_ROOTS}"
+  fi
 fi
 
 if [[ "${BUN_NEEDS_INSTALL}" == 1 ]]; then
@@ -1599,11 +1872,6 @@ HOST_XML="$(ap_xml_escape "${HOST}")"
 # The credentials reach the merge script through its environment, never its command line (a command line
 # is visible to every process list; an environment is not).
 configure_supervisor() {
-  local trusted_root="${HOME}/dev"
-  if [[ ! -d "${trusted_root}" ]]; then
-    trusted_root="${HOME}"
-  fi
-
   local claude_path="" codex_path=""
   if command -v claude >/dev/null 2>&1; then
     claude_path="$(command -v claude)"
@@ -1613,9 +1881,9 @@ configure_supervisor() {
   fi
 
   local merged_json
-  merged_json="$(AP_SUP_ENROLL="${SUPERVISOR_ENROLLMENT_TOKEN}" AP_SUP_APIKEY="${API_KEY}" AP_SUP_CLAUDE="${claude_path}" AP_SUP_CODEX="${codex_path}" python3 - "${SUPERVISOR_CONFIG_FILE}" "${PUBLIC_URL}" "${trusted_root}" <<'PY'
+  merged_json="$(AP_SUP_ENROLL="${SUPERVISOR_ENROLLMENT_TOKEN}" AP_SUP_APIKEY="${API_KEY}" AP_SUP_CLAUDE="${claude_path}" AP_SUP_CODEX="${codex_path}" python3 - "${SUPERVISOR_CONFIG_FILE}" "${PUBLIC_URL}" "${TRUSTED_ROOTS}" <<'PY'
 import json, os, socket, sys
-path, server_url, trusted_root = sys.argv[1:]
+path, server_url, trusted_roots = sys.argv[1:]
 data = {}
 try:
     # No link is followed: supervisor.json holds the credential, and a link here could point anywhere.
@@ -1627,7 +1895,10 @@ else:
         data = json.load(f)
 data["serverUrl"] = server_url
 data["hostName"] = data.get("hostName") or socket.gethostname()
-data["trustedRoots"] = data.get("trustedRoots") or [trusted_root]
+# Decided before anything was written (--trusted-root, a usable saved list, the answer, or ~/dev).
+roots = [r for r in trusted_roots.split("\n") if r]
+if roots:
+    data["trustedRoots"] = roots
 enrollment = os.environ.get("AP_SUP_ENROLL", "")
 if enrollment:
     data["enrollmentToken"] = enrollment
@@ -1651,6 +1922,31 @@ PY
   # writes it at 0600 without following a symlink.
   ap_write_private_no_follow "${SUPERVISOR_CONFIG_FILE}" "${merged_json}"$'\n' || exit 1
   echo "  ✓ Wrote ${SUPERVISOR_CONFIG_FILE}"
+  ap_install_server_ca
+}
+
+# --ca-cert: the server's certificate is copied to ~/.agentpulse/server-ca.pem and the supervisor's service
+# gets NODE_EXTRA_CA_CERTS (Bun ignores the system's trust store). A copy saved by an earlier run is kept, so a
+# re-run without the option doesn't drop it; delete the file to stop trusting it.
+SUPERVISOR_CA_FILE="${AGENTPULSE_DIR}/server-ca.pem"
+SUPERVISOR_CA_CERT=""
+SUPERVISOR_CA_PLIST=""
+SUPERVISOR_CA_SYSTEMD=""
+ap_install_server_ca() {
+  local content
+  if [[ -n "${CA_CERT_GIVEN}" ]]; then
+    content="$(cat "${CA_CERT_GIVEN}")" || exit 1
+    ap_write_private_no_follow "${SUPERVISOR_CA_FILE}" "${content}"$'\n' || exit 1
+    echo "  ✓ Saved the server's certificate to ${SUPERVISOR_CA_FILE}"
+  elif [[ -f "${SUPERVISOR_CA_FILE}" && ! -L "${SUPERVISOR_CA_FILE}" ]]; then
+    echo "  ✓ Keeping the server certificate saved earlier (${SUPERVISOR_CA_FILE})"
+  else
+    return 0
+  fi
+  SUPERVISOR_CA_CERT="${SUPERVISOR_CA_FILE}"
+  SUPERVISOR_CA_PLIST=$'\n'"    <key>NODE_EXTRA_CA_CERTS</key><string>$(ap_xml_escape "${SUPERVISOR_CA_CERT}")</string>"
+  SUPERVISOR_CA_SYSTEMD=$'\n'"Environment=NODE_EXTRA_CA_CERTS=${SUPERVISOR_CA_CERT}"
+  return 0
 }
 
 create_systemd() {
@@ -1696,7 +1992,7 @@ Type=simple
 WorkingDirectory=${INSTALL_DIR}
 EnvironmentFile=${ENV_FILE}
 Environment=HOME=${HOME}
-Environment=PATH=${SERVICE_BUN_PATH}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+Environment=PATH=${SERVICE_BUN_PATH}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin${SUPERVISOR_CA_SYSTEMD}
 ExecStart=${BUN_BIN} run supervisor
 Restart=always
 RestartSec=3
@@ -1792,7 +2088,7 @@ create_supervisor_launchd() {
     <key>AGENTPULSE_INITIAL_API_KEY</key><string>${API_KEY}</string>
     <key>DATA_DIR</key><string>${DATA_DIR}</string>
     <key>SQLITE_PATH</key><string>${DATA_DIR}/agentpulse.db</string>
-    <key>NODE_ENV</key><string>production</string>
+    <key>NODE_ENV</key><string>production</string>${SUPERVISOR_CA_PLIST}
   </dict>
   <key>RunAtLoad</key>
   <true/>
@@ -1863,6 +2159,7 @@ ap_supervisor_only_tail() {
       ;;
     none)
       echo "  Starting AgentPulse supervisor in the background..."
+      if [[ -n "${SUPERVISOR_CA_CERT}" ]]; then export NODE_EXTRA_CA_CERTS="${SUPERVISOR_CA_CERT}"; fi
       HOME="${HOME}" PATH="${SERVICE_BUN_PATH}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
         ap_local_env_run "${ENV_FILE}" "${BUN_BIN}" run supervisor </dev/null > "${LOG_DIR}/supervisor.out.log" 2> "${LOG_DIR}/supervisor.err.log" &
       echo $! > "${AGENTPULSE_DIR}/supervisor.pid"
@@ -1942,6 +2239,7 @@ for _ in $(seq 1 30); do
             ;;
           none)
             echo "  Starting AgentPulse supervisor in the background..."
+            if [[ -n "${SUPERVISOR_CA_CERT}" ]]; then export NODE_EXTRA_CA_CERTS="${SUPERVISOR_CA_CERT}"; fi
             HOME="${HOME}" PATH="${SERVICE_BUN_PATH}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
               ap_local_env_run "${ENV_FILE}" "${BUN_BIN}" run supervisor </dev/null > "${LOG_DIR}/supervisor.out.log" 2> "${LOG_DIR}/supervisor.err.log" &
             echo $! > "${AGENTPULSE_DIR}/supervisor.pid"

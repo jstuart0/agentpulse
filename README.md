@@ -415,7 +415,17 @@ Installing only a supervisor, for a server that runs elsewhere (Linux or macOS):
 curl -fsSL https://agentpulse.example.invalid/install-local.sh | AGENTPULSE_SUPERVISOR_ENROLLMENT_TOKEN=<token> bash -s -- --supervisor-only --server-url https://agentpulse.example.invalid
 ```
 
-Create the enrollment token on the Hosts page. The token goes on the `bash` side of the pipe, as a variable: the installer never takes it from the command line, and without the variable it asks for it at a hidden prompt. This installs the checkout, the supervisor service, the shim and the updater, and no server and no database. A plain `http://` server URL works on a trusted network, with a line saying the link isn't encrypted: anyone on that network can read what this host and the server say to each other, and could hold the host back from an update or move it early to a newer signed release, but can't supply code (code always comes from GitHub, pinned by commit).
+Create the enrollment token on the Hosts page. The token goes on the `bash` side of the pipe, as a variable: the installer never takes it from the command line, and without the variable it asks for it at a hidden prompt. This installs the checkout, the supervisor service, the shim and the updater, and no server and no database.
+
+**Trusted folders.** The supervisor starts agents only inside the folders listed in `~/.agentpulse/supervisor.json` (`trustedRoots`), and it refuses to start if one of them holds `~/.agentpulse` (your home folder does). Pass them with `--trusted-root <folder>`, repeated for more than one (`-TrustedRoot` on Windows). Without it the installer keeps a saved list that can be used, otherwise asks on the terminal (suggesting `~/dev`, `~/Code`, `~/src` or `~/projects` if one exists), and with no terminal uses `~/dev` if it exists. If none of that gives a folder, a `--supervisor-only` install stops before writing anything, and a full install sets up the server without a supervisor. Both say why. This applies to every install that sets up a supervisor, not only `--supervisor-only`.
+
+**A server with a self-signed certificate.** Bun ignores the system's trust store, so give the supervisor the server's certificate with `--ca-cert <file>` (PEM). The installer saves it as `~/.agentpulse/server-ca.pem` and sets `NODE_EXTRA_CA_CERTS` in the supervisor's launchd or systemd service; `~/.agentpulse/bin/agentpulse` (and so `agentpulse update` run by hand) trusts it too. A later re-run keeps the saved copy; delete the file and re-run to stop trusting it. The scheduled updater doesn't read it yet. To fetch the installer itself from such a server, give curl the same file:
+
+```bash
+curl --cacert server.crt -fsSL https://agentpulse.example.invalid/install-local.sh -o install-local.sh
+AGENTPULSE_SUPERVISOR_ENROLLMENT_TOKEN=<token> bash install-local.sh --supervisor-only \
+  --server-url https://agentpulse.example.invalid --trusted-root ~/Code --ca-cert server.crt
+``` A plain `http://` server URL works on a trusted network, with a line saying the link isn't encrypted: anyone on that network can read what this host and the server say to each other, and could hold the host back from an update or move it early to a newer signed release, but can't supply code (code always comes from GitHub, pinned by commit).
 
 ### Updating a local install
 

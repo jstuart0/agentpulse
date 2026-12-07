@@ -43,7 +43,7 @@ writeFileSync(
 	[
 		"#!/bin/sh",
 		'{ printf "argc=%s\\n" "$#"; for a in "$@"; do printf "arg=%s\\n" "$a"; done;',
-		'printf "cwd=%s\\n" "$PWD"; printf "real=%s\\n" "${AGENTPULSE_UPDATER_REAL_SERVICES-unset}"; } > "$AP_STUB_LOG"',
+		'printf "cwd=%s\\n" "$PWD"; printf "real=%s\\n" "${AGENTPULSE_UPDATER_REAL_SERVICES-unset}"; printf "ca=%s\\n" "${NODE_EXTRA_CA_CERTS-unset}"; } > "$AP_STUB_LOG"',
 		"",
 	].join("\n"),
 );
@@ -162,6 +162,21 @@ for (const { bash, label } of BASHES) {
 			expect(r.code).toBe(2);
 			expect(r.out).toContain("updates arrive with 0.12.0");
 			expect(r.stub).toBe("");
+		});
+
+		test("a server certificate saved by --ca-cert is trusted, unless the caller already names one", () => {
+			const ca = join(HOME, ".agentpulse", "server-ca.pem");
+			const shim = writeShim(text);
+			expect(runShimWith(shim, ["version"]).stub).toContain("ca=unset\n");
+			writeFileSync(ca, "-----BEGIN CERTIFICATE-----\n");
+			try {
+				expect(runShimWith(shim, ["version"]).stub).toContain(`ca=${ca}\n`);
+				expect(
+					runShimWith(shim, ["version"], ["NODE_EXTRA_CA_CERTS=/elsewhere.pem"]).stub,
+				).toContain("ca=/elsewhere.pem\n");
+			} finally {
+				rmSync(ca, { force: true });
+			}
 		});
 
 		test("refuses uid 0 before doing anything else", () => {
