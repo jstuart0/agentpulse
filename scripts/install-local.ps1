@@ -11,6 +11,9 @@ param(
   [string]$ApiKey = "",
   [switch]$SkipHooks,
   [switch]$SkipSupervisor,
+  # Folders the supervisor may start agents in. Without it the installer keeps a usable saved list, else asks,
+  # else uses ~\dev. Never the home folder: it holds ~\.agentpulse, and the supervisor refuses that.
+  [string[]]$TrustedRoot = @(),
   # OpenCode (AGEN-141): set up whenever it is found; -NoOpenCode removes our plugins and
   # -OpenCodeForce writes the 1.x plugin where OpenCode 1.x has no plugin SDK yet.
   [switch]$NoOpenCode,
@@ -2793,6 +2796,107 @@ function Write-Step($msg) {
   Write-Host "  $msg"
 }
 
+# Whether path $Path is $Container or inside it (case-insensitive, as Windows paths are).
+function Test-ApPathWithin([string]$Path, [string]$Container) {
+  $p = $Path.TrimEnd('\', '/')
+  $c = $Container.TrimEnd('\', '/')
+  if ($p -ieq $c) { return $true }
+  return $p.StartsWith("$c\", [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+# Why $Root can't be one of the supervisor's trusted roots, or $null if it can. With -MustExist the folder must
+# exist (a new choice). The supervisor refuses a root that holds ~\.agentpulse (its credential), so that is
+# refused here, as is a root inside it. Junctions aren't followed here; the supervisor judges those itself.
+function Get-ApTrustedRootProblem([string]$Root, [switch]$MustExist) {
+  if (-not $Root -or -not [System.IO.Path]::IsPathRooted($Root)) { return "isn't an absolute path" }
+  if ($Root -match '[\x00-\x1f\x7f]') { return "contains control characters" }
+  try { $full = [System.IO.Path]::GetFullPath($Root) } catch { return "isn't a usable path" }
+  if ($MustExist -and -not (Test-Path -LiteralPath $full -PathType Container)) { return "isn't a folder that exists" }
+  $state = [System.IO.Path]::GetFullPath((Join-Path $HOME ".agentpulse"))
+  if (Test-ApPathWithin $state $full) {
+    return "holds $state, where the supervisor keeps its credentials; choose a narrower folder, such as ~\Code"
+  }
+  if (Test-ApPathWithin $full $state) { return "is inside $state" }
+  return $null
+}
+
+# $Root with "~" expanded and trailing separators dropped (a drive root keeps its separator).
+function ConvertTo-ApTrustedRoot([string]$Root) {
+  $r = $Root.Trim()
+  if ($r -eq "~") { $r = $HOME }
+  elseif ($r.StartsWith("~\") -or $r.StartsWith("~/")) { $r = Join-Path $HOME $r.Substring(2) }
+  if ([System.IO.Path]::IsPathRooted($r)) {
+    try { $r = [System.IO.Path]::GetFullPath($r) } catch {}
+  }
+  if ($r.Length -gt 3) { $r = $r.TrimEnd('\', '/') }
+  return $r
+}
+
+# Decides the supervisor's trusted roots before anything is written: -TrustedRoot; else a saved list every root
+# of which can be used; else an answer at the console; else ~\dev if it exists. Returns @() if none.
+function Resolve-ApTrustedRoots([string[]]$Given, [string]$ConfigPath) {
+  if ($Given -and $Given.Count -gt 0) {
+    $out = @()
+    foreach ($g in $Given) {
+      $r = ConvertTo-ApTrustedRoot $g
+      $problem = Get-ApTrustedRootProblem $r -MustExist
+      if ($problem) { throw "-TrustedRoot $g can't be used: it $problem" }
+      if (-not ($out -icontains $r)) { $out += $r }
+    }
+    return ,$out
+  }
+  if (Test-Path -LiteralPath $ConfigPath -PathType Leaf) {
+    $saved = $null
+    try { $saved = (Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json).trustedRoots } catch {}
+    if ($saved) {
+      $bad = $null
+      foreach ($r in @($saved)) {
+        if (-not ($r -is [string])) { $bad = "a value that isn't a folder"; break }
+        $problem = Get-ApTrustedRootProblem $r
+        if ($problem) { $bad = "$r $problem"; break }
+      }
+      if (-not $bad) { return ,@($saved) }
+      Write-Host "  ! The trusted folders saved in $ConfigPath can't be used: $bad."
+    }
+  }
+  $suggestion = $null
+  foreach ($name in @("dev", "Code", "src", "projects")) {
+    $cand = Join-Path $HOME $name
+    if ((Test-Path -LiteralPath $cand -PathType Container) -and -not (Get-ApTrustedRootProblem $cand -MustExist)) {
+      $suggestion = $cand
+      break
+    }
+  }
+  if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+    Write-Host ""
+    Write-Host "  The supervisor starts agents only inside folders you trust: list the folders that hold your projects,"
+    Write-Host "  separated by commas. Your home folder can't be one, because it holds ~\.agentpulse."
+    for ($try = 0; $try -lt 3; $try++) {
+      if ($suggestion) { $answer = Read-Host "  Trusted folders [$suggestion]" } else { $answer = Read-Host "  Trusted folders" }
+      if (-not $answer -or -not $answer.Trim()) {
+        if (-not $suggestion) { Write-Host "  ✗ Name at least one folder."; continue }
+        $answer = $suggestion
+      }
+      $out = @()
+      $ok = $true
+      foreach ($item in $answer.Split(',')) {
+        if (-not $item.Trim()) { continue }
+        $r = ConvertTo-ApTrustedRoot $item
+        $problem = Get-ApTrustedRootProblem $r -MustExist
+        if ($problem) { Write-Host "  ✗ $($item.Trim()) can't be used: it $problem"; $ok = $false; break }
+        if (-not ($out -icontains $r)) { $out += $r }
+      }
+      if ($ok -and $out.Count -gt 0) { return ,$out }
+    }
+    return ,@()
+  }
+  $dev = Join-Path $HOME "dev"
+  if ((Test-Path -LiteralPath $dev -PathType Container) -and -not (Get-ApTrustedRootProblem $dev -MustExist)) {
+    return ,@($dev)
+  }
+  return ,@()
+}
+
 function Ensure-Command($name) {
   $cmd = Get-Command $name -ErrorAction SilentlyContinue
   if (-not $cmd) {
@@ -4344,6 +4448,23 @@ Write-Host "  Hooks:      $(-not $SkipHooks)"
 Write-Host "  Supervisor: $(-not $SkipSupervisor)"
 Write-Host ""
 
+# The folders the supervisor may start agents in, decided before anything is written. A supervisor that won't
+# be configured anyway (auth on and no -ApiKey) isn't asked about.
+if ($SkipSupervisor -and $TrustedRoot.Count -gt 0) {
+  throw "-TrustedRoot is only used when the supervisor is installed (it can't be combined with -SkipSupervisor)"
+}
+$script:ApTrustedRoots = @()
+if (-not $SkipSupervisor -and ($DisableAuth -or $ApiKey)) {
+  $script:ApTrustedRoots = Resolve-ApTrustedRoots -Given $TrustedRoot -ConfigPath $SupervisorConfigPath
+  if ($script:ApTrustedRoots.Count -eq 0) {
+    Write-Host "  ! The supervisor won't be installed: it needs at least one folder it may start agents in. Re-run with"
+    Write-Host "    -TrustedRoot <folder> (one or more, comma-separated), or run this where it can ask you."
+    $SkipSupervisor = $true
+  } else {
+    foreach ($r in $script:ApTrustedRoots) { Write-Host "  Trusted:    $r" }
+  }
+}
+
 $git = Ensure-Command git
 $bun = Ensure-Bun
 Ensure-Dir ([System.IO.Path]::GetDirectoryName($Dir))
@@ -4483,15 +4604,14 @@ if (-not $SkipSupervisor) {
   }
 
   if ($DisableAuth -or $supervisorEnrollmentToken) {
-    $trustedRoot = Join-Path $HOME "dev"
-    if (-not (Test-Path $trustedRoot)) { $trustedRoot = $HOME }
     $supervisorConfig = @{}
     if (Test-Path $SupervisorConfigPath) {
       $supervisorConfig = Get-Content $SupervisorConfigPath -Raw | ConvertFrom-Json -AsHashtable
     }
     $supervisorConfig["serverUrl"] = $PublicUrl
     if (-not $supervisorConfig["hostName"]) { $supervisorConfig["hostName"] = $env:COMPUTERNAME }
-    if (-not $supervisorConfig["trustedRoots"]) { $supervisorConfig["trustedRoots"] = @($trustedRoot) }
+    # Decided before anything was written (-TrustedRoot, a usable saved list, the answer, or ~\dev).
+    $supervisorConfig["trustedRoots"] = @($script:ApTrustedRoots)
     if ($ApiKey) { $supervisorConfig["apiKey"] = $ApiKey }
     if ($supervisorEnrollmentToken) { $supervisorConfig["enrollmentToken"] = $supervisorEnrollmentToken }
     $claude = Get-Command claude -ErrorAction SilentlyContinue
