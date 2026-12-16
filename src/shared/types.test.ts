@@ -141,11 +141,11 @@ describe("shared kind allowlists", () => {
 		// channel transport must be added here AND wired into both
 		// runtime gates — otherwise it would silently fall through to
 		// the "telegram" default in the inbox composer.
-		const expected: readonly NotificationChannelKind[] = ["telegram", "webhook", "email"];
+		const expected: readonly NotificationChannelKind[] = ["telegram", "discord", "webhook", "email"];
 		for (const kind of expected) {
 			expect(KNOWN_NOTIFICATION_CHANNEL_KINDS.includes(kind)).toBe(true);
 		}
-		expect(KNOWN_NOTIFICATION_CHANNEL_KINDS.length).toBe(3);
+		expect(KNOWN_NOTIFICATION_CHANNEL_KINDS.length).toBe(4);
 		expect(KNOWN_NOTIFICATION_CHANNEL_KINDS.includes("slack" as NotificationChannelKind)).toBe(
 			false,
 		);
@@ -198,13 +198,14 @@ describe("shared kind allowlists", () => {
 			"launchRecommendation",
 			"riskClasses",
 			"telegramChannel",
+			"discordChannel",
 			"askAssistant",
 			"sessionSummary",
 		];
 		for (const flag of expected) {
 			expect(KNOWN_LABS_FLAGS.includes(flag)).toBe(true);
 		}
-		expect(KNOWN_LABS_FLAGS.length).toBe(11);
+		expect(KNOWN_LABS_FLAGS.length).toBe(12);
 		expect(KNOWN_LABS_FLAGS.includes("bogusFlag" as LabsFlag)).toBe(false);
 	});
 

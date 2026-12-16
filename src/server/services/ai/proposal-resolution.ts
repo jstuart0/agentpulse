@@ -581,7 +581,7 @@ export interface ResolveInput {
 	/** The hash of the prompt the person was shown (the in-app Approve). A Telegram tap passes the stored hash. */
 	promptSha256?: string;
 	actor: Actor;
-	actorKind: Extract<AuditActorKind, "user" | "telegram">;
+	actorKind: Extract<AuditActorKind, "user" | "telegram" | "discord">;
 	telegram?: { fromId: string; chatId: string };
 	/** The API key the decision came in with, for the timeline only; null for a person signed in by cookie or SSO. */
 	keyId?: string | null;
@@ -770,7 +770,7 @@ async function emitHitlResponse(
 				actor_kind: input.actorKind,
 				actor_user_id: input.actor.userId,
 				...(input.keyId ? { key_id: input.keyId } : {}),
-				...(input.actorKind === "telegram" ? { channel: "telegram" } : {}),
+				...(input.actorKind !== "user" ? { channel: input.actorKind } : {}),
 			},
 		});
 	} catch (err) {

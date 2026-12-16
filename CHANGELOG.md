@@ -24,6 +24,7 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ### Added
 
+- Enable Discord in Labs to receive Notify reports and approve or decline watcher proposals through an application-owned webhook.
 - **Update notice on every client (AGEN-155).** The server reads a signed release manifest from the project's GitHub Pages
   site once a day (one plain HTTPS GET; no cookie, query, header or installation id). `GET /api/v1/health` carries `update`
   and `GET /api/v1/capabilities` carries the full status; `GET /api/v1/health?manifest=1` also returns the verified envelope.

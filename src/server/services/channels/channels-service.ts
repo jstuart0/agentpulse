@@ -6,7 +6,7 @@ import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { Actor } from "../../auth/actor.js";
 import { getDb } from "../../db/client.js";
 import { aiHitlRequests, notificationChannels, watcherConfigs } from "../../db/schema/index.js";
-import { decryptSecret, encryptSecret } from "../ai/secrets.js";
+import { decryptSecret, decryptSecretAsync, encryptSecret } from "../ai/secrets.js";
 import { getMode } from "../instance-mode.js";
 import type { NotificationChannelKind, NotificationChannelRecord } from "./types.js";
 
@@ -157,7 +157,7 @@ export async function getChannelCredential(id: string): Promise<TelegramCredenti
 		.from(notificationChannels)
 		.where(eq(notificationChannels.id, id))
 		.limit(1);
-	if (!row || !row.credentialCiphertext) return null;
+	if (!row || row.kind !== "telegram" || !row.credentialCiphertext) return null;
 	try {
 		return parseCredential(row.credentialCiphertext);
 	} catch {
@@ -411,8 +411,81 @@ export async function relinkReason(
 	mode: "solo" | "team",
 ): Promise<RelinkReason | null> {
 	if (!channel.verifiedAt) return null;
-	const credential = await getChannelCredential(channel.id);
+	const credential = channel.kind === "telegram" ? await getChannelCredential(channel.id) : null;
 	if (credential && credential.fromUserId === null) return "group_chat";
 	if (mode === "team" && channel.userId === "local") return "unowned_channel";
 	return null;
+}
+
+export interface StoredDiscordCredential {
+	webhookUrl: string;
+	publicKey: string;
+	botToken?: string;
+}
+
+export async function createDiscordChannel(
+	input: StoredDiscordCredential & {
+		label?: string;
+		userId?: string;
+		detail?: "minimal" | "full";
+	},
+) {
+	const { validateDiscordWebhookUrl, validateDiscordPublicKey } = await import("./discord.js");
+	const webhookUrl = validateDiscordWebhookUrl(input.webhookUrl);
+	const publicKey = await validateDiscordPublicKey(input.publicKey);
+	if (!webhookUrl || !publicKey) return null;
+	const credential: StoredDiscordCredential = { webhookUrl, publicKey, botToken: input.botToken };
+	const now = new Date().toISOString();
+	const [row] = await getDb()
+		.insert(notificationChannels)
+		.values({
+			userId: input.userId ?? "local",
+			kind: "discord",
+			label: input.label?.trim().slice(0, 80) || "Discord",
+			credentialCiphertext: encryptSecret(JSON.stringify(credential)),
+			config: {
+				detail: input.detail ?? "minimal",
+				publicKeyHint: `${publicKey.slice(0, 8)}…`,
+				webhookHint: `…${new URL(webhookUrl).pathname.split("/").at(-2)?.slice(-6)}`,
+			},
+			isActive: true,
+			verifiedAt: now,
+			createdAt: now,
+			updatedAt: now,
+		})
+		.returning();
+	return toRecord(row);
+}
+
+async function discordCredential(row: typeof notificationChannels.$inferSelect) {
+	if (row.kind !== "discord" || !row.verifiedAt || !row.isActive || !row.credentialCiphertext) {
+		return null;
+	}
+	try {
+		return JSON.parse(await decryptSecretAsync(row.credentialCiphertext)) as StoredDiscordCredential;
+	} catch {
+		return null;
+	}
+}
+
+export async function getDiscordChannelCredential(id: string) {
+	const [row] = await getDb()
+		.select()
+		.from(notificationChannels)
+		.where(eq(notificationChannels.id, id));
+	return row ? discordCredential(row) : null;
+}
+
+export async function listActiveDiscordChannelCredentials() {
+	const rows = await getDb()
+		.select()
+		.from(notificationChannels)
+		.where(and(eq(notificationChannels.kind, "discord"), eq(notificationChannels.isActive, true)));
+	const entries = await Promise.all(
+		rows.map(async (row) => {
+			const credential = await discordCredential(row);
+			return credential ? { channel: toRecord(row), publicKey: credential.publicKey } : null;
+		}),
+	);
+	return entries.filter((entry) => entry !== null);
 }

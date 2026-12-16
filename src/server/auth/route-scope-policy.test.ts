@@ -1374,8 +1374,11 @@ describe("respond scope — caller matrix (real app.request())", () => {
 			"admin",
 		]);
 		// Mounted outside the operator bundle on purpose: authenticated by its own
-		// shared secret, not by a key (see app.public-surface.test.ts).
-		const EDGE_PUBLIC = new Set(["POST /channels/telegram/webhook"]);
+		// provider credentials (see app.public-surface.test.ts).
+		const EDGE_PUBLIC = new Set([
+			"POST /channels/telegram/webhook",
+			"POST /channels/discord/interactions",
+		]);
 		const seen = new Set<string>();
 		const targets: Array<{ method: string; path: string }> = [];
 		for (const route of app.routes) {

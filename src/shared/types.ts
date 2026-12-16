@@ -131,7 +131,7 @@ export type AlertRuleType = (typeof KNOWN_ALERT_RULE_TYPES)[number];
 // Notification channel transports. Drives both the runtime allowlist
 // for inbox composition and the action-request executor; web `api.ts`
 // re-exports for client-side type sharing.
-export const KNOWN_NOTIFICATION_CHANNEL_KINDS = ["telegram", "webhook", "email"] as const;
+export const KNOWN_NOTIFICATION_CHANNEL_KINDS = ["telegram", "discord", "webhook", "email"] as const;
 export type NotificationChannelKind = (typeof KNOWN_NOTIFICATION_CHANNEL_KINDS)[number];
 
 // Bare session-mutation actions used by:
@@ -169,6 +169,7 @@ export const KNOWN_LABS_FLAGS = [
 	"launchRecommendation",
 	"riskClasses",
 	"telegramChannel",
+	"discordChannel",
 	"askAssistant",
 	"sessionSummary",
 ] as const;

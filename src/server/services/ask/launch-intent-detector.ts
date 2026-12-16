@@ -804,6 +804,11 @@ const CRUD_VERBS = [
 ];
 
 const CHANNEL_SETUP_TRIGGERS = [
+	"set up discord",
+	"set up a discord",
+	"configure discord",
+	"add discord",
+	"add a discord",
 	"set up telegram",
 	"add telegram",
 	"configure telegram",

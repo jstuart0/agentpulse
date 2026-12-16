@@ -825,6 +825,13 @@ async function executeAddChannelAction(
 	}
 
 	try {
+		if (kind === "discord") {
+			return succeed(
+				request,
+				resolvedBy,
+				`Open Settings → Discord to enroll **${label}** with your application webhook and public key.`,
+			);
+		}
 		const { createPendingChannel } = await import("../channels/channels-service.js");
 		// The channel belongs to whoever approved it (an actor with no user id, such
 		// as a chat approval, leaves it with "local": nobody's, in team mode).
