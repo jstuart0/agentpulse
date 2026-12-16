@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { TELEGRAM_ACTOR } from "../auth/actor.js";
+import { DISCORD_ACTOR, TELEGRAM_ACTOR } from "../auth/actor.js";
 import { type AuthUser, requireAuth } from "../auth/middleware.js";
 import {
 	getRequestActor,
@@ -33,17 +33,24 @@ import {
 } from "../services/authorization.js";
 import {
 	completeEnrollment,
+	createDiscordChannel,
 	createPendingChannel,
 	deleteChannel,
 	findPendingByEnrollmentCode,
 	getChannel,
 	getChannelCredential,
 	getChannelStats,
+	listActiveDiscordChannelCredentials,
 	listChannels,
 	relinkChannel,
 	relinkReason,
 	updateChannelConfig,
 } from "../services/channels/channels-service.js";
+import {
+	sendDiscordTest,
+	validDiscordHeaders,
+	verifyDiscordSignature,
+} from "../services/channels/discord.js";
 import {
 	type TelegramCallerResult,
 	authorizeTelegramCaller,
@@ -427,7 +434,7 @@ async function channelOwnerMayApprove(
 		await assertCanDecideProposal(
 			{
 				userId: channel.userId,
-				label: "telegram",
+				label: channel.kind === "discord" ? "discord" : "telegram",
 				role: owner.role === "admin" ? "admin" : "member",
 				mode,
 			},
@@ -604,15 +611,43 @@ channelsRouter.get("/channels", async (c) => {
 });
 
 channelsRouter.post("/channels", async (c) => {
+	const body = await c.req.json<{
+		kind: string;
+		label?: string;
+		webhookUrl?: string;
+		publicKey?: string;
+		botToken?: string;
+		detail?: "minimal" | "full";
+	}>().catch(() => null);
+	if (!body || (body.label !== undefined && typeof body.label !== "string")) {
+		return c.json({ error: "Invalid channel" }, 400);
+	}
+	const actor = await getRequestActor(c);
+	if (body.kind === "discord") {
+		if (
+			typeof body.webhookUrl !== "string" ||
+			typeof body.publicKey !== "string" ||
+			(body.botToken !== undefined &&
+				(typeof body.botToken !== "string" || !body.botToken.trim() || body.botToken.length > 512)) ||
+			(body.detail !== undefined && body.detail !== "minimal" && body.detail !== "full")
+		) {
+			return c.json({ error: "Invalid Discord settings" }, 400);
+		}
+		const channel = await createDiscordChannel({
+			userId: actor.userId ?? "local",
+			label: body.label,
+			webhookUrl: body.webhookUrl.trim(),
+			publicKey: body.publicKey.trim(),
+			botToken: body.botToken?.trim(),
+			detail: body.detail,
+		});
+		if (!channel) return c.json({ error: "Invalid Discord webhook URL or public key" }, 400);
+		return c.json({ channel }, 201);
+	}
+	if (body.kind !== "telegram") return c.json({ error: "Unsupported kind" }, 400);
 	if (!getTelegramBotToken()) {
 		return c.json({ error: "Telegram bot token not configured" }, 400);
 	}
-	const body = await c.req.json<{
-		kind: "telegram";
-		label?: string;
-	}>();
-	if (body.kind !== "telegram") return c.json({ error: "Unsupported kind" }, 400);
-	const actor = await getRequestActor(c);
 	const result = await createPendingChannel({
 		kind: "telegram",
 		label: (body.label ?? "Telegram").slice(0, 80),
@@ -662,8 +697,9 @@ channelsRouter.patch("/channels/:id/config", async (c) => {
 	if (Object.keys(patch).length === 0) {
 		return c.json({ error: "No supported fields in body" }, 400);
 	}
-	if (!(await manageableChannel(c, id))) return c.json({ error: "Channel not found" }, 404);
-	if (patch.detail === "full") {
+	const found = await manageableChannel(c, id);
+	if (!found) return c.json({ error: "Channel not found" }, 404);
+	if (found.channel.kind === "telegram" && patch.detail === "full") {
 		const credential = await getChannelCredential(id);
 		if (credential?.chatId.startsWith("-")) {
 			return c.json({ error: "detail_full_needs_private_chat" }, 400);
@@ -700,6 +736,7 @@ channelsRouter.post("/channels/:id/relink", async (c) => {
 	if (!found || !(await mayRelinkChannel(found.actor, found.channel))) {
 		return c.json({ error: "Channel not found" }, 404);
 	}
+	if (found.channel.kind !== "telegram") return c.json({ error: "Relink requires Telegram" }, 400);
 	if (!getTelegramBotToken()) return c.json({ error: "Telegram bot token not configured" }, 400);
 
 	const claimForUserId =
@@ -946,9 +983,11 @@ channelsRouter.post("/channels/:id/test", async (c) => {
 	const found = await manageableChannel(c, id);
 	if (!found) return c.json({ error: "Channel not found" }, 404);
 	const ch = found.channel;
-	if (ch.kind !== "telegram") return c.json({ error: "Test only supported for telegram" }, 400);
+	if (ch.kind !== "telegram" && ch.kind !== "discord") {
+		return c.json({ error: "Unsupported kind" }, 400);
+	}
 	if (!ch.verifiedAt) return c.json({ error: "Channel is not verified" }, 400);
-	const res = await sendTelegramTest(id);
+	const res = ch.kind === "discord" ? await sendDiscordTest(id) : await sendTelegramTest(id);
 	if (!res.ok) return c.json({ error: res.error ?? "send failed" }, 502);
 	return c.json({ ok: true, externalMessageId: res.externalMessageId });
 });
@@ -961,3 +1000,92 @@ channelsRouter.get("/channels/:id/stats", async (c) => {
 });
 
 export { channelsRouter, telegramWebhookRouter, handleTelegramUpdate };
+
+interface DiscordInteraction {
+	type: number;
+	data?: { custom_id?: string };
+	message?: { embeds?: unknown[] };
+}
+
+type DiscordChannels = Awaited<ReturnType<typeof listActiveDiscordChannelCredentials>>;
+export const discordInteractionsRouter = new Hono<{
+	Variables: { discordChannels: DiscordChannels };
+}>();
+
+discordInteractionsRouter.post(
+	"/channels/discord/interactions",
+	async (c, next) => {
+		const channels = await listActiveDiscordChannelCredentials();
+		if (!channels.length) return c.json({ error: "discord_disabled" }, 404);
+		const signature = c.req.header("X-Signature-Ed25519") ?? "";
+		const timestamp = c.req.header("X-Signature-Timestamp") ?? "";
+		if (!validDiscordHeaders(signature, timestamp)) {
+			return c.json({ error: "invalid_signature" }, 401);
+		}
+		c.set("discordChannels", channels);
+		await next();
+	},
+	bodyLimit({
+		maxSize: WEBHOOK_BODY_LIMIT_BYTES,
+		onError: (c) => c.json({ error: "payload_too_large" }, 413),
+	}),
+	async (c) => {
+		const rawBody = new Uint8Array(await c.req.arrayBuffer());
+		const channels = c.get("discordChannels");
+		let verifiedKey: string | undefined;
+		for (const publicKeyHex of new Set(channels.map((entry) => entry.publicKey))) {
+			const status = await verifyDiscordSignature({
+				publicKeyHex,
+				signatureHex: c.req.header("X-Signature-Ed25519") ?? "",
+				timestamp: c.req.header("X-Signature-Timestamp") ?? "",
+				rawBody,
+			});
+			if (status === "replayed_request") return c.json({ error: status }, 401);
+			if (status === "verified") {
+				verifiedKey = publicKeyHex;
+				break;
+			}
+		}
+		if (!verifiedKey) return c.json({ error: "invalid_signature" }, 401);
+		let interaction: DiscordInteraction;
+		try {
+			interaction = JSON.parse(new TextDecoder().decode(rawBody));
+		} catch {
+			return c.json({ error: "invalid_json" }, 400);
+		}
+		if (interaction?.type === 1) return c.json({ type: 1 });
+		const customId = interaction?.data?.custom_id;
+		if (interaction?.type !== 3 || typeof customId !== "string") {
+			return c.json({ error: "unsupported_interaction" }, 400);
+		}
+		const reply = (content: string) => c.json({ type: 4, data: { content, flags: 64 } });
+		if (customId.startsWith("test:noop")) return reply("Discord interaction received.");
+		const data = parseHitlCallbackData(customId);
+		if (!data) return reply("Unknown action.");
+		const hitl = await getHitlRequest(data.hitlId);
+		const channel = channels.find(
+			(entry) => entry.publicKey === verifiedKey && entry.channel.id === hitl?.channelId,
+		)?.channel;
+		if (!hitl || !channel) return reply("Not authorized.");
+		if (
+			data.action === "approve" &&
+			((await approvalsRefusedFor(channel)) ||
+				!(await channelOwnerMayApprove(channel, hitl.sessionId)))
+		) {
+			return reply("Approve this in the dashboard.");
+		}
+		const result = await resolveProposal({
+			hitlId: hitl.id,
+			action: data.action,
+			promptSha256: hitl.promptSha256 ?? undefined,
+			actor: DISCORD_ACTOR,
+			actorKind: "discord",
+		});
+		const content = hitlOutcomeReply(data.action, result);
+		if (!result.ok) return reply(content);
+		return c.json({
+			type: 7,
+			data: { embeds: interaction.message?.embeds ?? [], content, components: [] },
+		});
+	},
+);

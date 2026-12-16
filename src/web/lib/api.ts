@@ -945,12 +945,12 @@ export const api = {
 			channels: NotificationChannelRecord[];
 			bot: { configured: boolean; webhookSecretConfigured: boolean };
 		}>("/channels"),
-	createChannel: (body: { kind: "telegram"; label?: string }) =>
-		request<{
-			channel: NotificationChannelRecord;
-			enrollmentCode: string;
-			instructions: string;
-		}>("/channels", { method: "POST", body: JSON.stringify(body) }),
+	createChannel: <T extends ChannelEnrollment>(body: T) =>
+		request<
+			T extends { kind: "telegram" }
+				? { channel: NotificationChannelRecord; enrollmentCode: string; instructions: string }
+				: { channel: NotificationChannelRecord }
+		>("/channels", { method: "POST", body: JSON.stringify(body) }),
 	getChannel: (id: string) => request<{ channel: NotificationChannelRecord }>(`/channels/${id}`),
 	/** Unlink a channel and get a fresh one-time enrollment code (shown once). */
 	relinkChannel: (id: string) =>
@@ -1394,6 +1394,17 @@ export interface TelegramWebhookInfo {
 	maxConnections: number | null;
 	allowedUpdates: string[];
 }
+
+type ChannelEnrollment =
+	| { kind: "telegram"; label?: string }
+	| {
+			kind: "discord";
+			label?: string;
+			webhookUrl: string;
+			publicKey: string;
+			botToken?: string;
+			detail?: "minimal" | "full";
+		};
 
 export interface ChannelStats {
 	assignedSessionCount: number;

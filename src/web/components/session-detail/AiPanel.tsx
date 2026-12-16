@@ -54,6 +54,7 @@ function AiWatcherPanel({ sessionId, agentType, fork = false }: AiPanelProps) {
 	const [banner, setBanner] = useState<{ kind: "error" | "info"; text: string } | null>(null);
 	const [advancedOpen, setAdvancedOpen] = useState(false);
 	const telegramEnabled = useLabsStore((s) => s.isEnabled("telegramChannel"));
+	const discordEnabled = useLabsStore((s) => s.isEnabled("discordChannel"));
 
 	const reload = useCallback(async () => {
 		try {
@@ -68,10 +69,17 @@ function AiWatcherPanel({ sessionId, agentType, fork = false }: AiPanelProps) {
 			setProposals(w.proposals);
 			setReports(w.reports);
 			setDelivery(w.promptDelivery);
-			if (telegramEnabled) {
+			if (telegramEnabled || discordEnabled) {
 				try {
 					const ch = await api.getChannels();
-					setChannels(ch.channels.filter((c) => c.verifiedAt && c.isActive));
+					setChannels(
+						ch.channels.filter(
+							(c) =>
+								c.verifiedAt &&
+								c.isActive &&
+								(c.kind === "discord" ? discordEnabled : telegramEnabled),
+						),
+					);
 				} catch {
 					setChannels([]);
 				}
@@ -81,7 +89,7 @@ function AiWatcherPanel({ sessionId, agentType, fork = false }: AiPanelProps) {
 		} finally {
 			setLoading(false);
 		}
-	}, [sessionId, telegramEnabled]);
+	}, [sessionId, telegramEnabled, discordEnabled]);
 
 	useEffect(() => {
 		void reload();
@@ -365,7 +373,7 @@ function AiWatcherPanel({ sessionId, agentType, fork = false }: AiPanelProps) {
 								className="w-full bg-background border border-border rounded px-2 py-1 font-mono text-[11px]"
 							/>
 						</Field>
-						{telegramEnabled && (
+						{(telegramEnabled || discordEnabled) && (
 							<Field
 								label={
 									<span className="flex items-center gap-1.5">
@@ -390,7 +398,7 @@ function AiWatcherPanel({ sessionId, agentType, fork = false }: AiPanelProps) {
 								</select>
 								<div className="mt-1 text-[10px] text-muted-foreground">
 									{channels.length === 0
-										? "No verified channels. Enroll one in Settings → Telegram HITL channel."
+										? "No verified channels. Enroll one in Settings."
 										: "HITL requests will be delivered here in addition to the in-app inbox."}
 								</div>
 							</Field>

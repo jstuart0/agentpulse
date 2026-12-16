@@ -21,6 +21,7 @@ export const ALLOWED_BARE_FETCH_FILES: readonly string[] = [
 	"src/server/services/ai/llm/list-models.ts",
 	"src/server/services/ai/metrics.ts",
 	"src/server/services/channels/telegram.ts",
+	"src/server/services/channels/discord.ts",
 	"src/server/services/push/relay-client.ts",
 	"src/server/services/telemetry.ts",
 	"src/supervisor/index.ts",

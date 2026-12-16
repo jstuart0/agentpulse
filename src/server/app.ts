@@ -37,7 +37,11 @@ import aiWatcherRouter from "./routes/ai-watcher.js";
 import { askRouter } from "./routes/ask.js";
 import { authRouter } from "./routes/auth.js";
 import { capabilitiesRouter } from "./routes/capabilities.js";
-import { channelsRouter, telegramWebhookRouter } from "./routes/channels.js";
+import {
+	channelsRouter,
+	discordInteractionsRouter,
+	telegramWebhookRouter,
+} from "./routes/channels.js";
 import { codexApprovalsRouter } from "./routes/codex-approvals.js";
 import { cspReportRouter } from "./routes/csp-report.js";
 import { devicesRouter } from "./routes/devices.js";
@@ -137,6 +141,8 @@ api.route("/v1", channelsRouter);
 // those wildcard middlewares across the whole parent router — which
 // means anything inside `api` can get shadowed by their auth guard.
 // Mounting the webhook on the root app sidesteps that entirely.
+app.route("/api/v1", discordInteractionsRouter);
+app.route("/app-api/v1", discordInteractionsRouter);
 app.route("/api/v1", telegramWebhookRouter);
 app.route("/app-api/v1", telegramWebhookRouter);
 

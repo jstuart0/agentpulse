@@ -23,7 +23,7 @@ import { parseDbTimestamp } from "../util/db-time.js";
 import { redact } from "./redactor.js";
 import type { WatcherConfigRecord } from "./watcher-config-service.js";
 
-export type AuditActorKind = "user" | "telegram" | "auto";
+export type AuditActorKind = "user" | "telegram" | "discord" | "auto";
 
 export interface AuditIntent {
 	sessionId: string;

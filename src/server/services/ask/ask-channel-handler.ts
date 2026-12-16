@@ -19,6 +19,7 @@ export interface AddChannelPayload {
 function detectChannelKind(message: string): NotificationChannelKind | null {
 	const lower = message.toLowerCase();
 	if (lower.includes("telegram")) return "telegram";
+	if (lower.includes("discord")) return "discord";
 	if (lower.includes("webhook")) return "webhook";
 	if (lower.includes("email")) return "email";
 	return null;
@@ -39,7 +40,8 @@ export async function handleChannelSetupRequest(
 	const kind = detectChannelKind(message);
 	if (!kind) {
 		return {
-			replyText: "Which channel type would you like to set up? (telegram, webhook, or email)",
+			replyText:
+				"Which channel type would you like to set up? (telegram, discord, webhook, or email)",
 			actionRequestId: null,
 		};
 	}
@@ -56,7 +58,10 @@ export async function handleChannelSetupRequest(
 	});
 
 	return {
-		replyText: `I've queued a new **${kind}** channel setup — approve in inbox to create it. After approval, you'll receive setup instructions.`,
+		replyText:
+			kind === "discord"
+				? "Approve the Discord setup request in your inbox for enrollment instructions. Keep your webhook URL and token in Settings → Discord."
+				: `I've queued a new **${kind}** channel setup — approve in inbox to create it. After approval, you'll receive setup instructions.`,
 		actionRequestId: actionRequest.id,
 	};
 }

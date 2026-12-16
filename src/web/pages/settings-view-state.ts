@@ -26,6 +26,7 @@ export type SettingsSectionId =
 	| "ai"
 	| "workspaces"
 	| "telegram"
+	| "discord"
 	| "team"
 	| "keys"
 	| "mobile"
@@ -43,6 +44,7 @@ export function settingsSectionOrder(teamOn: boolean): SettingsSectionId[] {
 		"ai",
 		"workspaces",
 		"telegram",
+		"discord",
 	];
 	return teamOn
 		? ["appearance", "team", "keys", "mobile", "account", ...tail, "updates", "server"]

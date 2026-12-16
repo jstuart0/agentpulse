@@ -8,6 +8,7 @@ import { AccountPanel } from "../components/settings/AccountPanel.js";
 import { AdminSettingsGroup } from "../components/settings/AdminSettingsGroup.js";
 import { AiSettingsPanel } from "../components/settings/AiSettingsPanel.js";
 import { ApiKeysPanel } from "../components/settings/ApiKeysPanel.js";
+import { DiscordChannelPanel } from "../components/settings/DiscordChannelPanel.js";
 import { LabsPanel } from "../components/settings/LabsPanel.js";
 import { PairDevicePanel } from "../components/settings/PairDevicePanel.js";
 import { SettingsSection } from "../components/settings/SettingsSection.js";
@@ -54,6 +55,7 @@ const launchModeLabels = {
 export function SettingsPage() {
 	const aiSettingsEnabled = useLabsStore((s) => s.isEnabled("aiSettingsPanel"));
 	const telegramEnabled = useLabsStore((s) => s.isEnabled("telegramChannel"));
+	const discordEnabled = useLabsStore((s) => s.isEnabled("discordChannel"));
 	const ui = useOwnershipUi();
 	const isLocalAccount = useUserStore((s) => s.user?.source === "local");
 	const viewerUserId = useUserStore((s) => s.userId);
@@ -512,6 +514,20 @@ export function SettingsPage() {
 						<WorkspacesPanel />
 					</AdminSettingsGroup>
 				</section>
+			</>
+		),
+		discord: (
+			<>
+				{discordEnabled && (
+					<section className="border border-border bg-card rounded-lg p-5 mb-6 relative">
+						<h2 className="text-sm font-semibold">
+							Discord <LabsBadge />
+						</h2>
+						<AdminSettingsGroup locked={ui.adminSettingsLocked}>
+							<DiscordChannelPanel />
+						</AdminSettingsGroup>
+					</section>
+				)}
 			</>
 		),
 		telegram: (
