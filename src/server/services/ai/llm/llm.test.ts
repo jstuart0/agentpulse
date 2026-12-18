@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createAnthropicAdapter } from "./anthropic.js";
 import { createCohereAdapter } from "./cohere.js";
+import { listAvailableModels } from "./list-models.js";
+import { createMistralAdapter } from "./mistral.js";
 import { createOpenAICompatibleAdapter } from "./openai-compatible.js";
 import { priceCompletion } from "./pricing.js";
+import { getAdapter } from "./registry.js";
 import {
 	type LlmAdapter,
 	LlmError,
@@ -177,6 +180,76 @@ describe("openai-compatible adapter", () => {
 	});
 });
 
+describe("mistral adapter", () => {
+	const provider = { kind: "mistral", apiKey: "test-key" } as const;
+	const request = {
+		model: "mistral-small-latest",
+		systemPrompt: "sys",
+		transcriptPrompt: "body",
+		disableReasoning: true,
+	};
+
+	test("registry dispatches authenticated chat completions without reasoning flags", async () => {
+		mockFetch(
+			Response.json({
+				choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
+				usage: { prompt_tokens: 12, completion_tokens: 3 },
+			}),
+		);
+		const adapter = getAdapter(provider);
+		expect(adapter.kind).toBe("mistral");
+		const result = await adapter.complete(request);
+		const [{ url, init }] = capturedRequests;
+		expect(url).toBe("https://api.mistral.ai/v1/chat/completions");
+		expect(init.method).toBe("POST");
+		expect(new Headers(init.headers).get("Authorization")).toBe("Bearer test-key");
+		const body = JSON.parse(String(init.body));
+		expect(body.model).toBe(request.model);
+		expect(body.messages).toEqual([
+			{ role: "system", content: "sys" },
+			{ role: "user", content: "body" },
+		]);
+		expect(body).not.toHaveProperty("think");
+		expect(body).not.toHaveProperty("chat_template_kwargs");
+		expect(body).not.toHaveProperty("reasoning_effort");
+		expect(result.text).toBe("ok");
+		expect(result.stopReason).toBe("end");
+		expect(result.usage).toEqual({ inputTokens: 12, outputTokens: 3, estimated: false });
+	});
+
+	test("respects a custom base URL with trailing slashes", async () => {
+		mockFetch(Response.json({ choices: [{ message: { content: "ok" } }] }));
+		const adapter = getAdapter({ ...provider, baseUrl: "https://proxy.example.test/v1//" });
+		await adapter.complete(request);
+		expect(capturedRequests[0].url).toBe("https://proxy.example.test/v1/chat/completions");
+	});
+
+	for (const [status, subType] of [
+		[429, "transient_rate_limit"],
+		[503, "transient_timeout"],
+	] as const) {
+		test(`classifies HTTP ${status} as ${subType}`, async () => {
+			mockFetch(new Response("busy", { status }));
+			const adapter = createMistralAdapter({ apiKey: provider.apiKey });
+			const error = await adapter.complete(request).catch((err) => err);
+			expect(error).toBeInstanceOf(LlmError);
+			expect(error.subType).toBe(subType);
+			expect(error.status).toBe(status);
+		});
+	}
+
+	test("discovers selectable model IDs using Bearer authentication", async () => {
+		mockFetch(Response.json({ data: [{ id: request.model }, { id: "mistral-large-latest" }] }));
+		const result = await listAvailableModels(provider);
+		const [{ url, init }] = capturedRequests;
+		expect(url).toBe("https://api.mistral.ai/v1/models");
+		expect(init.method).toBe("GET");
+		expect(new Headers(init.headers).get("Authorization")).toBe("Bearer test-key");
+		if (!result.ok) throw new Error(result.error);
+		expect(result.models.map((model) => model.id)).toEqual(["mistral-large-latest", request.model]);
+	});
+});
+
 describe("token estimator", () => {
 	test("is monotonic", () => {
 		expect(estimateTokens("")).toBe(1);
@@ -185,6 +258,24 @@ describe("token estimator", () => {
 });
 
 describe("pricing", () => {
+	for (const [model, input, output] of [
+		["mistral-small-latest", 15, 60],
+		["mistral-small-2506", 10, 30],
+		["mistral-large-latest", 50, 150],
+		["mistral-large-2512", 50, 150],
+		["mistral-large-2411", 200, 600],
+		["open-mistral-nemo", 15, 15],
+		["open-mistral-nemo-2407", 15, 15],
+		["mistral-nemo-latest", 15, 15],
+	] as const) {
+		test(`prices a million input or output tokens for ${model}`, () => {
+			const inputOnly = { inputTokens: 1_000_000, outputTokens: 0, estimated: false };
+			const outputOnly = { inputTokens: 0, outputTokens: 1_000_000, estimated: false };
+			expect(priceCompletion("mistral", model, inputOnly)).toBe(input);
+			expect(priceCompletion("mistral", model, outputOnly)).toBe(output);
+		});
+	}
+
 	test("free for openai_compatible regardless of model", () => {
 		expect(
 			priceCompletion("openai_compatible", "qwen2.5:7b", {

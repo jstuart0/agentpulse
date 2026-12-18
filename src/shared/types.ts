@@ -47,6 +47,7 @@ export const KNOWN_PROVIDER_KINDS = [
 	"openrouter",
 	"openai_compatible",
 	"cohere",
+	"mistral",
 ] as const;
 export type ProviderKind = (typeof KNOWN_PROVIDER_KINDS)[number];
 
