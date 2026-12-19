@@ -392,8 +392,20 @@ describe("the detail read's lookup of the newest fork is an index seek, and only
 				meter.restore();
 			}
 			expect(statement, "the read's SQL").toBeDefined();
+			// The server never runs ANALYZE. Another suite in this process may have analysed the shared
+			// database while control_actions held rows of one session, and SQLite would then judge the
+			// index useless and scan: judge the plan as a server's database would be, with no statistics.
+			const sqlite = getSqlite();
+			const lookup = sqlite.prepare("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_stat1'");
+			const hasStats = lookup.get();
+			lookup.finalize();
+			if (hasStats) {
+				sqlite.exec("DELETE FROM sqlite_stat1 WHERE tbl = 'control_actions'");
+				// A deleted statistics row counts only once SQLite reloads them.
+				sqlite.exec("ANALYZE sqlite_schema");
+			}
 			// Prepared and finalized here: a cached statement left open would hold a lock for the next test file.
-			const explain = getSqlite().prepare(`EXPLAIN QUERY PLAN ${statement?.sql}`);
+			const explain = sqlite.prepare(`EXPLAIN QUERY PLAN ${statement?.sql}`);
 			let plan: string[];
 			try {
 				plan = (

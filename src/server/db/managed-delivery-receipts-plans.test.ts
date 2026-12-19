@@ -75,7 +75,8 @@ describeSqliteOnly("receipts plans — SQLite", () => {
 
 	test("the conflict-check lookup searches the unique (session_id, receipt_key) index; the prune batch walks the created_at index with no sort", async () => {
 		await seed();
-		getSqlite().exec("ANALYZE");
+		// Only this table: a whole-database ANALYZE leaves statistics other suites in this process plan against.
+		getSqlite().exec("ANALYZE managed_delivery_receipts");
 		const lookupPlan = plan(lookup());
 		expect(lookupPlan, lookupPlan).toContain("uq_managed_delivery_receipts_session_key");
 		expect(lookupPlan, lookupPlan).toMatch(/SEARCH/);
