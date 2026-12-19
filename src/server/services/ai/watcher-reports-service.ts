@@ -179,7 +179,22 @@ async function settle(
 		.where(and(eq(aiWatcherReports.id, id), eq(aiWatcherReports.status, "claimed")));
 }
 
-/** What happened to the Telegram copy. `sentAt` is stamped only for `sent`. */
+/** The channel kinds whose copy of a report is rate-limited on its own budget. */
+export type ReportChannelKind = "telegram" | "discord";
+
+/** The stored status for what happened to a report's copy on this kind of channel. */
+export function copyStatus(
+	kind: ReportChannelKind,
+	outcome: "sent" | "skipped_rate_limit" | "failed",
+): WatcherReportTelegramStatus {
+	return kind === "discord" ? `discord_${outcome}` : outcome;
+}
+
+/**
+ * What happened to the chat copy of a report (the column is named for Telegram,
+ * which came first; Discord's statuses live in it too). `sentAt` is stamped only
+ * for a status that means "sent".
+ */
 export async function markTelegram(
 	id: string,
 	status: WatcherReportTelegramStatus,
@@ -189,7 +204,7 @@ export async function markTelegram(
 		.update(aiWatcherReports)
 		.set({
 			telegramStatus: status,
-			telegramSentAt: status === "sent" ? sentAt.toISOString() : null,
+			telegramSentAt: status === "sent" || status === "discord_sent" ? sentAt.toISOString() : null,
 		})
 		.where(eq(aiWatcherReports.id, id));
 }
@@ -222,22 +237,32 @@ async function newestIso(
  * When the last report was sent to Telegram for this session (any verdict), as
  * epoch ms, or null. A routine report waits ten minutes after it.
  */
-export async function lastRoutineSentAt(sessionId: string): Promise<number | null> {
+export async function lastRoutineSentAt(
+	sessionId: string,
+	kind: ReportChannelKind = "telegram",
+): Promise<number | null> {
 	return newestIso(
 		aiWatcherReports.telegramSentAt,
-		and(eq(aiWatcherReports.sessionId, sessionId), eq(aiWatcherReports.telegramStatus, "sent")),
+		and(
+			eq(aiWatcherReports.sessionId, sessionId),
+			eq(aiWatcherReports.telegramStatus, copyStatus(kind, "sent")),
+		),
 	);
 }
 
 /** How many escalations (`stuck`, `needs_you`) went to Telegram for this session since `sinceMs`. */
-export async function escalationsSentSince(sessionId: string, sinceMs: number): Promise<number> {
+export async function escalationsSentSince(
+	sessionId: string,
+	sinceMs: number,
+	kind: ReportChannelKind = "telegram",
+): Promise<number> {
 	const [row] = await getDb()
 		.select({ n: count() })
 		.from(aiWatcherReports)
 		.where(
 			and(
 				eq(aiWatcherReports.sessionId, sessionId),
-				eq(aiWatcherReports.telegramStatus, "sent"),
+				eq(aiWatcherReports.telegramStatus, copyStatus(kind, "sent")),
 				inArray(aiWatcherReports.verdict, ["stuck", "needs_you"]),
 				gte(aiWatcherReports.telegramSentAt, new Date(sinceMs).toISOString()),
 			),

@@ -313,10 +313,21 @@ export async function closeOpenHitl(
 	return rows.length > 0;
 }
 
-/** A Telegram copy of this request was sent: counted toward the global Telegram cap. */
-export async function stampHitlTelegramSent(id: string): Promise<void> {
+/** Suffix on `telegram_sent_at` that marks a copy sent to Discord (a bare ISO time is Telegram's). */
+export const HITL_DISCORD_STAMP_SUFFIX = "|discord";
+
+/**
+ * A chat copy of this request was sent: counted toward that kind's global cap. The kind is written
+ * into the stamp itself, so deleting or changing the channel row later can't reclassify the send.
+ * (The stamp stays an ISO time followed by the suffix, which still compares as a time.)
+ */
+export async function stampHitlTelegramSent(
+	id: string,
+	kind: "telegram" | "discord" = "telegram",
+): Promise<void> {
+	const at = new Date().toISOString();
 	await getDb()
 		.update(aiHitlRequests)
-		.set({ telegramSentAt: new Date().toISOString() })
+		.set({ telegramSentAt: kind === "discord" ? `${at}${HITL_DISCORD_STAMP_SUFFIX}` : at })
 		.where(eq(aiHitlRequests.id, id));
 }

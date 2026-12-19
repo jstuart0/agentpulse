@@ -183,6 +183,17 @@ spec:
         - name: agentpulse
           port: 3000
 
+    # AgentPulse verifies Discord interactions with Ed25519 signatures.
+    - match: Host(`agentpulse.example.com`) && Path(`/api/v1/channels/discord/interactions`)
+      kind: Rule
+      priority: 100
+      middlewares:
+        - name: agentpulse-ratelimit-public
+          namespace: agentpulse
+      services:
+        - name: agentpulse
+          port: 3000
+
     # Setup / installer scripts — public download paths.
     - match: Host(`agentpulse.example.com`) && Path(`/setup.sh`)
       kind: Rule

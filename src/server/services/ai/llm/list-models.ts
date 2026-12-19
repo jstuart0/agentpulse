@@ -1,3 +1,4 @@
+import { MISTRAL_BASE_URL } from "./mistral.js";
 import type { ProviderKind } from "./types.js";
 
 /**
@@ -54,6 +55,8 @@ function defaultBaseUrl(kind: ProviderKind): string {
 			return "https://generativelanguage.googleapis.com/v1beta/openai";
 		case "openai_compatible":
 			return "http://localhost:11434/v1";
+		case "mistral":
+			return MISTRAL_BASE_URL;
 		case "cohere":
 			return "https://api.cohere.com";
 	}

@@ -1,3 +1,4 @@
+import { discordAdapter } from "./discord.js";
 import { telegramAdapter } from "./telegram.js";
 import type { NotificationChannelAdapter, NotificationChannelKind } from "./types.js";
 
@@ -7,6 +8,7 @@ import type { NotificationChannelAdapter, NotificationChannelKind } from "./type
  */
 const REGISTRY: Record<NotificationChannelKind, NotificationChannelAdapter> = {
 	telegram: telegramAdapter,
+	discord: discordAdapter,
 	// webhook / email can be plugged in here later.
 	webhook: {
 		kind: "webhook",

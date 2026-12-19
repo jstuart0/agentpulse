@@ -53,7 +53,7 @@ export type SemanticStatus =
 	| "waiting";
 export type SessionStatus = "active" | "idle" | "completed" | "failed" | "archived";
 export type HitlReplyKind = "approve" | "decline" | "custom";
-export type NotificationChannelKind = "telegram" | "webhook" | "email";
+export type NotificationChannelKind = "telegram" | "discord" | "webhook" | "email";
 export type SessionMutationKind = "stop" | "archive" | "delete";
 export type AskThreadOrigin = "web" | "telegram";
 export type ActionRequestDecision = "applied" | "declined";

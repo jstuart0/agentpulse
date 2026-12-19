@@ -86,6 +86,12 @@ export const LABS_REGISTRY: readonly LabsFlagDefinition[] = [
 		defaultEnabled: false,
 	},
 	{
+		key: "discordChannel",
+		label: "Discord HITL channel",
+		description: "Send proposals and Notify reports to Discord with interactive approval buttons.",
+		defaultEnabled: false,
+	},
+	{
 		key: "askAssistant",
 		label: "Ask assistant",
 		description:

@@ -47,6 +47,7 @@ export const KNOWN_PROVIDER_KINDS = [
 	"openrouter",
 	"openai_compatible",
 	"cohere",
+	"mistral",
 ] as const;
 export type ProviderKind = (typeof KNOWN_PROVIDER_KINDS)[number];
 
@@ -131,7 +132,12 @@ export type AlertRuleType = (typeof KNOWN_ALERT_RULE_TYPES)[number];
 // Notification channel transports. Drives both the runtime allowlist
 // for inbox composition and the action-request executor; web `api.ts`
 // re-exports for client-side type sharing.
-export const KNOWN_NOTIFICATION_CHANNEL_KINDS = ["telegram", "webhook", "email"] as const;
+export const KNOWN_NOTIFICATION_CHANNEL_KINDS = [
+	"telegram",
+	"discord",
+	"webhook",
+	"email",
+] as const;
 export type NotificationChannelKind = (typeof KNOWN_NOTIFICATION_CHANNEL_KINDS)[number];
 
 // Bare session-mutation actions used by:
@@ -169,6 +175,7 @@ export const KNOWN_LABS_FLAGS = [
 	"launchRecommendation",
 	"riskClasses",
 	"telegramChannel",
+	"discordChannel",
 	"askAssistant",
 	"sessionSummary",
 ] as const;
@@ -1363,7 +1370,11 @@ export type WatcherReportTelegramStatus =
 	| "sent"
 	| "skipped_rate_limit"
 	| "skipped_no_channel"
-	| "failed";
+	| "failed"
+	// A Discord copy. Kept apart from Telegram's so the two rate budgets don't spend each other's.
+	| "discord_sent"
+	| "discord_skipped_rate_limit"
+	| "discord_failed";
 
 /** One Notify report, as the AI panel lists it. */
 export interface WatcherReport {

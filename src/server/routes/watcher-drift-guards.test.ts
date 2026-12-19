@@ -108,9 +108,11 @@ describe("the routes that act as a person check Origin", () => {
 		"routes/channels.ts",
 	];
 	const EXPECTED = [
+		"PATCH /channels/:id/config",
 		"POST /ai/action-requests/:id/decide",
 		"POST /ai/inbox/hitl/:id/decide",
 		"POST /ai/proposals/:id/decision",
+		"POST /channels",
 		"POST /channels/:id/relink",
 		"PUT /ai/sessions/:sessionId/watcher",
 		"PUT /ai/status",
@@ -131,7 +133,7 @@ describe("the routes that act as a person check Origin", () => {
 		return out;
 	}
 
-	test("exactly these six routes call refuseBadOrigin", () => {
+	test("exactly these eight routes call refuseBadOrigin", () => {
 		const found = FILES.flatMap((f) => guardedRoutes(readFileSync(join(SERVER, f), "utf8"))).sort();
 		expect(found).toEqual(EXPECTED);
 	});

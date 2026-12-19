@@ -308,6 +308,25 @@ describe("timing and counts", () => {
 		expect(await reports.escalationsSentSince(sessionId, Date.now() - 60 * 60_000)).toBe(2);
 		expect(await reports.escalationsSentSince(sessionId, Date.now() - 120 * 60_000)).toBe(3);
 	});
+
+	test("a Discord copy is recorded and counted apart from the Telegram one", async () => {
+		const sessionId = await freshSession();
+		const id = await plant(sessionId, "p:1", { status: "delivered", verdict: "needs_you" });
+		const at = new Date("2026-10-01T10:00:00.000Z");
+		await reports.markTelegram(id, reports.copyStatus("discord", "sent"), at);
+		expect(await rowOf(id)).toMatchObject({
+			telegramStatus: "discord_sent",
+			telegramSentAt: at.toISOString(),
+		});
+		await reports.markTelegram(id, reports.copyStatus("discord", "skipped_rate_limit"));
+		expect(await rowOf(id)).toMatchObject({ telegramSentAt: null });
+		await reports.markTelegram(id, reports.copyStatus("discord", "sent"));
+		const since = Date.now() - 60_000;
+		expect(await reports.lastRoutineSentAt(sessionId)).toBeNull();
+		expect(await reports.lastRoutineSentAt(sessionId, "discord")).not.toBeNull();
+		expect(await reports.escalationsSentSince(sessionId, since)).toBe(0);
+		expect(await reports.escalationsSentSince(sessionId, since, "discord")).toBe(1);
+	});
 });
 
 describe("listings", () => {

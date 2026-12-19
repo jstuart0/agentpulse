@@ -1,7 +1,7 @@
 import { stampHitlTelegramSent } from "../ai/hitl-service.js";
 import { getChannel } from "./channels-service.js";
 import { getChannelAdapter } from "./registry.js";
-import { telegramGlobalCapReached } from "./telegram-budget.js";
+import { channelGlobalCapReached } from "./telegram-budget.js";
 import type {
 	ChannelDeliveryResult,
 	SendChannelMessageInput,
@@ -15,7 +15,7 @@ export type HitlDeliveryResult = {
 	ok: boolean;
 	externalMessageId?: string;
 	error?: string;
-	/** True when nothing was sent on purpose (the global Telegram cap): not a delivery failure. */
+	/** True when nothing was sent on purpose (the global send cap): not a delivery failure. */
 	skipped?: boolean;
 };
 
@@ -26,7 +26,7 @@ export type HitlDeliveryResult = {
  * tab. Every delivery attempt is audited via emitAiEvent by the caller.
  *
  * The message goes out at the channel's `detail` setting (`minimal` unless the
- * owner chose `full`). Over the global cap on Telegram messages per hour the
+ * owner chose `full`). Over the global cap on messages per hour for the channel's kind the
  * send is skipped and the request stays open in the app. A successful send is
  * stamped on the request so it counts toward that cap.
  */
@@ -44,15 +44,19 @@ export async function dispatchHitlToChannel(input: {
 		return { ok: false, error: `${adapter.kind} adapter is not configured` };
 	}
 
-	if (channel.kind === "telegram" && (await telegramGlobalCapReached())) {
-		return { ok: false, skipped: true, error: "Telegram send cap reached for this hour" };
+	if (
+		(channel.kind === "telegram" || channel.kind === "discord") &&
+		(await channelGlobalCapReached(channel.kind))
+	) {
+		const name = channel.kind === "discord" ? "Discord" : "Telegram";
+		return { ok: false, skipped: true, error: `${name} send cap reached for this hour` };
 	}
 
 	const detail = channel.config?.detail === "full" ? "full" : "minimal";
 	try {
 		const result = await adapter.send(channel, { ...input.message, detail });
-		if (result.ok && channel.kind === "telegram") {
-			await stampHitlTelegramSent(input.message.hitlId);
+		if (result.ok && (channel.kind === "telegram" || channel.kind === "discord")) {
+			await stampHitlTelegramSent(input.message.hitlId, channel.kind);
 		}
 		return result;
 	} catch (err) {
