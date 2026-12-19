@@ -85,11 +85,19 @@ const MODEL_RATES: Array<{ match: RegExp; rate: ModelRate }> = [
 	{ match: /^gemini-1\.5-flash/, rate: { inputPer1M: 8, outputPer1M: 30 } },
 	{ match: /^gemini-1\.5-pro/, rate: { inputPer1M: 125, outputPer1M: 500 } },
 	{ match: /^gemini-2/, rate: { inputPer1M: 100, outputPer1M: 400 } },
-	// Mistral AI — provisional list rates. Match older releases before the current aliases.
+	// Mistral AI, USD per 1M tokens as cents. Checked 2026-12-19 against
+	// docs.mistral.ai/inference/pricing: Small 4 (mistral-small-2603 and the
+	// -latest alias) $0.15 in / $0.60 out; Large 4 (mistral-large-latest)
+	// $0.70 in / $2.10 out. NOT on that page, carried from earlier public
+	// lists and unverified today: Small 2501-2506 ($0.10/$0.30), Large 2 2407
+	// and 2411 ($2/$6), Large 3 2512 ($0.50/$1.50, the figure mistral.ai/pricing
+	// gives for an unversioned "Mistral Large"), Nemo ($0.15/$0.15).
+	// Older releases precede the current aliases.
 	{ match: /^mistral-small-25\d{2}$/, rate: { inputPer1M: 10, outputPer1M: 30 } },
 	{ match: /^mistral-small(?:-|$)/, rate: { inputPer1M: 15, outputPer1M: 60 } },
 	{ match: /^mistral-large-24\d{2}$/, rate: { inputPer1M: 200, outputPer1M: 600 } },
-	{ match: /^mistral-large(?:-|$)/, rate: { inputPer1M: 50, outputPer1M: 150 } },
+	{ match: /^mistral-large-2512$/, rate: { inputPer1M: 50, outputPer1M: 150 } },
+	{ match: /^mistral-large(?:-|$)/, rate: { inputPer1M: 70, outputPer1M: 210 } },
 	{ match: /^(?:open-)?mistral-nemo(?:-|$)/, rate: { inputPer1M: 15, outputPer1M: 15 } },
 	// Cohere
 	{ match: /^command-r-plus/, rate: { inputPer1M: 250, outputPer1M: 1000 } },

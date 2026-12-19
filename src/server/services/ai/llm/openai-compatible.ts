@@ -44,6 +44,11 @@ interface OpenAICompatibleParams {
  *     for other models, which have no use for it. `google` gets nothing: some
  *     models there cannot turn thinking off. A reasoning model that spends its
  *     budget thinking anyway now ends in an `empty_output` error, not a bad answer.
+ *   - `mistral` gets no reasoning flag at all. Its `reasoning_effort` is
+ *     documented per model (Small 4 takes high/none, Large 4 takes
+ *     low/medium/high and rejects none) and a pinned older model may reject
+ *     the parameter, so a single value is not safe. An answer that is only
+ *     reasoning ends in `empty_output`, as for `google`.
  */
 /**
  * The lowest `reasoning_effort` an OpenAI model accepts, or null for a model
@@ -59,6 +64,11 @@ export function openAiLowestEffort(model: string): "none" | "minimal" | "low" | 
 }
 
 const THINKING_FLAGS_KINDS: ReadonlySet<ProviderKind> = new Set(["openai_compatible"]);
+/**
+ * Mistral's chat API documents no `stream_options` and reports usage in every
+ * streamed chunk already; its request schema is strict about unknown fields.
+ */
+const NO_STREAM_OPTIONS_KINDS: ReadonlySet<ProviderKind> = new Set(["mistral"]);
 const REASONING_EFFORT_KINDS: ReadonlySet<ProviderKind> = new Set([
 	"openai_compatible",
 	"openrouter",
@@ -222,8 +232,9 @@ export function createOpenAICompatibleAdapter(params: OpenAICompatibleParams): L
 				stream: true,
 				// Ollama + OpenAI both support usage in the final SSE chunk
 				// when stream_options.include_usage = true. Harmless on the
-				// servers that ignore the option.
-				stream_options: { include_usage: true },
+				// servers that ignore the option; withheld from kinds whose
+				// schema rejects it.
+				...(NO_STREAM_OPTIONS_KINDS.has(kind) ? {} : { stream_options: { include_usage: true } }),
 			};
 
 			const response = await llmFetch(

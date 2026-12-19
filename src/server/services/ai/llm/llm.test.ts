@@ -217,6 +217,34 @@ describe("mistral adapter", () => {
 		expect(result.usage).toEqual({ inputTokens: 12, outputTokens: 3, estimated: false });
 	});
 
+	test("streaming omits stream_options and every reasoning flag, and reads usage", async () => {
+		const sse = [
+			{ choices: [{ delta: { content: "he" } }] },
+			{ choices: [{ delta: { content: "llo" }, finish_reason: "stop" }] },
+			{ choices: [], usage: { prompt_tokens: 7, completion_tokens: 2 } },
+		]
+			.map((c) => `data: ${JSON.stringify(c)}\n\n`)
+			.join("");
+		mockFetch(() => new Response(`${sse}data: [DONE]\n\n`, { status: 200 }));
+		const events = [];
+		const adapter = getAdapter(provider);
+		if (!adapter.completeStream) throw new Error("mistral adapter must stream");
+		for await (const ev of adapter.completeStream(request)) events.push(ev);
+		const body = JSON.parse(String(capturedRequests[0].init.body));
+		expect(body.stream).toBe(true);
+		for (const key of ["stream_options", "reasoning_effort", "think", "chat_template_kwargs"]) {
+			expect(body).not.toHaveProperty(key);
+		}
+		let text = "";
+		let usage: unknown;
+		for (const ev of events) {
+			if (ev.kind === "delta") text += ev.text;
+			if (ev.kind === "done") usage = ev.response.usage;
+		}
+		expect(text).toBe("hello");
+		expect(usage).toMatchObject({ inputTokens: 7, outputTokens: 2 });
+	});
+
 	test("respects a custom base URL with trailing slashes", async () => {
 		mockFetch(Response.json({ choices: [{ message: { content: "ok" } }] }));
 		const adapter = getAdapter({ ...provider, baseUrl: "https://proxy.example.test/v1//" });
@@ -261,7 +289,9 @@ describe("pricing", () => {
 	for (const [model, input, output] of [
 		["mistral-small-latest", 15, 60],
 		["mistral-small-2506", 10, 30],
-		["mistral-large-latest", 50, 150],
+		["mistral-large-latest", 70, 210],
+		["mistral-large-4-0", 70, 210],
+		["mistral-small-2603", 15, 60],
 		["mistral-large-2512", 50, 150],
 		["mistral-large-2411", 200, 600],
 		["open-mistral-nemo", 15, 15],
