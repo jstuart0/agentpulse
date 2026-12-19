@@ -111,9 +111,9 @@ describe("renderers", () => {
 		expect(renderSystemdTimerUnits(withCa).service).toContain(
 			`Environment="NODE_EXTRA_CA_CERTS=${ca}"`,
 		);
-		expect(
-			renderSystemdTimerUnits({ ...withCa, caCertPath: "/h/50%/a\"b.pem" }).service,
-		).toContain('Environment="NODE_EXTRA_CA_CERTS=/h/50%%/a\\"b.pem"');
+		expect(renderSystemdTimerUnits({ ...withCa, caCertPath: '/h/50%/a"b.pem' }).service).toContain(
+			'Environment="NODE_EXTRA_CA_CERTS=/h/50%%/a\\"b.pem"',
+		);
 		expect(renderSystemdTimerUnits(spec).service).not.toContain("NODE_EXTRA_CA_CERTS");
 		expect(() => renderSystemdTimerUnits({ ...withCa, caCertPath: "/x\ny" })).toThrow();
 	});

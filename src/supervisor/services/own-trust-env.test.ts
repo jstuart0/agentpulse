@@ -29,7 +29,10 @@ describe("the supervisor's certificate setting stays its own", () => {
 		process.env.NODE_EXTRA_CA_CERTS = "/server-ca.pem";
 		try {
 			dropOwnTrustFromEnv();
-			const r = spawnSync(process.execPath, ["-e", "console.log(process.env.NODE_EXTRA_CA_CERTS ?? 'unset')"]);
+			const r = spawnSync(process.execPath, [
+				"-e",
+				"console.log(process.env.NODE_EXTRA_CA_CERTS ?? 'unset')",
+			]);
 			expect(r.stdout.toString().trim()).toBe("unset");
 		} finally {
 			if (prior === undefined) delete process.env.NODE_EXTRA_CA_CERTS;
@@ -44,8 +47,21 @@ describe("the supervisor's certificate setting stays its own", () => {
 			const key = join(root, "k.pem");
 			const crt = join(root, "c.pem");
 			const gen = spawnSync(OPENSSL as string, [
-				"req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", crt, "-days", "2",
-				"-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+				"req",
+				"-x509",
+				"-newkey",
+				"rsa:2048",
+				"-nodes",
+				"-keyout",
+				key,
+				"-out",
+				crt,
+				"-days",
+				"2",
+				"-subj",
+				"/CN=localhost",
+				"-addext",
+				"subjectAltName=DNS:localhost",
 			]);
 			expect(gen.status).toBe(0);
 			const script = join(root, "probe.ts");

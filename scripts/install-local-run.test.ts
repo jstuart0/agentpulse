@@ -153,6 +153,7 @@ const GIT_ANSWERS = [
 
 const CURL_STUB = [
 	'echo "curl $*" >> "$AP_STUB_LOG"',
+	'echo "CAENV curl ${NODE_EXTRA_CA_CERTS-unset}" >> "$AP_STUB_LOG"',
 	'url=""; out=""; prev=""',
 	'for a in "$@"; do',
 	'  if [ "$prev" = "-o" ]; then out="$a"; fi',
@@ -178,6 +179,8 @@ type PathOpts = {
 	python3?: boolean;
 	git?: boolean;
 	sha?: boolean;
+	/** Put the real openssl on PATH (the --ca-cert inspection needs it). */
+	openssl?: boolean;
 	/** Directories put in front of the stub directory (a Bun, a managers' bin). */
 	prefix?: string[];
 	stubs?: Record<string, string>;
@@ -204,6 +207,7 @@ function buildStubDir(o: Omit<PathOpts, "prefix">): string {
 		...(o.unzip === false ? [] : ["unzip"]),
 		...(o.python3 === false ? [] : ["python3"]),
 		...(o.sha === false ? [] : [SHA_TOOL]),
+		...(o.openssl ? ["openssl"] : []),
 	];
 	const stubs: Record<string, string> = {
 		uname: `case "\${1-}" in -m) echo "$AP_TEST_M" ;; *) echo "$AP_TEST_S" ;; esac`,
@@ -241,7 +245,7 @@ function installBun(prefix: string, version = "1.3.12"): string {
 			`case "\${1-}" in --version) echo "${version}"; exit 0 ;; esac`,
 			"n=$(cat | wc -c | tr -d ' ')",
 			'echo "$0 $* stdin=$n" >> "$AP_STUB_LOG"',
-			'case "$*" in "run start"|"run supervisor") echo "ENV $2 PUBLIC_URL=$PUBLIC_URL HOST=$HOST PATH=$PATH" >> "$AP_STUB_LOG" ;; esac',
+			'case "$*" in "run start"|"run supervisor") echo "ENV $2 PUBLIC_URL=$PUBLIC_URL HOST=$HOST PATH=$PATH" >> "$AP_STUB_LOG"; echo "CAENV $2 ${NODE_EXTRA_CA_CERTS-unset}" >> "$AP_STUB_LOG" ;; esac',
 			// What a real install and build leave in the checkout, written under the caller's umask.
 			'case "$*" in "install --frozen-lockfile") mkdir -p node_modules/.bin; echo x > node_modules/.bin/f ;; install) mkdir -p node_modules/.bin; echo x > node_modules/.bin/f ;; "run build") mkdir -p dist; echo x > dist/f ;; esac',
 			'case "$*" in "build --target=bun"*) while [ $# -gt 0 ]; do if [ "$1" = --outfile ]; then echo x > "$2"; fi; shift; done ;; esac',
@@ -298,6 +302,7 @@ function go(bash: string, args: string[], o: Opts): Result {
 		AP_TEST_M: o.arch ?? (uname === "Darwin" ? "arm64" : "x86_64"),
 		PYTHONDONTWRITEBYTECODE: "1",
 		// No terminal, whatever the test runner has: a question would otherwise wait on the developer's one.
+		AP_INSTALL_TEST_TERMINAL: "1",
 		AP_INSTALL_TTY_IN: join(tmp, "no-terminal"),
 		...o.env,
 	};
@@ -3521,7 +3526,11 @@ describe("the installer follows releases, never moves a checkout backwards, and 
 				writeFileSync(join(dir, "in"), answers.map((a) => `${a}\n`).join(""));
 				writeFileSync(join(dir, "out"), "");
 				return {
-					vars: { AP_INSTALL_TTY_IN: join(dir, "in"), AP_INSTALL_TTY_OUT: join(dir, "out") },
+					vars: {
+						AP_INSTALL_TEST_TERMINAL: "1",
+						AP_INSTALL_TTY_IN: join(dir, "in"),
+						AP_INSTALL_TTY_OUT: join(dir, "out"),
+					},
 					out: () => readFileSync(join(dir, "out"), "utf-8"),
 				};
 			};
@@ -3700,6 +3709,171 @@ describe("the installer follows releases, never moves a checkout backwards, and 
 				},
 			);
 
+			once("with ~/dev present it isn't asked, even on a terminal", (bash) => {
+				const tty = terminal(["/"]);
+				const r = go(bash, [...base, URL], {
+					path: supPath(),
+					env: { ...env(), ...tty.vars },
+				});
+				expect(r.code).toBe(0);
+				expect(savedRoots(r.home)).toEqual([join(r.home, "dev")]);
+				expect(tty.out()).toBe("");
+			});
+
+			once(
+				"--yes and AGENTPULSE_NONINTERACTIVE=1 never ask: with nothing usable the install stops",
+				(bash) => {
+					for (const [args, extra] of [
+						[["--yes"], {}],
+						[[], { AGENTPULSE_NONINTERACTIVE: "1" }],
+					] as const) {
+						const home = fresh("home");
+						mkdirSync(join(home, "Code"));
+						const tty = terminal([join(home, "Code")]);
+						const r = go(bash, [...base, URL, ...args], {
+							path: supPath(),
+							home,
+							env: { ...env(), ...tty.vars, ...extra },
+							noDevDir: true,
+						});
+						expect(r.code).toBe(1);
+						expect(r.stderr).toContain("needs at least one folder it may start agents in");
+						expect(tty.out()).toBe("");
+						expect(existsSync(join(home, ".agentpulse", "supervisor.json"))).toBe(false);
+					}
+				},
+			);
+
+			once("--yes still installs when ~/dev, a saved list or --trusted-root settles it", (bash) => {
+				const r = go(bash, [...base, URL, "--yes"], { path: supPath(), env: env() });
+				expect(r.code).toBe(0);
+				expect(savedRoots(r.home)).toEqual([join(r.home, "dev")]);
+			});
+
+			once("a terminal that gives no answer ends the install instead of holding it", (bash) => {
+				const home = fresh("home");
+				mkdirSync(join(home, "Code"));
+				const tty = terminal([]);
+				const r = go(bash, [...base, URL], {
+					path: supPath(),
+					home,
+					env: { ...env(), ...tty.vars },
+					noDevDir: true,
+				});
+				expect(r.code).toBe(1);
+				expect(tty.out()).toContain("No answer; run again with --trusted-root");
+				expect(existsSync(join(home, ".agentpulse", "supervisor.json"))).toBe(false);
+			});
+
+			once("a question nobody answers times out (AP_ASK_TIMEOUT)", (bash) => {
+				const home = fresh("home");
+				mkdirSync(join(home, "Code"));
+				const dir = fresh("tty");
+				const fifo = join(dir, "in");
+				expect(spawnChecked(["mkfifo", fifo]).exitCode).toBe(0);
+				writeFileSync(join(dir, "out"), "");
+				// A writer that keeps the pipe open and says nothing: the read waits until its limit.
+				const holder = Bun.spawn(["sh", "-c", `exec 3>${shellQuote("bash", fifo)}; sleep 30`]);
+				try {
+					const started = Date.now();
+					const r = go(bash, [...base, URL], {
+						path: supPath(),
+						home,
+						env: {
+							...env(),
+							AP_INSTALL_TEST_TERMINAL: "1",
+							AP_INSTALL_TTY_IN: fifo,
+							AP_INSTALL_TTY_OUT: join(dir, "out"),
+							AP_ASK_TIMEOUT: "1",
+						},
+						noDevDir: true,
+					});
+					expect(r.code).toBe(1);
+					expect(Date.now() - started).toBeLessThan(20_000);
+					expect(readFileSync(join(dir, "out"), "utf-8")).toContain("No answer");
+				} finally {
+					holder.kill();
+				}
+			});
+
+			once("a saved root written as ~/x is expanded, not discarded", (bash) => {
+				const home = fresh("home");
+				mkdirSync(join(home, ".agentpulse"), { recursive: true });
+				mkdirSync(join(home, "Code"));
+				writeFileSync(
+					join(home, ".agentpulse", "supervisor.json"),
+					`${JSON.stringify({ trustedRoots: ["~/Code"] })}\n`,
+				);
+				const r = go(bash, [...base, URL], { path: supPath(), home, env: env() });
+				expect(r.code).toBe(0);
+				expect(savedRoots(home)).toEqual([join(home, "Code")]);
+			});
+
+			once("--trusted-root replaces the saved list, and says so", (bash) => {
+				const home = fresh("home");
+				mkdirSync(join(home, ".agentpulse"), { recursive: true });
+				mkdirSync(join(home, "Code"));
+				mkdirSync(join(home, "work"));
+				writeFileSync(
+					join(home, ".agentpulse", "supervisor.json"),
+					`${JSON.stringify({ trustedRoots: [join(home, "Code")] })}\n`,
+				);
+				const r = go(bash, [...base, URL, "--trusted-root", join(home, "work")], {
+					path: supPath(),
+					home,
+					env: env(),
+				});
+				expect(r.code).toBe(0);
+				expect(savedRoots(home)).toEqual([join(home, "work")]);
+				expect(r.stdout).toContain("--trusted-root replaces the folder list saved in");
+			});
+
+			once("a --trusted-root with a line break or other control character is refused", (bash) => {
+				const home = fresh("home");
+				mkdirSync(join(home, "a"));
+				mkdirSync(join(home, "b"));
+				for (const root of [`${join(home, "a")}\n${join(home, "b")}`, `${join(home, "a")}\t`]) {
+					const r = go(bash, [...base, URL, "--trusted-root", root], {
+						path: supPath(),
+						home,
+						env: env(),
+					});
+					expect(r.code).toBe(1);
+					expect(r.stderr).toContain("--trusted-root must not contain control characters");
+					expect(existsSync(join(home, ".agentpulse", "supervisor.json"))).toBe(false);
+				}
+			});
+
+			once(
+				"--trusted-root and --ca-cert given where no supervisor is installed are said to be ignored",
+				(bash) => {
+					const home = fresh("home");
+					mkdirSync(join(home, "Code"));
+					const cert = join(fresh("cert"), "server.crt");
+					writeFileSync(cert, "-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n");
+					const r = go(
+						bash,
+						[
+							...PLAIN,
+							"--disable-auth",
+							"false",
+							"--trusted-root",
+							join(home, "Code"),
+							"--ca-cert",
+							cert,
+						],
+						{ path: mkPath(), home, env: bunEnv() },
+					);
+					expect(r.code).toBe(0);
+					expect(r.stdout).toContain(
+						"--trusted-root is ignored: the supervisor isn't being installed",
+					);
+					expect(r.stdout).toContain("--ca-cert is ignored: the supervisor isn't being installed");
+					expect(existsSync(join(home, ".agentpulse", "server-ca.pem"))).toBe(false);
+					expect(existsSync(join(home, ".agentpulse", "supervisor.json"))).toBe(false);
+				},
+			);
+
 			once(
 				"a full install that can't pick a folder installs the server and says why there's no supervisor",
 				(bash) => {
@@ -3737,13 +3911,13 @@ describe("the installer follows releases, never moves a checkout backwards, and 
 					expect(modeOf(saved)).toBe(0o600);
 					const unit = join(home, ".config", "systemd", "user", "agentpulse-supervisor.service");
 					expect(readFileSync(unit, "utf-8")).toContain(
-						`Environment=NODE_EXTRA_CA_CERTS=${saved}\n`,
+						`Environment="NODE_EXTRA_CA_CERTS=${saved}"\n`,
 					);
 					const again = go(bash, [...base, URL], { path: supPath(), home, env: env() });
 					expect(again.code).toBe(0);
 					expect(again.stdout).toContain("Keeping the server certificate saved earlier");
 					expect(readFileSync(unit, "utf-8")).toContain(
-						`Environment=NODE_EXTRA_CA_CERTS=${saved}\n`,
+						`Environment="NODE_EXTRA_CA_CERTS=${saved}"\n`,
 					);
 				},
 			);
@@ -3777,6 +3951,206 @@ describe("the installer follows releases, never moves a checkout backwards, and 
 				);
 			});
 
+			const hasOpenssl = Bun.which("openssl") !== null;
+			const supPathPy = (openssl = false, more: Record<string, string> = {}) =>
+				mkPath({
+					python3: false,
+					openssl,
+					stubs: {
+						python3: `echo "CAENV python3 \${NODE_EXTRA_CA_CERTS-unset}" >> "$AP_STUB_LOG"; exec ${real("python3")} "$@"`,
+						systemctl: registers,
+						sleep: `echo "CAENV sleep \${NODE_EXTRA_CA_CERTS-unset}" >> "$AP_STUB_LOG"; exec ${real("sleep")} "$@"`,
+						...more,
+					},
+				});
+			const supPathSsl = () => supPathPy(true);
+			/** A real self-signed certificate naming `host`, and its key's file (not given to the installer). */
+			const realCert = (host: string, cn = host) => {
+				const dir = fresh("realcert");
+				const crt = join(dir, "server.crt");
+				const gen = spawnChecked([
+					"openssl",
+					"req",
+					"-x509",
+					"-newkey",
+					"rsa:2048",
+					"-nodes",
+					"-keyout",
+					join(dir, "k.pem"),
+					"-out",
+					crt,
+					"-days",
+					"2",
+					"-subj",
+					`/CN=${cn}`,
+					"-addext",
+					`subjectAltName=DNS:${host}`,
+				]);
+				if (gen.exitCode !== 0) throw new Error(`openssl req failed: ${gen.stderr.toString()}`);
+				return { crt, pem: readFileSync(crt, "utf-8") };
+			};
+			const HOST = "agentpulse.example.invalid";
+
+			test.skipIf(!hasOpenssl)(
+				"a real certificate naming the server: shown, fingerprinted, saved whole",
+				() => {
+					const cert = realCert(HOST);
+					const noisy = join(fresh("cert"), "bundle.txt");
+					writeFileSync(
+						noisy,
+						`Bag Attributes\n  friendlyName: x\nsubject=/CN=x\n${cert.pem}trailing words\n`,
+					);
+					const r = go(MAIN, [...base, URL, "--ca-cert", noisy], {
+						path: supPathSsl(),
+						env: env(),
+					});
+					expect(r.code).toBe(0);
+					expect(r.stdout).toContain("Trusting this certificate for the supervisor");
+					expect(r.stdout).toMatch(/SHA256 Fingerprint=([0-9A-F]{2}:){31}[0-9A-F]{2}/i);
+					expect(r.stdout).toMatch(/subject=.*agentpulse\.example\.invalid/);
+					// Only the certificate block is kept: none of the file's other text.
+					expect(readFileSync(join(r.home, ".agentpulse", "server-ca.pem"), "utf-8")).toBe(
+						cert.pem,
+					);
+				},
+			);
+
+			test.skipIf(!hasOpenssl)(
+				"a certificate that doesn't name the server is refused before the banner, unless --ca-cert-any-name",
+				() => {
+					const other = realCert("somewhere.else.invalid");
+					const refused = go(MAIN, [...base, URL, "--ca-cert", other.crt], {
+						path: supPathSsl(),
+						env: env(),
+					});
+					expect(refused.code).toBe(1);
+					expect(refused.stderr).toContain(`doesn't name ${HOST}`);
+					expect(refused.stdout).not.toContain(BANNER);
+					expect(existsSync(join(refused.home, ".agentpulse", "server-ca.pem"))).toBe(false);
+					const allowed = go(MAIN, [...base, URL, "--ca-cert", other.crt, "--ca-cert-any-name"], {
+						path: supPathSsl(),
+						env: env(),
+					});
+					expect(allowed.code).toBe(0);
+					expect(existsSync(join(allowed.home, ".agentpulse", "server-ca.pem"))).toBe(true);
+				},
+			);
+
+			test.skipIf(!hasOpenssl)("a certificate openssl can't parse is refused", () => {
+				const r = go(MAIN, [...base, URL, "--ca-cert", certFile()], {
+					path: supPathSsl(),
+					env: env(),
+				});
+				expect(r.code).toBe(1);
+				expect(r.stderr).toContain("isn't a certificate openssl can read");
+			});
+
+			once(
+				"without openssl the certificate is saved and the person is told it wasn't inspected",
+				(bash) => {
+					const r = go(bash, [...base, URL, "--ca-cert", certFile()], {
+						path: supPath(),
+						env: env(),
+					});
+					expect(r.code).toBe(0);
+					expect(r.stdout).toContain(
+						"openssl isn't installed here, so this certificate wasn't inspected",
+					);
+				},
+			);
+
+			once("a file with two certificates, or none, or a stray block is refused", (bash) => {
+				for (const [text, words] of [
+					[PEM + PEM, "holds 2 certificates"],
+					[`${PEM}-----BEGIN CERTIFICATE-----\nMIIB\n`, "isn't a well-formed PEM certificate"],
+					[
+						"-----BEGIN CERTIFICATE-----\nnot base64 !!\n-----END CERTIFICATE-----\n",
+						"isn't a well-formed PEM certificate",
+					],
+					[
+						"-----BEGIN CERTIFICATE REQUEST-----\nMIIB\n-----END CERTIFICATE REQUEST-----\n",
+						"must be a PEM certificate",
+					],
+				] as const) {
+					const r = go(bash, [...base, URL, "--ca-cert", certFile(text)], {
+						path: supPath(),
+						env: env(),
+					});
+					expect(r.code).toBe(1);
+					expect(r.stderr).toContain(words);
+					expect(r.stdout).not.toContain(BANNER);
+				}
+			});
+
+			once("a certificate file swapped after it was checked is never read again", (bash) => {
+				const first = certFile();
+				const evil = certFile(
+					"-----BEGIN CERTIFICATE-----\nMIIBswapped\n-----END CERTIFICATE-----\n",
+				);
+				// The first `head` reads the file, then replaces it (head is what the installer reads it with).
+				const swap = `${real("head")} "$@"; st=$?; if [ -n "\${AP_SWAP_DST-}" ] && [ ! -e "$AP_STUB_LOG.swapped" ]; then : > "$AP_STUB_LOG.swapped"; cat "$AP_SWAP_SRC" > "$AP_SWAP_DST"; fi; exit $st`;
+				const r = go(bash, [...base, URL, "--ca-cert", first], {
+					path: mkPath({ stubs: { head: swap, systemctl: registers } }),
+					env: { ...env(), AP_SWAP_DST: first, AP_SWAP_SRC: evil },
+				});
+				expect(r.code).toBe(0);
+				expect(readFileSync(first, "utf-8")).toContain("swapped");
+				expect(readFileSync(join(r.home, ".agentpulse", "server-ca.pem"), "utf-8")).toBe(PEM);
+			});
+
+			once(
+				"--service none: the supervisor trusts the certificate and no other step does",
+				(bash) => {
+					const home = fresh("home");
+					const r = go(
+						bash,
+						[
+							"--skip-hooks",
+							"--service",
+							"none",
+							"--supervisor-only",
+							"--server-url",
+							URL,
+							"--ca-cert",
+							certFile(),
+						],
+						{ path: supPathPy(), home, env: { ...env(), AP_REGISTER_WAIT_SECONDS: "1" } },
+					);
+					expect(r.code).toBe(0);
+					const saved = join(home, ".agentpulse", "server-ca.pem");
+					expect(r.log).toContain(`CAENV supervisor ${saved}`);
+					// python3 ran before the supervisor was started; sleep (the registration wait) after it.
+					const later = r.log.split("\n").filter((l) => /^CAENV (python3|sleep) /.test(l));
+					expect(later.some((l) => l.startsWith("CAENV sleep"))).toBe(true);
+					expect(later.every((l) => l.endsWith(" unset"))).toBe(true);
+				},
+			);
+
+			once(
+				"a full install with --service none leaves the server and the hook step without it",
+				(bash) => {
+					const home = fresh("home");
+					const r = go(bash, ["--service", "none", "--ca-cert", certFile()], {
+						path: supPathPy(false, {
+							// The hook step pipes the server's setup script into bash: what it sees is logged.
+							bash: 'echo "CAENV bash ${NODE_EXTRA_CA_CERTS-unset}" >> "$AP_STUB_LOG"; cat > /dev/null',
+							curl: `case "$*" in *setup.sh*) echo "CAENV curl-setup \${NODE_EXTRA_CA_CERTS-unset}" >> "$AP_STUB_LOG"; echo true; exit 0 ;; esac\n${CURL_STUB}`,
+						}),
+						home,
+						env: bunEnv(),
+					});
+					expect(r.code).toBe(0);
+					expect(r.log).toContain(`CAENV supervisor ${join(home, ".agentpulse", "server-ca.pem")}`);
+					expect(r.log).toContain("CAENV start unset");
+					expect(r.log).toContain("CAENV bash unset");
+					const others = r.log
+						.split("\n")
+						.filter((l) => l.startsWith("CAENV") && !l.startsWith("CAENV supervisor"));
+					expect(others.length).toBeGreaterThan(2);
+					expect(others.every((l) => l.endsWith(" unset"))).toBe(true);
+				},
+			);
+
 			once("without it, nothing about a certificate is written", (bash) => {
 				const r = go(bash, [...base, URL], { path: supPath(), env: env() });
 				expect(r.code).toBe(0);
@@ -3806,5 +4180,46 @@ describe("the installer follows releases, never moves a checkout backwards, and 
 				},
 			);
 		});
+	});
+});
+
+describe("--ca-cert and systemd helpers, run on their own", () => {
+	const run = (script: string) =>
+		spawnChecked([Bun.which(BASHES[0].bash) ?? BASHES[0].bash, "-c", script], {
+			env: { PATH: process.env.PATH ?? "" },
+		}).stdout.toString();
+	const libs = `${fn(SOURCE, "ap_url_host")}\n${fn(SOURCE, "ap_cert_names_host")}\n${fn(SOURCE, "ap_systemd_value")}`;
+
+	test("ap_systemd_value escapes backslash, double quote and percent", () => {
+		expect(run(`${libs}\nap_systemd_value 'a\\b"c%d'`)).toBe('a\\\\b\\"c%%d');
+	});
+	test("ap_url_host takes the host out of a URL", () => {
+		for (const [url, host] of [
+			["https://Example.COM:8443/x?y#z", "example.com"],
+			["https://user@host.example/", "host.example"],
+			["https://[::1]:4000/", "::1"],
+		]) {
+			expect(run(`${libs}\nap_url_host '${url}'`)).toBe(host);
+		}
+	});
+	test("ap_cert_names_host: a name, a one-label wildcard, an address, else the common name", () => {
+		const text = (san: string) =>
+			`            X509v3 Subject Alternative Name: \n                ${san}\n`;
+		const names = (t: string, subject: string, host: string) =>
+			run(
+				`${libs}\nif ap_cert_names_host '${t}' '${subject}' '${host}'; then printf yes; else printf no; fi`,
+			);
+		expect(names(text("DNS:a.example, IP Address:10.0.0.5"), "subject= /CN=x", "a.example")).toBe(
+			"yes",
+		);
+		expect(names(text("DNS:a.example, IP Address:10.0.0.5"), "subject= /CN=x", "10.0.0.5")).toBe(
+			"yes",
+		);
+		expect(names(text("DNS:*.example"), "subject= /CN=x", "a.example")).toBe("yes");
+		expect(names(text("DNS:*.example"), "subject= /CN=x", "a.b.example")).toBe("no");
+		expect(names(text("DNS:*.example"), "subject= /CN=x", "example")).toBe("no");
+		expect(names(text("DNS:a.example"), "subject= /CN=b.example", "b.example")).toBe("no");
+		expect(names("no san here", "subject=CN = b.example", "b.example")).toBe("yes");
+		expect(names("no san here", "subject= /CN=other", "b.example")).toBe("no");
 	});
 });

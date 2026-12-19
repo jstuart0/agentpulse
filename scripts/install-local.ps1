@@ -14,6 +14,8 @@ param(
   # Folders the supervisor may start agents in. Without it the installer keeps a usable saved list, else asks,
   # else uses ~\dev. Never the home folder: it holds ~\.agentpulse, and the supervisor refuses that.
   [string[]]$TrustedRoot = @(),
+  # Never ask a question (also AGENTPULSE_NONINTERACTIVE=1): use the saved or default folders, or stop.
+  [switch]$Yes,
   # OpenCode (AGEN-141): set up whenever it is found; -NoOpenCode removes our plugins and
   # -OpenCodeForce writes the 1.x plugin where OpenCode 1.x has no plugin SDK yet.
   [switch]$NoOpenCode,
@@ -2832,8 +2834,10 @@ function ConvertTo-ApTrustedRoot([string]$Root) {
   return $r
 }
 
-# Decides the supervisor's trusted roots before anything is written: -TrustedRoot; else a saved list every root
-# of which can be used; else an answer at the console; else ~\dev if it exists. Returns @() if none.
+# Decides the supervisor's trusted roots before anything is written: -TrustedRoot (which replaces the saved
+# list); else a saved list every root of which can be used ("~" in it is expanded); else ~\dev if it exists; else
+# an answer at the console (never with -Yes). Returns @() if none. Read-Host has no time limit in PowerShell;
+# -Yes (or AGENTPULSE_NONINTERACTIVE=1) is the way to an install that can't wait on a person.
 function Resolve-ApTrustedRoots([string[]]$Given, [string]$ConfigPath) {
   if ($Given -and $Given.Count -gt 0) {
     $out = @()
@@ -2850,12 +2854,15 @@ function Resolve-ApTrustedRoots([string[]]$Given, [string]$ConfigPath) {
     try { $saved = (Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json).trustedRoots } catch {}
     if ($saved) {
       $bad = $null
+      $tidied = @()
       foreach ($r in @($saved)) {
         if (-not ($r -is [string])) { $bad = "a value that isn't a folder"; break }
+        $r = ConvertTo-ApTrustedRoot $r
         $problem = Get-ApTrustedRootProblem $r
         if ($problem) { $bad = "$r $problem"; break }
+        if (-not ($tidied -icontains $r)) { $tidied += $r }
       }
-      if (-not $bad) { return ,@($saved) }
+      if (-not $bad) { return ,$tidied }
       Write-Host "  ! The trusted folders saved in $ConfigPath can't be used: $bad."
     }
   }
@@ -2867,12 +2874,23 @@ function Resolve-ApTrustedRoots([string[]]$Given, [string]$ConfigPath) {
       break
     }
   }
-  if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+  $dev = Join-Path $HOME "dev"
+  if ((Test-Path -LiteralPath $dev -PathType Container) -and -not (Get-ApTrustedRootProblem $dev -MustExist)) {
+    return ,@($dev)
+  }
+  $noAsk = $Yes -or @('1', 'true', 'yes') -contains $env:AGENTPULSE_NONINTERACTIVE
+  if (-not $noAsk -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
     Write-Host ""
     Write-Host "  The supervisor starts agents only inside folders you trust: list the folders that hold your projects,"
     Write-Host "  separated by commas. Your home folder can't be one, because it holds ~\.agentpulse."
     for ($try = 0; $try -lt 3; $try++) {
-      if ($suggestion) { $answer = Read-Host "  Trusted folders [$suggestion]" } else { $answer = Read-Host "  Trusted folders" }
+      # Read-Host throws when there is no console to read (-NonInteractive, a service): that is "no answer".
+      try {
+        if ($suggestion) { $answer = Read-Host "  Trusted folders [$suggestion]" } else { $answer = Read-Host "  Trusted folders" }
+      } catch {
+        Write-Host "  ✗ No answer; run again with -TrustedRoot <folder>."
+        return ,@()
+      }
       if (-not $answer -or -not $answer.Trim()) {
         if (-not $suggestion) { Write-Host "  ✗ Name at least one folder."; continue }
         $answer = $suggestion
@@ -2889,10 +2907,6 @@ function Resolve-ApTrustedRoots([string[]]$Given, [string]$ConfigPath) {
       if ($ok -and $out.Count -gt 0) { return ,$out }
     }
     return ,@()
-  }
-  $dev = Join-Path $HOME "dev"
-  if ((Test-Path -LiteralPath $dev -PathType Container) -and -not (Get-ApTrustedRootProblem $dev -MustExist)) {
-    return ,@($dev)
   }
   return ,@()
 }
@@ -4452,6 +4466,9 @@ Write-Host ""
 # be configured anyway (auth on and no -ApiKey) isn't asked about.
 if ($SkipSupervisor -and $TrustedRoot.Count -gt 0) {
   throw "-TrustedRoot is only used when the supervisor is installed (it can't be combined with -SkipSupervisor)"
+}
+if (-not $SkipSupervisor -and $TrustedRoot.Count -gt 0 -and -not ($DisableAuth -or $ApiKey)) {
+  Write-Host "  ! -TrustedRoot is ignored: the supervisor isn't being installed."
 }
 $script:ApTrustedRoots = @()
 if (-not $SkipSupervisor -and ($DisableAuth -or $ApiKey)) {
