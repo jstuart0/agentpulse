@@ -245,6 +245,119 @@ describe("mistral adapter", () => {
 		expect(usage).toMatchObject({ inputTokens: 7, outputTokens: 2 });
 	});
 
+	test("non-streaming reads text chunks of an array content and ignores thinking", async () => {
+		mockFetch(
+			Response.json({
+				choices: [
+					{
+						message: {
+							content: [
+								{ type: "thinking", thinking: [{ type: "text", text: "secret chain" }] },
+								{ type: "text", text: "the " },
+								{ type: "text", text: "answer" },
+							],
+						},
+						finish_reason: "stop",
+					},
+				],
+				usage: {
+					prompt_tokens: 1000,
+					completion_tokens: 10,
+					prompt_tokens_details: { cached_tokens: 400 },
+				},
+			}),
+		);
+		const result = await getAdapter(provider).complete(request);
+		expect(result.text).toBe("the answer");
+		expect(result.usage).toEqual({
+			inputTokens: 1000,
+			outputTokens: 10,
+			estimated: false,
+			cacheReadTokens: 400,
+		});
+	});
+
+	test("array content holding only thinking is an empty_output error, not an answer", async () => {
+		mockFetch(
+			Response.json({
+				choices: [
+					{
+						message: { content: [{ type: "thinking", thinking: [{ type: "text", text: "hm" }] }] },
+						finish_reason: "length",
+					},
+				],
+			}),
+		);
+		const error = await getAdapter(provider)
+			.complete(request)
+			.catch((err) => err);
+		expect(error).toBeInstanceOf(LlmError);
+		expect(error.subType).toBe("empty_output");
+		expect(error.message).toContain("reasoning");
+	});
+
+	test("streaming keeps the text of the transition chunk and drops thinking", async () => {
+		const frames = [
+			{
+				choices: [
+					{ delta: { content: [{ type: "thinking", thinking: [{ type: "text", text: "a" }] }] } },
+				],
+			},
+			{
+				choices: [
+					{
+						delta: {
+							content: [
+								{ type: "thinking", thinking: [{ type: "text", text: "b" }] },
+								{ type: "text", text: "Hel" },
+							],
+						},
+					},
+				],
+			},
+			{ choices: [{ delta: { content: "lo" }, finish_reason: "stop" }] },
+			{
+				choices: [],
+				usage: {
+					prompt_tokens: 50,
+					completion_tokens: 3,
+					prompt_tokens_details: { cached_tokens: 20 },
+				},
+			},
+		];
+		mockFetch(
+			() =>
+				new Response(
+					`${frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join("")}data: [DONE]\n\n`,
+					{ status: 200 },
+				),
+		);
+		const adapter = getAdapter(provider);
+		if (!adapter.completeStream) throw new Error("mistral adapter must stream");
+		const deltas: string[] = [];
+		let done: unknown;
+		for await (const ev of adapter.completeStream(request)) {
+			if (ev.kind === "delta") deltas.push(ev.text);
+			if (ev.kind === "done") done = ev.response;
+		}
+		expect(deltas).toEqual(["Hel", "lo"]);
+		expect(done).toMatchObject({
+			text: "Hello",
+			usage: { inputTokens: 50, outputTokens: 3, cacheReadTokens: 20 },
+		});
+	});
+
+	test("cached input is billed at the cached rate, not twice", () => {
+		const usage = {
+			inputTokens: 1_000_000,
+			outputTokens: 0,
+			cacheReadTokens: 400_000,
+			estimated: false,
+		};
+		// 600k fresh at 70c/M + 400k cached at 7c/M = 42 + 2.8 -> 45
+		expect(priceCompletion("mistral", "mistral-large-latest", usage)).toBe(45);
+	});
+
 	test("respects a custom base URL with trailing slashes", async () => {
 		mockFetch(Response.json({ choices: [{ message: { content: "ok" } }] }));
 		const adapter = getAdapter({ ...provider, baseUrl: "https://proxy.example.test/v1//" });
@@ -294,6 +407,12 @@ describe("pricing", () => {
 		["mistral-small-2603", 15, 60],
 		["mistral-large-2512", 50, 150],
 		["mistral-large-2411", 200, 600],
+		["mistral-small-3-2-25-06", 10, 30],
+		["mistral-small-3-1-25-03", 10, 30],
+		["mistral-large-3-25-12", 50, 150],
+		["mistral-5-nano", 10.5, 30],
+		["mistral-5-0-nano", 10.5, 30],
+		["mistral-5-flash", 21, 60],
 		["open-mistral-nemo", 15, 15],
 		["open-mistral-nemo-2407", 15, 15],
 		["mistral-nemo-latest", 15, 15],
@@ -301,7 +420,7 @@ describe("pricing", () => {
 		test(`prices a million input or output tokens for ${model}`, () => {
 			const inputOnly = { inputTokens: 1_000_000, outputTokens: 0, estimated: false };
 			const outputOnly = { inputTokens: 0, outputTokens: 1_000_000, estimated: false };
-			expect(priceCompletion("mistral", model, inputOnly)).toBe(input);
+			expect(priceCompletion("mistral", model, inputOnly)).toBe(Math.ceil(input));
 			expect(priceCompletion("mistral", model, outputOnly)).toBe(output);
 		});
 	}

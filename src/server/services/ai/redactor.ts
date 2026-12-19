@@ -414,6 +414,16 @@ export const DEFAULT_RULES: RedactionRule[] = [
 		gate: has("hf_"),
 	},
 	{
+		name: "mistral_api_key",
+		// Mistral keys are opaque (32 letters and digits, no prefix), so a bare token can't be
+		// told from a hash: only one that follows the word "mistral" and a key-ish word on the
+		// same line (`Mistral key: ...`, `mistral api token = ...`) is masked. Every span is bounded.
+		pattern:
+			/(?=[A-Za-z0-9]{32})(?<=mistral[^\n]{0,40}?(?:key|token|secret|auth|bearer)[^\n]{0,24}?[ \t:="'`])(?<![A-Za-z0-9])[A-Za-z0-9]{32,64}(?![A-Za-z0-9])/gi,
+		replacement: "[REDACTED:mistral_api_key]",
+		gate: (_text, lower) => lower().includes("mistral"),
+	},
+	{
 		name: "gitlab_token",
 		pattern: tokenPattern(DISTINCT_START, "glpat-", String.raw`glpat-[A-Za-z0-9_-]{20,}`),
 		replacement: "[REDACTED:gitlab_token]",

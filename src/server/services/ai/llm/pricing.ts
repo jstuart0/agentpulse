@@ -93,11 +93,27 @@ const MODEL_RATES: Array<{ match: RegExp; rate: ModelRate }> = [
 	// and 2411 ($2/$6), Large 3 2512 ($0.50/$1.50, the figure mistral.ai/pricing
 	// gives for an unversioned "Mistral Large"), Nemo ($0.15/$0.15).
 	// Older releases precede the current aliases.
+	// Also checked 2026-12-19: Large 4 cached input $0.07; Mistral 5 Nano
+	// ($0.105 / $0.0125 cached / $0.30) and Mistral 5 Flash ($0.21 / $0.025 /
+	// $0.60), both public preview since 2026-12-17 (docs.mistral.ai release notes).
+	// The long aliases /v1/models returns (mistral-small-3-2-25-06) come first.
+	{
+		match: /^mistral-5-(?:0-)?nano/,
+		rate: { inputPer1M: 10.5, outputPer1M: 30, cacheReadPer1M: 1.25 },
+	},
+	{
+		match: /^mistral-5-(?:0-)?flash/,
+		rate: { inputPer1M: 21, outputPer1M: 60, cacheReadPer1M: 2.5 },
+	},
+	{ match: /^mistral-small-3(?:-\d)?-25-\d{2}$/, rate: { inputPer1M: 10, outputPer1M: 30 } },
 	{ match: /^mistral-small-25\d{2}$/, rate: { inputPer1M: 10, outputPer1M: 30 } },
 	{ match: /^mistral-small(?:-|$)/, rate: { inputPer1M: 15, outputPer1M: 60 } },
 	{ match: /^mistral-large-24\d{2}$/, rate: { inputPer1M: 200, outputPer1M: 600 } },
-	{ match: /^mistral-large-2512$/, rate: { inputPer1M: 50, outputPer1M: 150 } },
-	{ match: /^mistral-large(?:-|$)/, rate: { inputPer1M: 70, outputPer1M: 210 } },
+	{ match: /^mistral-large-(?:2512|3-25-12)$/, rate: { inputPer1M: 50, outputPer1M: 150 } },
+	{
+		match: /^mistral-large(?:-|$)/,
+		rate: { inputPer1M: 70, outputPer1M: 210, cacheReadPer1M: 7 },
+	},
 	{ match: /^(?:open-)?mistral-nemo(?:-|$)/, rate: { inputPer1M: 15, outputPer1M: 15 } },
 	// Cohere
 	{ match: /^command-r-plus/, rate: { inputPer1M: 250, outputPer1M: 1000 } },

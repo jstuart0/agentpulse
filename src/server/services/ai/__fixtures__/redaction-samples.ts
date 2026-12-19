@@ -39,6 +39,7 @@ export function redactionSamples(): RedactionSample[] {
 	const jwt = `eyJ${"a".repeat(12)}.eyJ${"b".repeat(12)}.${"c".repeat(12)}`;
 	const stripe = `sk_live_${"g".repeat(26)}`;
 	const hf = `hf_${"h".repeat(34)}`;
+	const mistralKey = "aB3dE5fG".repeat(4);
 	const gl = `glpat-${"i".repeat(24)}`;
 	const npm = `npm_${"j".repeat(36)}`;
 	return [
@@ -64,6 +65,7 @@ export function redactionSamples(): RedactionSample[] {
 		s("stripe", stripe, stripe),
 		s("huggingface", hf, hf),
 		s("gitlab", gl, gl),
+		s("mistral", `Mistral key: ${mistralKey}`, mistralKey),
 		s("npm", npm, npm),
 		s("aws_session", "ASIA0123456789ABCDEF", "ASIA0123456789ABCDEF"),
 		s("json", '{"password":"hunter2hunter2"}', "hunter2hunter2"),
