@@ -129,6 +129,30 @@ describe("the real bridge under python3", () => {
 		expect(probe.exitCode).toBe(0);
 	});
 
+	test("the supervisor's own certificate setting is not passed on to the agent", async () => {
+		const out = join(home, "ca-seen");
+		const config = writeConfig(
+			join(home, "go"),
+			'printf "%s" "${NODE_EXTRA_CA_CERTS-unset}" > "$OUT"; exit 0',
+			{ OUT: out, NODE_EXTRA_CA_CERTS: "/from-config.pem" },
+		);
+		const proc = Bun.spawn(
+			["python3", "-B", "-c", PTY_RUNNER, "python3", "-B", BRIDGE, "--config", config],
+			{
+				stdin: "pipe",
+				stdout: "pipe",
+				stderr: "pipe",
+				env: { PATH: process.env.PATH ?? "", NODE_EXTRA_CA_CERTS: "/from-supervisor.pem" },
+			},
+		);
+		try {
+			await proc.exited;
+			expect(readFileSync(out, "utf-8")).toBe("unset");
+		} finally {
+			proc.kill();
+		}
+	});
+
 	test("spools the start state, a typed prompt, the failed state and the end event, in order and private; the child's exit code is the bridge's; bridge.pid is gone", async () => {
 		const go = join(home, "go");
 		const proc = runBridge(writeConfig(go));

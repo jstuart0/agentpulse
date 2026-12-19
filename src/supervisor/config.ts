@@ -24,6 +24,7 @@ import {
 } from "../shared/session-resume.js";
 import { CLAUDE_TURN_INTERRUPT } from "../shared/stop-turn.js";
 import type { SupervisorRegistrationInput } from "../shared/types.js";
+import { childEnv } from "./services/own-trust-env.js";
 
 export interface SupervisorConfig {
 	serverUrl: string;
@@ -194,6 +195,7 @@ export async function captureExecutableVersion(
 			stdin: "ignore",
 			stdout: "pipe",
 			stderr: "ignore",
+			env: childEnv(),
 			signal: controller.signal,
 		});
 		const exitCode = await proc.exited;

@@ -1,3 +1,4 @@
+import { childEnv } from "./services/own-trust-env.js";
 /**
  * The one stop ladder for every agent process this supervisor runs (AGEN-110, AGEN-117 T11).
  *
@@ -239,7 +240,7 @@ export function createSystemProcessTable(options: SystemProcessTableOptions = {}
 			try {
 				proc = Bun.spawn({
 					cmd,
-					env: { ...process.env, LC_ALL: "C" },
+					env: childEnv({ LC_ALL: "C" }),
 					stdin: "ignore",
 					stdout: "pipe",
 					stderr: "ignore",

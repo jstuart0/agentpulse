@@ -8,6 +8,7 @@ import { privilegeMetadata } from "../../shared/launch-privileges.js";
 import { writePrivateFileAtomicNoFollow } from "../../shared/private-file.js";
 import type { LaunchRequest } from "../../shared/types.js";
 import { loadSupervisorConfig, resolveHomeDir } from "../config.js";
+import { childEnv } from "../services/own-trust-env.js";
 import {
 	SESSION_ID_PATTERN,
 	isPrivateOwnEntry,
@@ -103,6 +104,7 @@ async function runAppleScript(lines: string[], timeoutMs = 5000) {
 		cmd: ["/usr/bin/osascript", ...appleScriptArgs(lines)],
 		stdout: "pipe",
 		stderr: "pipe",
+		env: childEnv(),
 		timeout: timeoutMs,
 	});
 	if (proc.signalCode === "SIGTERM") {
@@ -159,12 +161,24 @@ async function openLinuxTerminal(command: string, terminalSupport: string[]) {
 	}
 
 	if (choice === "gnome-terminal") {
-		return spawn(choice, ["--", "bash", "-lc", command], { stdio: "ignore", detached: true });
+		return spawn(choice, ["--", "bash", "-lc", command], {
+			stdio: "ignore",
+			detached: true,
+			env: childEnv(),
+		});
 	}
 	if (choice === "konsole") {
-		return spawn(choice, ["-e", "bash", "-lc", command], { stdio: "ignore", detached: true });
+		return spawn(choice, ["-e", "bash", "-lc", command], {
+			stdio: "ignore",
+			detached: true,
+			env: childEnv(),
+		});
 	}
-	return spawn(choice, ["-e", "bash", "-lc", command], { stdio: "ignore", detached: true });
+	return spawn(choice, ["-e", "bash", "-lc", command], {
+		stdio: "ignore",
+		detached: true,
+		env: childEnv(),
+	});
 }
 
 export async function launchClaudeInteractiveRequest(

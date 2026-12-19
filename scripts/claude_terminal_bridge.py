@@ -271,7 +271,11 @@ def main() -> int:
     child = subprocess.Popen(
         config["command"],
         cwd=config["cwd"],
-        env={**os.environ, **config.get("env", {})},
+        # The supervisor's own certificate setting is not for the agent (see own-trust-env.ts).
+        env={
+            **{k: v for k, v in os.environ.items() if k != "NODE_EXTRA_CA_CERTS"},
+            **{k: v for k, v in config.get("env", {}).items() if k != "NODE_EXTRA_CA_CERTS"},
+        },
         stdin=slave_fd,
         stdout=slave_fd,
         stderr=slave_fd,
