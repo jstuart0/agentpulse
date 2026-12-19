@@ -118,6 +118,36 @@ describe("anthropic adapter", () => {
 		);
 	});
 
+	test("asks Sonnet 5.5 for no up-front thinking with between_tools, never disabled, only on request", async () => {
+		const on = await sentBody("claude-sonnet-5-5", { disableReasoning: true });
+		expect(on.thinking).toEqual({ type: "between_tools" });
+		expect(on).not.toHaveProperty("output_config");
+		const off = await sentBody("claude-sonnet-5-5");
+		expect(off).not.toHaveProperty("thinking");
+		expect(off).not.toHaveProperty("output_config");
+		// plain Sonnet 5 is a different model: nothing is sent for it
+		expect(await sentBody("claude-sonnet-5", { disableReasoning: true })).not.toHaveProperty(
+			"thinking",
+		);
+	});
+
+	test("asks Opus 5.5 for low effort, never thinking disabled, only on request", async () => {
+		const on = await sentBody("claude-opus-5-5", { disableReasoning: true });
+		expect(on.output_config).toEqual({ effort: "low" });
+		expect(on).not.toHaveProperty("thinking");
+		const off = await sentBody("claude-opus-5-5");
+		expect(off).not.toHaveProperty("output_config");
+		expect(off).not.toHaveProperty("thinking");
+	});
+
+	test("sends no assistant turn (a prefill is a 400 on the 5.x models)", async () => {
+		for (const model of ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]) {
+			const body = await sentBody(model, { disableReasoning: true });
+			const roles = (body.messages as Array<{ role: string }>).map((m) => m.role);
+			expect(roles).toEqual(["user"]);
+		}
+	});
+
 	test("reads only the text blocks when a thinking block comes back", async () => {
 		mockFetch(
 			new Response(
@@ -442,43 +472,81 @@ describe("pricing", () => {
 		expect(cents).toBe(30);
 	});
 
-	test("charges claude-sonnet-5 at its own coded rate, not by falling through to fallback", () => {
-		// FALLBACK_RATE is numerically identical to sonnet-5's coded rate
-		// (both {300,1500,30}), so the literal-cents assertion alone can't
-		// distinguish a matched /^claude-sonnet-5/ from a typo'd regex that
-		// silently falls through — the warn spy is the only black-box signal
-		// that separates the two.
-		const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
-		try {
-			const cents = priceCompletion("anthropic", "claude-sonnet-5", {
-				inputTokens: 1_000_000,
-				outputTokens: 200_000,
-				estimated: false,
-			});
-			// sonnet-4.5 list price carried forward: 1M*300c + 200k*1500c/1M = 300+300 = 600c
-			expect(cents).toBe(600);
-			expect(warnSpy).not.toHaveBeenCalled();
-		} finally {
-			warnSpy.mockRestore();
-		}
-	});
+	// One row per model: a typo'd regex or a mis-ordered row falls through to a neighbour or to the
+	// sonnet-class fallback (300c / 1500c / 30c), so each case uses 1M input + 1M output + 1M cache reads
+	// and checks the sum against the page's list price, plus that no fallback warning fired.
+	test.each([
+		// model, input, output, cache read (cents per 1M)
+		["claude-sonnet-5-5", 200, 1000, 10],
+		["claude-sonnet-5", 200, 1000, 20],
+		["claude-fable-5-2", 800, 4000, 20],
+		["claude-fable-5-1", 1000, 5000, 25],
+		["claude-fable-5", 1000, 5000, 100],
+		["claude-opus-5-5", 400, 2000, 20],
+		["claude-opus-5", 500, 2500, 50],
+		["claude-opus-4-8", 500, 2500, 50],
+		["claude-opus-4-5-20251101", 500, 2500, 50],
+		["claude-opus-4-1", 1500, 7500, 150],
+		["claude-opus-4-20250514", 1500, 7500, 150],
+		["claude-sonnet-4-6", 300, 1500, 30],
+	])(
+		"charges %s at its list price, not a neighbour's or the fallback",
+		(model, inC, outC, cacheC) => {
+			const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+			try {
+				const usage = { estimated: false } as const;
+				expect(
+					priceCompletion("anthropic", model, {
+						...usage,
+						inputTokens: 1_000_000,
+						outputTokens: 0,
+					}),
+				).toBe(inC);
+				expect(
+					priceCompletion("anthropic", model, {
+						...usage,
+						inputTokens: 0,
+						outputTokens: 1_000_000,
+					}),
+				).toBe(outC);
+				expect(
+					priceCompletion("anthropic", model, {
+						...usage,
+						inputTokens: 0,
+						outputTokens: 0,
+						cacheReadTokens: 1_000_000,
+					}),
+				).toBe(cacheC);
+				// 5m cache write is 1.25x input on every row
+				expect(
+					priceCompletion("anthropic", model, {
+						...usage,
+						inputTokens: 0,
+						outputTokens: 0,
+						cacheWriteTokens: 1_000_000,
+					}),
+				).toBe(Math.ceil(inC * 1.25));
+				expect(warnSpy).not.toHaveBeenCalled();
+			} finally {
+				warnSpy.mockRestore();
+			}
+		},
+	);
 
-	test("charges claude-fable-5 at its own coded rate, not the fallback", () => {
-		const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
-		try {
-			const cents = priceCompletion("anthropic", "claude-fable-5", {
+	test("a dated Fable 5 snapshot is not taken for Fable 5.2", () => {
+		const cents = priceCompletion("anthropic", "claude-fable-5-20260801", {
+			inputTokens: 1_000_000,
+			outputTokens: 0,
+			estimated: false,
+		});
+		expect(cents).toBe(1000); // Fable 5's $10, not Fable 5.2's $8
+		expect(
+			priceCompletion("anthropic", "claude-fable-5-2-20261101", {
 				inputTokens: 1_000_000,
-				outputTokens: 200_000,
+				outputTokens: 0,
 				estimated: false,
-			});
-			// conservative opus-class rate (Decision 2, unverified 2026-07-17):
-			// 1M*1500c + 200k*7500c/1M = 1500+1500 = 3000c
-			expect(cents).toBe(3000);
-			expect(cents).not.toBe(600); // must not silently fall through to the fallback/sonnet rate
-			expect(warnSpy).not.toHaveBeenCalled();
-		} finally {
-			warnSpy.mockRestore();
-		}
+			}),
+		).toBe(800);
 	});
 
 	test("charges claude-haiku-5-5 at its own rate, not the fallback", () => {

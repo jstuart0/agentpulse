@@ -25,10 +25,23 @@ const ANTHROPIC_STOP_REASONS = {
 const TEMPERATURE_MODELS = /^claude-[23]|^claude-(?:opus|sonnet|haiku)-4(?:-[0-6])?(?:-\d{8})?$/;
 
 /**
- * Haiku 5.x thinks by default and counts that toward max_tokens. It accepts `disabled` at its
- * default effort (medium), so a caller that asked for no reasoning gets none.
+ * The request fields that keep reasoning to a minimum, for a caller that asked for none. Which field
+ * depends on the model, because the newer ones think by default, count it toward max_tokens, and refuse
+ * some ways of turning it off (platform docs, "Thinking support, defaults, and rejected configurations
+ * by model"):
+ * - Haiku 5.x accepts `thinking: {type: "disabled"}` at its default effort (medium).
+ * - Sonnet 5.5 refuses `disabled`; `thinking: {type: "between_tools"}` is its way to skip up-front
+ *   thinking, accepted at high effort or below (its default is high).
+ * - Opus 5.5 always thinks and refuses `disabled` at every effort; the API's own error says to set
+ *   `output_config.effort` to "low" to minimize it.
+ * Any other model gets nothing: older ones don't think unless asked, and the rest are unmeasured.
  */
-const DISABLEABLE_THINKING_MODELS = /^claude-haiku-5/;
+function reducedReasoningFields(model: string): Record<string, unknown> {
+	if (/^claude-haiku-5/.test(model)) return { thinking: { type: "disabled" } };
+	if (/^claude-sonnet-5-5/.test(model)) return { thinking: { type: "between_tools" } };
+	if (/^claude-opus-5-5/.test(model)) return { output_config: { effort: "low" } };
+	return {};
+}
 
 export function acceptsTemperature(model: string): boolean {
 	return TEMPERATURE_MODELS.test(model);
@@ -54,9 +67,7 @@ export function createAnthropicAdapter(params: AnthropicRequestParams): LlmAdapt
 				model: request.model,
 				max_tokens: request.maxTokens ?? 1024,
 				...(acceptsTemperature(request.model) ? { temperature: request.temperature ?? 0.2 } : {}),
-				...(request.disableReasoning && DISABLEABLE_THINKING_MODELS.test(request.model)
-					? { thinking: { type: "disabled" } }
-					: {}),
+				...(request.disableReasoning ? reducedReasoningFields(request.model) : {}),
 				system: [
 					{
 						type: "text",
