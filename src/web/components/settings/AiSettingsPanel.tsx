@@ -15,6 +15,7 @@ const PROVIDER_KINDS = [
 	{ value: "openrouter", label: "OpenRouter", hint: "meta-llama/llama-3.1-70b-instruct" },
 	{ value: "openai_compatible", label: "Local / OpenAI-compatible", hint: "qwen2.5:7b" },
 	{ value: "cohere", label: "Cohere", hint: "command-r-plus" },
+	{ value: "mistral", label: "Mistral AI", hint: "mistral-small-latest" },
 ] as const satisfies ReadonlyArray<{ value: AiProviderKind; label: string; hint: string }>;
 
 // Compile-time exhaustiveness: if a new ProviderKind is added to the

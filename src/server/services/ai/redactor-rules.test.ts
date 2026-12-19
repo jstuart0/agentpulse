@@ -638,3 +638,34 @@ describe("TC-2.10 linear time on adversarial input", () => {
 		}, 120_000);
 	}
 });
+
+describe("mistral_api_key (opaque key, keyword-gated)", () => {
+	const key = "aB3dE5fG".repeat(4);
+
+	for (const line of [
+		`Mistral key: ${key}`,
+		`mistral api token ${key}`,
+		`my Mistral API key is "${key}"`,
+		`MISTRAL_KEY ${key} done`,
+	]) {
+		test(`masks ${line.replace(key, "<key>")}`, () => {
+			const text = expectHit(line, "mistral_api_key", [key]);
+			expect(text).toContain("[REDACTED:");
+		});
+	}
+
+	test("a 32-character token with no mistral keyword is left alone", () => {
+		expectUntouched(`api key: ${key}`);
+		expectUntouched(`checksum ${key}`);
+	});
+
+	test("mistral without a key word, or on another line, is left alone", () => {
+		expectUntouched(`model mistral-small-latest ${key}`);
+		expectUntouched(`Mistral key rotated\n${key}`);
+	});
+
+	test("a shorter or longer-than-key alphanumeric run is left alone", () => {
+		expectUntouched(`Mistral key: ${key.slice(0, 20)}`);
+		expectUntouched(`Mistral key: ${key.repeat(3)}`);
+	});
+});

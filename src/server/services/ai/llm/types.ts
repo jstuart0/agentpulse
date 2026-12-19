@@ -43,6 +43,11 @@ export interface LlmUsage {
 	/** Only populated by providers that report cache metrics. */
 	cacheReadTokens?: number;
 	cacheWriteTokens?: number;
+	/**
+	 * The part of `cacheWriteTokens` written to the 1-hour cache (billed at 2x input, not the
+	 * 5-minute 1.25x). Absent when the provider doesn't split writes by lifetime.
+	 */
+	cacheWrite1hTokens?: number;
 	/** True when tokens were estimated from character count, not reported. */
 	estimated: boolean;
 }
@@ -168,4 +173,13 @@ export async function* streamWithFallback(
 export function estimateTokens(text: string): number {
 	// GPT family averages ~4 chars/token; 4.5 leaves a buffer for code.
 	return Math.max(1, Math.ceil(text.length / 4.5));
+}
+
+/**
+ * Matches exactly one model id: `base` itself, or `base` plus a dated snapshot suffix
+ * (`-20261101`). Unlike a bare prefix test, `claude-fable-5-1` doesn't take `claude-fable-5-10`, and
+ * `claude-haiku-5-5` doesn't take `claude-haiku-5-50`.
+ */
+export function modelIdMatcher(base: string): RegExp {
+	return new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:-\\d{8})?$`);
 }
