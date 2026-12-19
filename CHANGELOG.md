@@ -30,7 +30,7 @@ section with a `⚠ breaking` prefix so they're easy to spot.
   five channels per user. The channel stays unverified, sends nothing and takes no decision until Discord has pinged
   `/api/v1/channels/discord/interactions` with a request signed by that key. A click counts only when it is signed by
   that key, comes from the guild and channel the webhook posts to (read from Discord when the channel is enrolled) and
-  its Discord user is on the reviewer list; Approve and Decline are both refused otherwise. The reviewer's Discord
+  its Discord user is on the reviewer list, judged on the channel as stored at that moment (not a per-process cache); Approve and Decline are both refused otherwise, and in team mode the channel's owner must have authority over the session for either. Changing a Discord channel's reviewers or detail level is a signed-in person's act, never an API key's. The reviewer's Discord
   user, guild, channel and interaction ids are recorded in the dispatch audit and the timeline. Discord sends are
   rate-limited on their own counts (30 an hour, like Telegram), model and session text is escaped so it can't form
   links or mentions, and the endpoint answers every request it can't verify the same way, including when Discord is

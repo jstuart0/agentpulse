@@ -5,6 +5,9 @@
  * key, the pinned guild and channel, the reviewer allowlist). The webhook URL
  * (a bearer secret) never enters it.
  *
+ * The snapshot only picks which keys to try. It is never what authorizes a decision:
+ * `readCurrentDiscordChannel` re-reads the channel after the signature verifies.
+ *
  * Credentials are decrypted once per snapshot, not once per request, so an
  * anonymous caller costs a map lookup. The snapshot is dropped by every channel
  * write (`invalidateDiscordDirectory`) and, as a backstop for writers on another
@@ -67,6 +70,51 @@ export function readStoredDiscordCredential(plaintext: string): StoredDiscordCre
 	}
 }
 
+function entryOf(
+	row: { id: string; userId: string; verifiedAt: string | null },
+	credential: StoredDiscordCredential,
+): DiscordDirectoryEntry {
+	return {
+		id: row.id,
+		userId: row.userId,
+		verifiedAt: row.verifiedAt,
+		publicKey: credential.publicKey,
+		applicationId: credential.applicationId,
+		guildId: credential.guildId,
+		channelId: credential.channelId,
+		reviewerIds: credential.reviewerIds,
+	};
+}
+
+/**
+ * The channel's authority as the database holds it right now: one row read and one decrypt, never the
+ * snapshot. A decision is judged on this, because another replica may have removed a reviewer, unlinked or
+ * deleted the channel since this process loaded its snapshot (invalidation is per process). Null when the
+ * channel is gone, inactive or unreadable.
+ */
+export async function readCurrentDiscordChannel(id: string): Promise<DiscordDirectoryEntry | null> {
+	const [row] = await getDb()
+		.select()
+		.from(notificationChannels)
+		.where(
+			and(
+				eq(notificationChannels.id, id),
+				eq(notificationChannels.kind, "discord"),
+				eq(notificationChannels.isActive, true),
+			),
+		)
+		.limit(1);
+	if (!row?.credentialCiphertext) return null;
+	try {
+		const credential = readStoredDiscordCredential(
+			await decryptSecretAsync(row.credentialCiphertext),
+		);
+		return credential ? entryOf(row, credential) : null;
+	} catch {
+		return null;
+	}
+}
+
 const DIRECTORY_TTL_MS = 60_000;
 
 interface Snapshot {
@@ -101,16 +149,7 @@ async function load(): Promise<Snapshot> {
 			// An undecryptable credential (a rotated secrets key) is simply not served.
 		}
 		if (!credential) continue;
-		const entry: DiscordDirectoryEntry = {
-			id: row.id,
-			userId: row.userId,
-			verifiedAt: row.verifiedAt,
-			publicKey: credential.publicKey,
-			applicationId: credential.applicationId,
-			guildId: credential.guildId,
-			channelId: credential.channelId,
-			reviewerIds: credential.reviewerIds,
-		};
+		const entry = entryOf(row, credential);
 		byApplication.set(entry.applicationId, [
 			...(byApplication.get(entry.applicationId) ?? []),
 			entry,

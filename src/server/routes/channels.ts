@@ -53,6 +53,7 @@ import {
 	type DiscordDirectoryEntry,
 	SNOWFLAKE,
 	discordChannelsForApplication,
+	readCurrentDiscordChannel,
 } from "../services/channels/discord-directory.js";
 import {
 	sendDiscordTest,
@@ -751,14 +752,18 @@ channelsRouter.patch("/channels/:id/config", async (c) => {
 	}
 	const found = await manageableChannel(c, id);
 	if (!found) return c.json({ error: "Channel not found" }, 404);
-	if (body.reviewerIds !== undefined) {
-		// Who may click Approve is a person's decision, like enrolling the channel.
-		if (found.channel.kind !== "discord")
-			return c.json({ error: "Reviewers are for Discord" }, 400);
+	if (body.reviewerIds !== undefined && found.channel.kind !== "discord") {
+		return c.json({ error: "Reviewers are for Discord" }, 400);
+	}
+	if (found.channel.kind === "discord" && (body.reviewerIds !== undefined || patch.detail)) {
+		// Who may click Approve, and whether prompts and Approve buttons are sent at all (`full`), are a
+		// person's decisions, like enrolling the channel: an API key may not make them.
 		const badOrigin = refuseBadOrigin(c);
 		if (badOrigin) return badOrigin;
 		const authUser = authUserOf(c);
 		if (!(authUser && isHumanCaller(authUser))) return c.json({ error: "human_required" }, 403);
+	}
+	if (body.reviewerIds !== undefined) {
 		const reviewerIds = parseReviewerIds(body.reviewerIds);
 		if (!reviewerIds) {
 			return c.json({ error: "Name 1 to 10 reviewers by their Discord user ids" }, 400);
@@ -1129,7 +1134,18 @@ discordInteractionsRouter.post(
 			return unauthenticated();
 		}
 		let verifiedKey: string | undefined;
-		const keys = [...new Set(candidates.map((entry) => entry.publicKey))];
+		// Which keys to try, before the cap applies. A click names the guild and channel it came from, and
+		// those are pinned at enrollment, so only channels pinned there are candidates: a pile of junk-key
+		// channels registered under the same application can't push the real key out. Discord's PING names
+		// neither, so for it channels still waiting for their PING go first (the others don't need one).
+		const tryFirst =
+			interaction.type === 1
+				? [...candidates].sort((a, b) => Number(!!a.verifiedAt) - Number(!!b.verifiedAt))
+				: candidates.filter(
+						(entry) =>
+							entry.guildId === interaction.guild_id && entry.channelId === interaction.channel_id,
+					);
+		const keys = [...new Set(tryFirst.map((entry) => entry.publicKey))];
 		for (const publicKeyHex of keys.slice(0, MAX_DISCORD_KEYS_TRIED)) {
 			const status = await verifyDiscordSignature({
 				publicKeyHex,
@@ -1144,7 +1160,7 @@ discordInteractionsRouter.post(
 			}
 		}
 		if (!verifiedKey) return unauthenticated();
-		const signed = candidates.filter((entry) => entry.publicKey === verifiedKey);
+		const signed = tryFirst.filter((entry) => entry.publicKey === verifiedKey);
 
 		if (interaction.type === 1) {
 			// Discord's endpoint check: the key signed for this endpoint, so these channels are live.
@@ -1160,8 +1176,11 @@ discordInteractionsRouter.post(
 		const data = parseHitlCallbackData(customId);
 		if (!data) return reply("Unknown action.");
 		const hitl = await getHitlRequest(data.hitlId);
-		const entry = signed.find((candidate) => candidate.id === hitl?.channelId);
-		if (!hitl || !entry) return reply("Not authorized.");
+		const picked = signed.find((candidate) => candidate.id === hitl?.channelId);
+		if (!hitl || !picked) return reply("Not authorized.");
+		// Judge the click on the channel as stored now, not on this process's snapshot.
+		const entry = await readCurrentDiscordChannel(picked.id);
+		if (!entry || entry.publicKey !== verifiedKey) return reply("Not authorized.");
 
 		const identity = discordClickerOf(interaction, entry);
 		if (!identity) {
@@ -1172,13 +1191,15 @@ discordInteractionsRouter.post(
 		}
 		const channel = await getChannel(entry.id);
 		if (!channel) return reply("Not authorized.");
-		if (data.action === "approve") {
-			if (
-				(await approvalsRefusedFor(channel)) ||
-				!(await channelOwnerMayApprove(channel, hitl.sessionId))
-			) {
-				return reply("Approve this in the dashboard.");
-			}
+		// The channel's owner must be allowed to decide on this session, for Decline as for Approve
+		// (authorization.ts: one policy for both). A "local" channel in team mode belongs to nobody.
+		if (data.action === "approve" && (await approvalsRefusedFor(channel))) {
+			return reply("Approve this in the dashboard.");
+		}
+		if (!(await channelOwnerMayApprove(channel, hitl.sessionId))) {
+			return reply(
+				data.action === "approve" ? "Approve this in the dashboard." : "Not authorized.",
+			);
 		}
 		const result = await resolveProposal({
 			hitlId: hitl.id,

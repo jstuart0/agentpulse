@@ -13,6 +13,7 @@ const { getDb, initializeDatabase } = await import("../../db/client.js");
 const { aiHitlRequests, aiWatcherReports, notificationChannels } = await import(
 	"../../db/schema/index.js"
 );
+const { stampHitlTelegramSent } = await import("../ai/hitl-service.js");
 const { channelSendsSince, channelGlobalCapReached, NOTIFY_DISCORD_GLOBAL_PER_HOUR } = await import(
 	"./telegram-budget.js"
 );
@@ -41,11 +42,8 @@ async function sentHitl(kind: "telegram" | "discord") {
 		triggerEventId: turn.stopId,
 		channelId,
 	});
-	await getDb()
-		.update(aiHitlRequests)
-		.set({ telegramSentAt: new Date().toISOString() })
-		.where(eq(aiHitlRequests.id, hitlId));
-	return sessionId;
+	await stampHitlTelegramSent(hitlId, kind);
+	return { sessionId, channelId };
 }
 
 async function sentReport(sessionId: string, status: "sent" | "discord_sent") {
@@ -65,7 +63,7 @@ test("Telegram and Discord sends are counted apart, reports and HITL requests al
 	const since = new Date(Date.now() - 60_000).toISOString();
 	await sentHitl("telegram");
 	await sentHitl("telegram");
-	const discordSession = await sentHitl("discord");
+	const { sessionId: discordSession } = await sentHitl("discord");
 	await sentReport(discordSession, "discord_sent");
 	await sentReport(discordSession, "discord_sent");
 	await sentReport(discordSession, "sent");
@@ -73,4 +71,13 @@ test("Telegram and Discord sends are counted apart, reports and HITL requests al
 	expect(await channelSendsSince("discord", since)).toBe(3);
 	expect(NOTIFY_DISCORD_GLOBAL_PER_HOUR).toBe(30);
 	expect(await channelGlobalCapReached("discord")).toBe(false);
+});
+
+test("a Discord send stays Discord's after its channel is deleted", async () => {
+	const since = new Date(Date.now() - 60_000).toISOString();
+	const { channelId } = await sentHitl("discord");
+	await sentHitl("telegram");
+	await getDb().delete(notificationChannels).where(eq(notificationChannels.id, channelId));
+	expect(await channelSendsSince("discord", since)).toBe(1);
+	expect(await channelSendsSince("telegram", since)).toBe(1);
 });

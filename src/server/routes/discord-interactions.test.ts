@@ -39,6 +39,7 @@ const {
 	MAX_DISCORD_CHANNELS_PER_USER,
 	createDiscordChannel,
 	getDiscordChannelCredential,
+	markDiscordChannelsVerified,
 	getChannelCredential,
 } = await import("../services/channels/channels-service.js");
 const { discordChannelsForApplication, invalidateDiscordDirectory } = await import(
@@ -148,6 +149,9 @@ async function application() {
 			...who,
 		});
 		const response = await app.request(endpoint, request);
+		// A click naming a guild and channel no enrolled channel is pinned to finds no key to try,
+		// and gets the endpoint's one answer for anything it can't verify.
+		if (response.status === 401) return { unverifiable: true };
 		expect(response.status).toBe(200);
 		return response.json();
 	}
@@ -281,7 +285,8 @@ for (const action of ["approve", "decline"]) {
 			{ ...inside },
 			{ ...inside, member: { user: { id: REVIEWER } }, id: "not-a-snowflake" },
 		]) {
-			expect(await discord.tap(customId, who)).toMatchObject(refused);
+			const answer = await discord.tap(customId, who);
+			if (!("unverifiable" in answer)) expect(answer).toMatchObject(refused);
 			expect(await status()).toBe("awaiting_reply");
 		}
 		const interactionId = snowflake();
@@ -446,6 +451,14 @@ test("enrollment is a person's act, keeps secrets encrypted, starts unverified a
 		jsonRequest("PATCH", { detail: "full" }, headers),
 	);
 	expect(patch.status).toBe(200);
+	// So does the detail level: `full` adds prompts and Approve buttons.
+	for (const detail of ["full", "minimal"]) {
+		const byKeyDetail = await app.request(
+			`${url}/config`,
+			jsonRequest("PATCH", { detail }, bearerHeaders(key.key)),
+		);
+		expect(byKeyDetail.status).toBe(403);
+	}
 	// Reviewers change only by a person, and take effect at once.
 	const byKeyPatch = await app.request(
 		`${url}/config`,
@@ -561,6 +574,87 @@ test("enrollment is a person's act, keeps secrets encrypted, starts unverified a
 		reviewerIds: [REVIEWER],
 	});
 	expect(theirs.ok).toBe(true);
+});
+
+test("a decline, like an approve, needs the channel's owner to have authority over the session", async () => {
+	await setStoredMode("team");
+	const owner = await seedLocalUser("owner");
+	const other = await seedLocalUser("other");
+	const discord = await application();
+	for (const userId of ["local", other.id]) {
+		const channel = await discord.enroll({ userId });
+		const { hitlId, status } = await proposal(channel.id, owner.id);
+		expect(await discord.tap(`hitl:${hitlId}:decline`)).toMatchObject({
+			type: 4,
+			data: { flags: 64 },
+		});
+		expect(await status()).toBe("awaiting_reply");
+	}
+	const ownerChannel = await discord.enroll({ userId: owner.id });
+	const { hitlId, status } = await proposal(ownerChannel.id, owner.id);
+	expect(await discord.tap(`hitl:${hitlId}:decline`)).toMatchObject({ type: 7 });
+	expect(await status()).toBe("declined");
+});
+
+test("a decision is judged on the channel as stored, not on a cache another replica made stale", async () => {
+	const discord = await application();
+	const channel = await discord.enroll();
+	const { encryptSecretAsync, decryptSecretAsync } = await import("../services/ai/secrets.js");
+	// Another replica changes the row; this process's directory is not told.
+	async function writeBehindTheCache(
+		change: (c: Record<string, unknown>) => Record<string, unknown>,
+	) {
+		const [row] = await getDb()
+			.select()
+			.from(notificationChannels)
+			.where(eq(notificationChannels.id, channel.id));
+		const credential = JSON.parse(await decryptSecretAsync(row.credentialCiphertext as string));
+		await getDb()
+			.update(notificationChannels)
+			.set({ credentialCiphertext: await encryptSecretAsync(JSON.stringify(change(credential))) })
+			.where(eq(notificationChannels.id, channel.id));
+	}
+	const one = await proposal(channel.id);
+	await discordChannelsForApplication(discord.appId); // the cache holds the reviewer
+	await writeBehindTheCache((c) => ({ ...c, reviewerIds: [STRANGER] }));
+	expect(await discord.tap(`hitl:${one.hitlId}:decline`)).toMatchObject(refused);
+	expect(await one.status()).toBe("awaiting_reply");
+	// The same for a channel another replica deactivated.
+	await writeBehindTheCache((c) => ({ ...c, reviewerIds: [REVIEWER] }));
+	expect(await discord.tap(`hitl:${one.hitlId}:decline`)).toMatchObject({ type: 7 });
+	const two = await proposal(channel.id);
+	await getDb()
+		.update(notificationChannels)
+		.set({ isActive: false })
+		.where(eq(notificationChannels.id, channel.id));
+	expect(await discord.tap(`hitl:${two.hitlId}:decline`)).toMatchObject(refused);
+	expect(await two.status()).toBe("awaiting_reply");
+});
+
+test("junk-key channels under the same application can't crowd the real key out of the tried keys", async () => {
+	const discord = await application();
+	const decoys = MAX_DISCORD_CHANNELS_PER_USER + 3;
+	for (let i = 0; i < decoys; i++) {
+		const junk = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+		const junkKey = Buffer.from(
+			await crypto.subtle.exportKey("raw", (junk as CryptoKeyPair).publicKey),
+		).toString("hex");
+		const url = `https://discord.com/api/webhooks/${snowflake()}/${"t".repeat(48)}`;
+		webhooks.set(url, { application_id: discord.appId, guild_id: GUILD, channel_id: snowflake() });
+		const made = await createDiscordChannel({
+			webhookUrl: url,
+			publicKey: junkKey,
+			userId: `decoy-${i}`,
+			reviewerIds: [REVIEWER],
+		});
+		if (!made.ok) throw new Error(made.error);
+		await markDiscordChannelsVerified([made.channel.id]);
+	}
+	// The real channel comes after the decoys, so only narrowing keeps its key inside the cap.
+	const channel = await discord.enroll();
+	const { hitlId, status } = await proposal(channel.id);
+	expect(await discord.tap(`hitl:${hitlId}:decline`)).toMatchObject({ type: 7 });
+	expect(await status()).toBe("declined");
 });
 
 test("the endpoint resolves keys from a cached directory, refreshed by every channel write", async () => {

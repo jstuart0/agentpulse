@@ -5,11 +5,12 @@
  * spike of escalations can't drown the chat. Telegram and Discord are counted
  * apart: a busy Discord channel must not use up the Telegram budget, or the
  * other way round. (The stamp columns carry Telegram's name because it came
- * first; a HITL's kind is read from its channel, a report's from its status.)
+ * first; the kind is stored with each stamp: a report's in its status, a HITL's as a suffix on the time.)
  */
-import { and, eq, gte, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, gte, isNull, like, ne, notLike, or, sql } from "drizzle-orm";
 import { getDb } from "../../db/client.js";
-import { aiHitlRequests, aiWatcherReports, notificationChannels } from "../../db/schema/index.js";
+import { aiHitlRequests, aiWatcherReports } from "../../db/schema/index.js";
+import { HITL_DISCORD_STAMP_SUFFIX } from "../ai/hitl-service.js";
 
 export const NOTIFY_TELEGRAM_GLOBAL_PER_HOUR = 30;
 /** Discord webhooks allow far more; this keeps a channel readable, and matches Telegram's. */
@@ -42,19 +43,18 @@ export async function channelSendsSince(
 						),
 			),
 		);
-	const [allHitls] = await db
+	const [hitlRow] = await db
 		.select({ n: sql<number>`count(*)` })
 		.from(aiHitlRequests)
-		.where(gte(aiHitlRequests.telegramSentAt, sinceIso));
-	const [discordHitls] = await db
-		.select({ n: sql<number>`count(*)` })
-		.from(aiHitlRequests)
-		.innerJoin(notificationChannels, eq(aiHitlRequests.channelId, notificationChannels.id))
 		.where(
-			and(gte(aiHitlRequests.telegramSentAt, sinceIso), eq(notificationChannels.kind, "discord")),
+			and(
+				gte(aiHitlRequests.telegramSentAt, sinceIso),
+				kind === "discord"
+					? like(aiHitlRequests.telegramSentAt, `%${HITL_DISCORD_STAMP_SUFFIX}`)
+					: notLike(aiHitlRequests.telegramSentAt, `%${HITL_DISCORD_STAMP_SUFFIX}`),
+			),
 		);
-	const discord = Number(discordHitls?.n ?? 0);
-	const hitls = kind === "discord" ? discord : Number(allHitls?.n ?? 0) - discord;
+	const hitls = Number(hitlRow?.n ?? 0);
 	return Number(reports?.n ?? 0) + hitls;
 }
 

@@ -56,7 +56,7 @@ export async function dispatchHitlToChannel(input: {
 	try {
 		const result = await adapter.send(channel, { ...input.message, detail });
 		if (result.ok && (channel.kind === "telegram" || channel.kind === "discord")) {
-			await stampHitlTelegramSent(input.message.hitlId);
+			await stampHitlTelegramSent(input.message.hitlId, channel.kind);
 		}
 		return result;
 	} catch (err) {
