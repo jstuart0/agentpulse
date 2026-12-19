@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import "../services/ai/__test_db.js";
 import { resetIdentityState } from "../test-utils/identity-reset.js";
 import {
@@ -334,6 +334,18 @@ for (const action of ["approve", "decline"]) {
 		expect(await status()).toBe("applied");
 		expect(actions).toHaveLength(1);
 		expect(actions[0].requestedBy).toBe("discord");
+		// The send's own event names the same Discord identity as the decision's.
+		const [sent] = await getDb()
+			.select()
+			.from(events)
+			.where(and(eq(events.eventType, "AiContinueSent"), eq(events.sessionId, sessionId)));
+		expect(JSON.parse(JSON.stringify(sent.rawPayload)).discord).toEqual({
+			user_id: REVIEWER,
+			guild_id: GUILD,
+			channel_id: CHANNEL,
+			interaction_id: interactionId,
+			channel_row_id: channel.id,
+		});
 		const [audit] = await getDb()
 			.select()
 			.from(aiDispatchAudit)
@@ -574,6 +586,30 @@ test("enrollment is a person's act, keeps secrets encrypted, starts unverified a
 		reviewerIds: [REVIEWER],
 	});
 	expect(theirs.ok).toBe(true);
+});
+
+test("with the Discord Labs flag off a person can't enroll a Discord channel, and nothing is stored", async () => {
+	await setStoredMode("team");
+	const admin = await seedLocalUser("admin", "admin");
+	const headers = await cookieHeadersFor(admin.id);
+	const discord = await application();
+	await setLabsFlag("discordChannel", false);
+	const res = await app.request(
+		"/api/v1/channels",
+		jsonRequest(
+			"POST",
+			{
+				kind: "discord",
+				publicKey: discord.publicKey,
+				webhookUrl: discord.webhookUrl,
+				reviewerIds: [REVIEWER],
+			},
+			headers,
+		),
+	);
+	expect(res.status).toBe(409);
+	expect(await res.json()).toEqual({ error: "discord_disabled" });
+	expect(await getDb().select().from(notificationChannels)).toHaveLength(0);
 });
 
 test("a decline, like an approve, needs the channel's owner to have authority over the session", async () => {

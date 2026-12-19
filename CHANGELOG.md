@@ -33,8 +33,9 @@ section with a `⚠ breaking` prefix so they're easy to spot.
   its Discord user is on the reviewer list, judged on the channel as stored at that moment (not a per-process cache); Approve and Decline are both refused otherwise, and in team mode the channel's owner must have authority over the session for either. Changing a Discord channel's reviewers or detail level is a signed-in person's act, never an API key's. The reviewer's Discord
   user, guild, channel and interaction ids are recorded in the dispatch audit and the timeline. Discord sends are
   rate-limited on their own counts (30 an hour, like Telegram), model and session text is escaped so it can't form
-  links or mentions, and the endpoint answers every request it can't verify the same way, including when Discord is
-  switched off in Labs. Additive for clients: a new channel kind `discord` and new report statuses `discord_sent`,
+  links or mentions, and the endpoint answers a request it can't verify with one 401, including when Discord is
+  switched off in Labs or the application is unknown (a client over its per-address limit gets 429 and an oversize body
+  gets 413, before any of that is judged). Additive for clients: a new channel kind `discord` and new report statuses `discord_sent`,
   `discord_skipped_rate_limit` and `discord_failed` in `telegramStatus`; no migration.
 - **Update notice on every client (AGEN-155).** The server reads a signed release manifest from the project's GitHub Pages
   site once a day (one plain HTTPS GET; no cookie, query, header or installation id). `GET /api/v1/health` carries `update`

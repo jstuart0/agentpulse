@@ -103,3 +103,24 @@ describe("check-agent-type-parity — opencode (AGEN-141)", () => {
 		expect(result.errors.length).toBeGreaterThan(0);
 	});
 });
+
+describe("notification channel kinds: the MCP package's copy matches the server's", () => {
+	test("NotificationChannelKind in packages/agentpulse-mcp equals KNOWN_NOTIFICATION_CHANNEL_KINDS", () => {
+		const root = join(import.meta.dir, "..");
+		const server = extractConstTuple(
+			readFileSync(join(root, "src/shared/types.ts"), "utf8"),
+			"KNOWN_NOTIFICATION_CHANNEL_KINDS",
+		);
+		const mcp = extractUnion(
+			readFileSync(join(root, "packages/agentpulse-mcp/src/types.ts"), "utf8"),
+			"NotificationChannelKind",
+		);
+		expect(server.length).toBeGreaterThan(0);
+		expect(server).toContain("discord");
+		expect(sameSet(server, mcp)).toBe(true);
+	});
+
+	test("a copy that lacks a kind is not the same set", () => {
+		expect(sameSet(["telegram", "discord"], ["telegram"])).toBe(false);
+	});
+});
