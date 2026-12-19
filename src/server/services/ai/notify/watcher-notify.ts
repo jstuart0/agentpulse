@@ -12,8 +12,9 @@ import { INTERRUPTED_STATUS } from "../../../../shared/stop-turn.js";
 import { config } from "../../../config.js";
 import { getDb } from "../../../db/client.js";
 import { OwnTurnBusyError } from "../../../util/own-turn.js";
+import { getChannel } from "../../channels/channels-service.js";
 import { dispatchReportToChannel } from "../../channels/dispatch.js";
-import { telegramSendsSince } from "../../channels/telegram-budget.js";
+import { channelSendsSince, globalPerHour } from "../../channels/telegram-budget.js";
 import { emitAiEvent } from "../ai-events.js";
 import { priceCompletion } from "../llm/pricing.js";
 import { getAdapter } from "../llm/registry.js";
@@ -30,6 +31,7 @@ import {
 	type Usage,
 	claimReport,
 	completeReport,
+	copyStatus,
 	escalationsSentSince,
 	failReport,
 	lastDeliveredThrough,
@@ -310,17 +312,20 @@ async function deliverToTelegram(input: {
 		await markTelegram(reportId, "skipped_no_channel");
 		return;
 	}
+	// A Discord copy is judged and recorded on Discord's own counts, never Telegram's.
+	const kind = (await getChannel(channelId))?.kind === "discord" ? "discord" : "telegram";
 	const now = Date.now();
 	const since = now - HOUR_MS;
 	const decision = telegramDecision({
 		verdict,
-		lastRoutineSentAt: await lastRoutineSentAt(session.sessionId),
-		escalationsLastHour: await escalationsSentSince(session.sessionId, since),
-		globalLastHour: await telegramSendsSince(new Date(since).toISOString()),
+		lastRoutineSentAt: await lastRoutineSentAt(session.sessionId, kind),
+		escalationsLastHour: await escalationsSentSince(session.sessionId, since, kind),
+		globalLastHour: await channelSendsSince(kind, new Date(since).toISOString()),
+		globalCap: globalPerHour(kind),
 		now,
 	});
 	if (decision === "skipped_rate_limit") {
-		await markTelegram(reportId, "skipped_rate_limit");
+		await markTelegram(reportId, copyStatus(kind, "skipped_rate_limit"));
 		return;
 	}
 	const delivery = await dispatchReportToChannel({
@@ -337,10 +342,10 @@ async function deliverToTelegram(input: {
 		},
 	});
 	if (delivery.ok) {
-		await markTelegram(reportId, "sent");
+		await markTelegram(reportId, copyStatus(kind, "sent"));
 		return;
 	}
-	await markTelegram(reportId, "failed");
+	await markTelegram(reportId, copyStatus(kind, "failed"));
 	await emitAiEvent({
 		sessionId: session.sessionId,
 		source: "managed_control",

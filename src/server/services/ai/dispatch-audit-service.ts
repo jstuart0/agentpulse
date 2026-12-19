@@ -23,7 +23,21 @@ import { parseDbTimestamp } from "../util/db-time.js";
 import { redact } from "./redactor.js";
 import type { WatcherConfigRecord } from "./watcher-config-service.js";
 
-export type AuditActorKind = "user" | "telegram" | "auto";
+export type AuditActorKind = "user" | "telegram" | "discord" | "auto";
+
+/**
+ * Who clicked, on Discord: the interaction's own ids plus the AgentPulse channel
+ * row they came through. Stored in the audit row's `config_snapshot` JSON (no
+ * column of its own), the way a Telegram tap's ids live in `telegram_*`.
+ */
+export interface DiscordIdentity {
+	userId: string;
+	guildId: string;
+	channelId: string;
+	interactionId: string;
+	/** The notification_channels row id the click was matched to. */
+	channelRowId: string;
+}
 
 export interface AuditIntent {
 	sessionId: string;
@@ -33,6 +47,7 @@ export interface AuditIntent {
 	actorLabel: string;
 	telegramFromId?: string | null;
 	telegramChatId?: string | null;
+	discord?: DiscordIdentity | null;
 	promptSha256: string | null;
 	promptText: string | null;
 	continueKind?: string | null;
@@ -65,6 +80,22 @@ export function configSnapshotOf(
 	};
 }
 
+/** The snapshot of the configuration, carrying the Discord identity when the send came from a Discord click. */
+function snapshotWithIdentity(intent: AuditIntent): DispatchConfigSnapshot | null {
+	if (!intent.discord) return intent.configSnapshot ?? null;
+	return {
+		policy: "unknown",
+		autoConfirmedAt: null,
+		autoConfirmedBy: null,
+		continueEnabled: false,
+		maxContinuations: 0,
+		continuationsUsed: 0,
+		systemPromptSha256: null,
+		...(intent.configSnapshot ?? {}),
+		discord: intent.discord,
+	};
+}
+
 function toRow(intent: AuditIntent) {
 	return {
 		sessionId: intent.sessionId,
@@ -84,7 +115,7 @@ function toRow(intent: AuditIntent) {
 		providerId: intent.providerId ?? null,
 		model: intent.model ?? null,
 		controlActionId: intent.controlActionId ?? null,
-		configSnapshot: intent.configSnapshot ?? null,
+		configSnapshot: snapshotWithIdentity(intent),
 	};
 }
 

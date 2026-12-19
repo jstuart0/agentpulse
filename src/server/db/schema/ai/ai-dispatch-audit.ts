@@ -23,6 +23,14 @@ export interface DispatchConfigSnapshot {
 	continuationsUsed: number;
 	/** SHA-256 of the system prompt, never the text. */
 	systemPromptSha256: string | null;
+	/** Present when the send was a Discord click: who clicked and where (see DiscordIdentity). */
+	discord?: {
+		userId: string;
+		guildId: string;
+		channelId: string;
+		interactionId: string;
+		channelRowId: string;
+	};
 }
 
 export const aiDispatchAuditSqlite = sqliteTable(

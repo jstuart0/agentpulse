@@ -42,6 +42,7 @@ describe("settingsSectionOrder", () => {
 			"ai",
 			"workspaces",
 			"telegram",
+			"discord",
 			"team",
 			"keys",
 			"mobile",
@@ -65,6 +66,7 @@ describe("settingsSectionOrder", () => {
 			"ai",
 			"workspaces",
 			"telegram",
+			"discord",
 			"updates",
 			"server",
 		]);
@@ -74,7 +76,7 @@ describe("settingsSectionOrder", () => {
 		for (const teamOn of [false, true]) {
 			const order = settingsSectionOrder(teamOn);
 			expect(new Set(order).size).toBe(order.length);
-			expect(order).toHaveLength(14);
+			expect(order).toHaveLength(15);
 		}
 	});
 });

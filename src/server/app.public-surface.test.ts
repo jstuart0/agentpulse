@@ -137,6 +137,7 @@ const NON_AGENT_PUBLIC_ROUTES: Array<{ method: string; path: string }> = [
 	{ method: "POST", path: "/app-api/v1/auth/signup" },
 	{ method: "POST", path: "/app-api/v1/auth/change-password" },
 	{ method: "POST", path: "/api/v1/channels/telegram/webhook" },
+	{ method: "POST", path: "/api/v1/channels/discord/interactions" },
 	{ method: "GET", path: "/setup.sh" },
 	{ method: "GET", path: "/setup-relay.sh" },
 	{ method: "GET", path: "/install-local.sh" },
@@ -317,6 +318,7 @@ const PUBLIC_NO_CRED_EXPECT: Record<string, { status: number; error?: string }> 
 	"POST /api/v1/auth/change-password": { status: 401 },
 	"POST /app-api/v1/auth/change-password": { status: 401 },
 	"POST /api/v1/channels/telegram/webhook": { status: 404, error: "telegram_disabled" },
+	"POST /api/v1/channels/discord/interactions": { status: 401, error: "invalid_signature" },
 	"POST /api/v1/csp-report": { status: 204 },
 	"POST /api/v1/pair": { status: 400, error: "invalid_code" },
 };
@@ -341,6 +343,7 @@ function noCredentialProbeBody(path: string): string | undefined {
 	}
 	if (
 		path === "/api/v1/channels/telegram/webhook" ||
+		path === "/api/v1/channels/discord/interactions" ||
 		path === "/api/v1/csp-report" ||
 		path === "/api/v1/pair"
 	) {

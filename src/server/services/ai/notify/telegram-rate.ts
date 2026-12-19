@@ -9,6 +9,8 @@
  *    per session per hour;
  *  - everything: at most 30 Telegram messages per hour across all sessions,
  *    reports and HITL requests together.
+ *
+ * A Discord channel follows the same rule on its own counts and its own cap.
  */
 import type { WatcherReportVerdict } from "../../../../shared/types.js";
 import { NOTIFY_TELEGRAM_GLOBAL_PER_HOUR } from "../../channels/telegram-budget.js";
@@ -26,11 +28,14 @@ export interface TelegramDecisionInput {
 	escalationsLastHour: number;
 	/** Telegram messages (reports and HITL requests) sent in the last hour, all sessions. */
 	globalLastHour: number;
+	/** The kind's own cap on messages per hour; Telegram's when omitted. Discord has its own. */
+	globalCap?: number;
 	now: number;
 }
 
 export function telegramDecision(input: TelegramDecisionInput): TelegramDecision {
-	if (input.globalLastHour >= NOTIFY_TELEGRAM_GLOBAL_PER_HOUR) return "skipped_rate_limit";
+	if (input.globalLastHour >= (input.globalCap ?? NOTIFY_TELEGRAM_GLOBAL_PER_HOUR))
+		return "skipped_rate_limit";
 	if (input.verdict === "finished") {
 		const recent =
 			input.lastRoutineSentAt !== null &&

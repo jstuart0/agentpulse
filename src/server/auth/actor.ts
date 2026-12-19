@@ -16,6 +16,7 @@ export type ActorLabel =
 	| "supervisor"
 	| "ai"
 	| "telegram"
+	| "discord"
 	| "anonymous"
 	| "system";
 
@@ -71,3 +72,4 @@ export function actorFromAuthUser(authUser: AuthUser | null | undefined): Actor 
  * person the instance knows. Every Telegram call site passes this one value.
  */
 export const TELEGRAM_ACTOR: Actor = { userId: null, label: "telegram" };
+export const DISCORD_ACTOR: Actor = { userId: null, label: "discord" };

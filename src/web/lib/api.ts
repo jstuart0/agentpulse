@@ -28,6 +28,7 @@ import type {
 	LabsFlags as SharedLabsFlags,
 	SupervisorRecord,
 	WatcherPolicy,
+	WatcherReportTelegramStatus,
 } from "../../shared/types.js";
 
 import {
@@ -945,12 +946,12 @@ export const api = {
 			channels: NotificationChannelRecord[];
 			bot: { configured: boolean; webhookSecretConfigured: boolean };
 		}>("/channels"),
-	createChannel: (body: { kind: "telegram"; label?: string }) =>
-		request<{
-			channel: NotificationChannelRecord;
-			enrollmentCode: string;
-			instructions: string;
-		}>("/channels", { method: "POST", body: JSON.stringify(body) }),
+	createChannel: <T extends ChannelEnrollment>(body: T) =>
+		request<
+			T extends { kind: "telegram" }
+				? { channel: NotificationChannelRecord; enrollmentCode: string; instructions: string }
+				: { channel: NotificationChannelRecord }
+		>("/channels", { method: "POST", body: JSON.stringify(body) }),
 	getChannel: (id: string) => request<{ channel: NotificationChannelRecord }>(`/channels/${id}`),
 	/** Unlink a channel and get a fresh one-time enrollment code (shown once). */
 	relinkChannel: (id: string) =>
@@ -1025,7 +1026,10 @@ export const api = {
 			source: "db" | "env" | "missing";
 			botTokenHint: string | null;
 		}>("/channels/telegram/credentials", { method: "DELETE" }),
-	updateChannelConfig: (id: string, body: { askEnabled?: boolean; detail?: "minimal" | "full" }) =>
+	updateChannelConfig: (
+		id: string,
+		body: { askEnabled?: boolean; detail?: "minimal" | "full"; reviewerIds?: string[] },
+	) =>
 		request<{ channel: NotificationChannelRecord }>(`/channels/${id}/config`, {
 			method: "PATCH",
 			body: JSON.stringify(body),
@@ -1395,6 +1399,18 @@ export interface TelegramWebhookInfo {
 	allowedUpdates: string[];
 }
 
+type ChannelEnrollment =
+	| { kind: "telegram"; label?: string }
+	| {
+			kind: "discord";
+			label?: string;
+			webhookUrl: string;
+			publicKey: string;
+			/** Discord user ids allowed to Approve or Decline (1 to 10). */
+			reviewerIds: string[];
+			detail?: "minimal" | "full";
+	  };
+
 export interface ChannelStats {
 	assignedSessionCount: number;
 	hitlTotal: number;
@@ -1607,7 +1623,7 @@ export interface AiWatcherReport {
 	why: string | null;
 	status: "claimed" | "delivered" | "failed" | "suppressed";
 	failureCode: string | null;
-	telegramStatus: "sent" | "skipped_rate_limit" | "skipped_no_channel" | "failed" | null;
+	telegramStatus: WatcherReportTelegramStatus | null;
 	createdAt: string;
 }
 

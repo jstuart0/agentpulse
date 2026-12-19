@@ -237,6 +237,7 @@ Each AI surface has its own Labs toggle under **Settings → Labs**:
 | `riskClasses` | off | Experimental, API-only for now |
 | `sessionSummary` | off | Hides the **Summary** tab and the Summary entry points; the routes answer `session_summary_disabled`. Nothing is sent to your provider until you ask for a summary. See [Session summary](#session-summary-experimental-labssessionsummary) |
 | `telegramChannel` | off | Forward HITL requests to a Telegram chat with inline Approve / Decline buttons (requires `TELEGRAM_BOT_TOKEN` + `TELEGRAM_WEBHOOK_SECRET`) |
+| `discordChannel` | off | Forward Notify reports and HITL requests to a Discord channel through an application-owned webhook, with Approve / Decline buttons for listed reviewers only (see CHANGELOG) |
 
 Direct URLs (`/inbox`, `/digest`, etc.) stay reachable when a flag is off -- toggling a flag hides it from the nav, not from bookmarks.
 

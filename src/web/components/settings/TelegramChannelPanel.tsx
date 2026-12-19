@@ -70,13 +70,14 @@ export function TelegramChannelPanel() {
 		setLoading(true);
 		try {
 			const [res, credRes] = await Promise.all([api.getChannels(), api.getTelegramCredentials()]);
-			setChannels(res.channels);
+			const telegram = res.channels.filter((ch) => ch.kind === "telegram");
+			setChannels(telegram);
 			setBot(res.bot);
 			setCreds(credRes);
 
 			// Fetch stats in parallel for each channel.
 			const statsEntries = await Promise.all(
-				res.channels.map(async (ch) => {
+				telegram.map(async (ch) => {
 					try {
 						const s = await api.getChannelStats(ch.id);
 						return [ch.id, s.stats] as const;

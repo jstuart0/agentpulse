@@ -53,6 +53,7 @@ import {
 import {
 	type AuditActorKind,
 	type AuditIntent,
+	type DiscordIdentity,
 	configSnapshotOf,
 	insertAuditIntent,
 	insertFailedAudit,
@@ -144,6 +145,7 @@ export interface DispatchContext {
 	triggerEventId: number | null;
 	turnKey: string | null;
 	telegram?: { fromId: string; chatId: string };
+	discord?: DiscordIdentity;
 	/**
 	 * Runs inside the dispatch transaction right after the prompt is queued, so a record of the
 	 * send commits or rolls back with it (the delivery row a phone reads the outcome from).
@@ -293,6 +295,7 @@ export async function dispatchPrompt(
 				proposal_id: ctx.proposalId,
 				hitl_id: ctx.hitlId ?? null,
 				audit_id: auditId,
+				...(ctx.discord ? { discord: discordPayload(ctx.discord) } : {}),
 			},
 		});
 	} catch (err) {
@@ -322,6 +325,7 @@ async function baseIntentFor(
 		actorLabel: actor.label,
 		telegramFromId: ctx.telegram?.fromId ?? null,
 		telegramChatId: ctx.telegram?.chatId ?? null,
+		discord: ctx.discord ?? null,
 		promptSha256: null,
 		promptText: null,
 		continueKind: request.kind === "auto" ? String(request.continueKind) : null,
@@ -581,8 +585,10 @@ export interface ResolveInput {
 	/** The hash of the prompt the person was shown (the in-app Approve). A Telegram tap passes the stored hash. */
 	promptSha256?: string;
 	actor: Actor;
-	actorKind: Extract<AuditActorKind, "user" | "telegram">;
+	actorKind: Extract<AuditActorKind, "user" | "telegram" | "discord">;
 	telegram?: { fromId: string; chatId: string };
+	/** Who clicked, for a Discord decision: recorded in the audit row and the timeline. */
+	discord?: DiscordIdentity;
 	/** The API key the decision came in with, for the timeline only; null for a person signed in by cookie or SSO. */
 	keyId?: string | null;
 	/** See DispatchContext.onQueued. Only an approve or a custom prompt reaches it. */
@@ -679,6 +685,7 @@ export async function resolveProposal(input: ResolveInput): Promise<ResolveResul
 			triggerEventId: hitl.triggerEventId,
 			turnKey: hitl.turnKey,
 			telegram: input.telegram,
+			discord: input.discord,
 			onQueued: input.onQueued,
 		},
 	);
@@ -750,6 +757,16 @@ async function releaseOrClose(
 	}
 }
 
+function discordPayload(identity: DiscordIdentity) {
+	return {
+		user_id: identity.userId,
+		guild_id: identity.guildId,
+		channel_id: identity.channelId,
+		interaction_id: identity.interactionId,
+		channel_row_id: identity.channelRowId,
+	};
+}
+
 async function emitHitlResponse(
 	sessionId: string,
 	proposalId: string,
@@ -770,7 +787,8 @@ async function emitHitlResponse(
 				actor_kind: input.actorKind,
 				actor_user_id: input.actor.userId,
 				...(input.keyId ? { key_id: input.keyId } : {}),
-				...(input.actorKind === "telegram" ? { channel: "telegram" } : {}),
+				...(input.actorKind !== "user" ? { channel: input.actorKind } : {}),
+				...(input.discord ? { discord: discordPayload(input.discord) } : {}),
 			},
 		});
 	} catch (err) {
