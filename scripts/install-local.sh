@@ -41,7 +41,15 @@ SKIP_SUPERVISOR_GIVEN="false"
 TRUSTED_ROOTS_GIVEN=""
 TRUSTED_ROOTS=""
 # A certificate the supervisor should trust for the server (--ca-cert), for a server with a self-signed one.
+# CA_CERT_GIVEN is the path as typed; it is read once, in ap_local_validate_args, and never again: what is
+# installed is CA_CERT_PEM, the single certificate block taken from that one read.
 CA_CERT_GIVEN=""
+CA_CERT_PEM=""
+CA_CERT_REPORT=""
+CA_CERT_ANY_NAME="false"
+# --yes (or AGENTPULSE_NONINTERACTIVE=1): never ask a question; use the saved or default answer, or stop.
+NONINTERACTIVE="false"
+case "${AGENTPULSE_NONINTERACTIVE:-}" in 1|true|yes) NONINTERACTIVE="true" ;; esac
 
 # An option that takes a value but has none: it is last on the line, or the next
 # word is another option.
@@ -67,8 +75,17 @@ while [[ $# -gt 0 ]]; do
     --skip-supervisor) AUTO_SUPERVISOR="false"; SKIP_SUPERVISOR_GIVEN="true"; shift 1 ;;
     --supervisor-only) SUPERVISOR_ONLY="true"; shift 1 ;;
     --server-url) need_value "$@"; SERVER_URL="$2"; shift 2 ;;
-    --trusted-root) need_value "$@"; TRUSTED_ROOTS_GIVEN="${TRUSTED_ROOTS_GIVEN}${2}"$'\n'; shift 2 ;;
+    --trusted-root)
+      need_value "$@"
+      # The list is kept one root per line, so a newline (or any control character) in a root would split it.
+      if [[ "$(printf '%s' "$2" | LC_ALL=C tr -d '\000-\037\177')" != "$2" ]]; then
+        printf '  ✗ --trusted-root must not contain control characters or line breaks\n' >&2
+        exit 1
+      fi
+      TRUSTED_ROOTS_GIVEN="${TRUSTED_ROOTS_GIVEN}${2}"$'\n'; shift 2 ;;
     --ca-cert) need_value "$@"; CA_CERT_GIVEN="$2"; shift 2 ;;
+    --ca-cert-any-name) CA_CERT_ANY_NAME="true"; shift 1 ;;
+    --yes|-y) NONINTERACTIVE="true"; shift 1 ;;
     --service) need_value "$@"; SERVICE_MODE="$2"; shift 2 ;;
     -h|--help)
       cat <<EOF
@@ -91,10 +108,15 @@ Options:
   --skip-supervisor        Do not auto-install the local supervisor
   --supervisor-only        Install only the supervisor, for a server running elsewhere
   --server-url <url>       The server a --supervisor-only host reports to (https, or http on a trusted network)
-  --trusted-root <dir>     A folder the supervisor may start agents in; repeat it for more than one. Without it
-                           the installer keeps the saved list, else asks, else uses ~/dev. Never your home folder.
-  --ca-cert <file>         The server's certificate (PEM), for a server with a self-signed one: saved as
-                           ~/.agentpulse/server-ca.pem and trusted by the supervisor and by agentpulse update
+  --trusted-root <dir>     A folder the supervisor may start agents in; repeat it for more than one. The list
+                           you give REPLACES the one saved in supervisor.json. Without it the installer keeps
+                           the saved list, else uses ~/dev if it exists, else asks (never your home folder).
+  --ca-cert <file>         The server's certificate (PEM, exactly one), for a server with a self-signed one:
+                           saved as ~/.agentpulse/server-ca.pem and trusted by the supervisor and by
+                           agentpulse update. With openssl present it must name the server's host; the
+                           subject and SHA-256 fingerprint are printed
+  --ca-cert-any-name       Accept a --ca-cert that doesn't name the server's host (a root you mean to trust)
+  --yes, -y                Never ask a question (also AGENTPULSE_NONINTERACTIVE=1)
   --service <mode>         auto | none | systemd | launchd
 
 A --supervisor-only install reads its enrollment token from AGENTPULSE_SUPERVISOR_ENROLLMENT_TOKEN, or asks for it
@@ -717,6 +739,100 @@ ap_unique_lines() {
   return 0
 }
 
+# The host of URL $1, lower-cased: no scheme, user info, port, path or IPv6 brackets.
+ap_url_host() {
+  local u="${1#*://}"
+  u="${u%%[/?#]*}"
+  u="${u##*@}"
+  case "$u" in
+    \[*\]*) u="${u#\[}"; u="${u%%\]*}" ;;
+    *) u="${u%%:*}" ;;
+  esac
+  printf '%s' "$u" | tr 'A-Z' 'a-z'
+  return 0
+}
+
+# Whether the certificate text $1 (openssl x509 -text) and subject line $2 name host $3: a DNS or IP entry in its
+# subject alternative names (one leading "*." label matches one label), else, with none, the common name.
+ap_cert_names_host() {
+  local text="$1" subject="$2" host="$3" names n rest
+  names="$(printf '%s\n' "$text" | grep -A1 'Subject Alternative Name' | tr ',' '\n' |
+    sed -n -e 's/^[[:space:]]*DNS:\(.*\)$/\1/p' -e 's/^[[:space:]]*IP Address:\(.*\)$/\1/p' |
+    sed 's/[[:space:]]*$//' | tr 'A-Z' 'a-z')"
+  if [[ -z "$names" ]]; then
+    names="$(printf '%s' "$subject" | sed -n 's/.*CN *= *\([^,/]*\).*/\1/p' | sed 's/[[:space:]]*$//' | tr 'A-Z' 'a-z')"
+  fi
+  while IFS= read -r n; do
+    if [[ -z "$n" ]]; then continue; fi
+    if [[ "$n" == "$host" ]]; then return 0; fi
+    if [[ "$n" == '*.'* ]]; then
+      rest="${n#\*.}"
+      if [[ "$host" == *".${rest}" && "${host%".${rest}"}" != *.* && -n "${host%".${rest}"}" ]]; then return 0; fi
+    fi
+  done <<<"$names"
+  return 1
+}
+
+# Reads the --ca-cert file ONCE and settles what will be installed: CA_CERT_PEM is the lone certificate block of
+# that read (nothing else in the file is kept, and the path is never opened again), CA_CERT_REPORT what the
+# person is told they are trusting. A file with a private key, with no certificate or with more than one is
+# refused. With openssl the certificate must parse and must name the server's host (a self-signed server
+# certificate does; a corporate root doesn't, and is refused unless --ca-cert-any-name says it is meant).
+ap_local_check_ca_cert() {
+  local raw out text subject issuer fp dates ca="" url host
+  if [[ ! -f "${CA_CERT_GIVEN}" || ! -r "${CA_CERT_GIVEN}" ]]; then
+    ap_local_arg_bad --ca-cert "$(printf '%q' "${CA_CERT_GIVEN}") isn't a file this user can read"
+  fi
+  raw="$(head -c 65537 -- "${CA_CERT_GIVEN}" 2>/dev/null | tr -d '\r')" ||
+    ap_local_arg_bad --ca-cert "$(printf '%q' "${CA_CERT_GIVEN}") couldn't be read"
+  if [[ "$(printf '%s' "$raw" | wc -c | tr -d ' ')" -gt 65536 ]]; then
+    ap_local_arg_bad --ca-cert "is larger than a certificate file should be (64 KiB)"
+  fi
+  if printf '%s' "$raw" | grep -q -- 'PRIVATE KEY'; then
+    ap_local_arg_bad --ca-cert "holds a private key; give only the server's certificate"
+  fi
+  out="$(printf '%s\n' "$raw" | awk '
+    /^-----BEGIN CERTIFICATE-----[ \t]*$/ { if (inb) bad = 1; inb = 1; n++; block = "-----BEGIN CERTIFICATE-----\n"; next }
+    /^-----END CERTIFICATE-----[ \t]*$/ { if (!inb) bad = 1; else { block = block "-----END CERTIFICATE-----\n"; out = out block; inb = 0 }; next }
+    inb { line = $0; sub(/[ \t]+$/, "", line); if (line !~ /^[A-Za-z0-9+\/=]+$/) bad = 1; block = block line "\n"; next }
+    END {
+      if (bad || inb) print "ERR:malformed"
+      else if (n != 1) print "ERR:count:" n + 0
+      else printf "%s", out
+    }')"
+  case "$out" in
+    ERR:count:0) ap_local_arg_bad --ca-cert "must be a PEM certificate (a file with -----BEGIN CERTIFICATE-----)" ;;
+    ERR:count:*) ap_local_arg_bad --ca-cert "holds ${out#ERR:count:} certificates; give exactly one, the server's own" ;;
+    ERR:*) ap_local_arg_bad --ca-cert "isn't a well-formed PEM certificate" ;;
+  esac
+  CA_CERT_PEM="$out"
+  url="${PUBLIC_URL}"
+  if [[ "${SUPERVISOR_ONLY}" == "true" ]]; then url="${SERVER_URL}"; fi
+  host="$(ap_url_host "$url")"
+  if ! command -v openssl >/dev/null 2>&1; then
+    CA_CERT_REPORT="  ! openssl isn't installed here, so this certificate wasn't inspected: make sure it is the server's own"
+    return 0
+  fi
+  if ! text="$(printf '%s' "$CA_CERT_PEM" | openssl x509 -noout -text 2>/dev/null)"; then
+    ap_local_arg_bad --ca-cert "isn't a certificate openssl can read"
+  fi
+  subject="$(printf '%s' "$CA_CERT_PEM" | openssl x509 -noout -subject 2>/dev/null)"
+  issuer="$(printf '%s' "$CA_CERT_PEM" | openssl x509 -noout -issuer 2>/dev/null)"
+  fp="$(printf '%s' "$CA_CERT_PEM" | openssl x509 -noout -fingerprint -sha256 2>/dev/null)"
+  dates="$(printf '%s' "$CA_CERT_PEM" | openssl x509 -noout -dates 2>/dev/null | tr '\n' ' ')"
+  if printf '%s\n' "$text" | grep -q 'CA:TRUE'; then ca=" (it is marked as a certificate authority)"; fi
+  CA_CERT_REPORT="  Trusting this certificate for the supervisor${ca}:"$'\n'"    ${subject}"$'\n'"    ${issuer}"$'\n'"    ${fp}"$'\n'"    ${dates}"
+  if [[ "${CA_CERT_ANY_NAME}" == "true" ]]; then return 0; fi
+  case "$url" in
+    https://*) ;;
+    *) return 0 ;;
+  esac
+  if [[ -n "$host" ]] && ! ap_cert_names_host "$text" "$subject" "$host"; then
+    ap_local_arg_bad --ca-cert "doesn't name ${host}: trusting it would trust everything it signs, not just this server. Give the server's own certificate, or add --ca-cert-any-name if you mean to trust it"
+  fi
+  return 0
+}
+
 ap_local_validate_args() {
   local digits repo_reason repo_name repo_path repo_ssh repo_scp repo_port
   case "$PORT" in
@@ -833,18 +949,9 @@ ap_local_validate_args() {
     TRUSTED_ROOTS_GIVEN="$(ap_unique_lines "$roots")"
   fi
   if [[ -n "${CA_CERT_GIVEN}" ]]; then
-    if [[ ! -f "${CA_CERT_GIVEN}" || ! -r "${CA_CERT_GIVEN}" ]]; then
-      ap_local_arg_bad --ca-cert "$(printf '%q' "${CA_CERT_GIVEN}") isn't a file this user can read"
-    fi
-    if [[ "$(wc -c <"${CA_CERT_GIVEN}" | tr -d ' ')" -gt 65536 ]]; then
-      ap_local_arg_bad --ca-cert "is larger than a certificate file should be (64 KiB)"
-    fi
-    if ! grep -q -- '-----BEGIN CERTIFICATE-----' "${CA_CERT_GIVEN}"; then
-      ap_local_arg_bad --ca-cert "must be a PEM certificate (a file with -----BEGIN CERTIFICATE-----)"
-    fi
-    if grep -q -- 'PRIVATE KEY' "${CA_CERT_GIVEN}"; then
-      ap_local_arg_bad --ca-cert "holds a private key; give only the server's certificate"
-    fi
+    ap_local_check_ca_cert
+  elif [[ "${CA_CERT_ANY_NAME}" == "true" ]]; then
+    ap_local_arg_bad --ca-cert-any-name "only means something together with --ca-cert"
   fi
   return 0
 }

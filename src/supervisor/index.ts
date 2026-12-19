@@ -80,6 +80,7 @@ import {
 	resolveNeutralCwd,
 } from "./services/session-resume.js";
 import { assertTrustedRootsExcludeAgentpulseDir } from "./services/spawn-cwd.js";
+import { dropOwnTrustFromEnv } from "./services/own-trust-env.js";
 import { createUpdateDrain } from "./services/update-drain.js";
 
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -148,6 +149,8 @@ async function request(path: string, options?: RequestInit) {
 }
 
 async function main() {
+	// Bun has already read the certificate setting; agents must not inherit it (own-trust-env.ts).
+	dropOwnTrustFromEnv();
 	// AGEN-21: self-heal a pre-fix, over-permissive supervisor.json before
 	// anything reads it.
 	ensureSupervisorConfigPrivate();

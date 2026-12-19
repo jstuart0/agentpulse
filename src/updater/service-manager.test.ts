@@ -101,6 +101,22 @@ describe("renderers", () => {
 		expect(timer).toContain("RandomizedDelaySec=1800");
 		expect(timer).toContain("WantedBy=timers.target");
 	});
+	test("a saved server certificate is trusted by the timer's job; none, nothing", () => {
+		const ca = "/Users/a b/.agentpulse/server-ca.pem";
+		const withCa = { ...spec, caCertPath: ca };
+		expect(renderLaunchdTimerPlist(withCa)).toContain(
+			`<key>NODE_EXTRA_CA_CERTS</key><string>${ca}</string>`,
+		);
+		expect(renderLaunchdTimerPlist(spec)).not.toContain("NODE_EXTRA_CA_CERTS");
+		expect(renderSystemdTimerUnits(withCa).service).toContain(
+			`Environment="NODE_EXTRA_CA_CERTS=${ca}"`,
+		);
+		expect(
+			renderSystemdTimerUnits({ ...withCa, caCertPath: "/h/50%/a\"b.pem" }).service,
+		).toContain('Environment="NODE_EXTRA_CA_CERTS=/h/50%%/a\\"b.pem"');
+		expect(renderSystemdTimerUnits(spec).service).not.toContain("NODE_EXTRA_CA_CERTS");
+		expect(() => renderSystemdTimerUnits({ ...withCa, caCertPath: "/x\ny" })).toThrow();
+	});
 	test("the labels and unit names equal the installer's", () => {
 		expect(INSTALLER).toContain(`<string>${LAUNCHD_LABELS.server}</string>`);
 		expect(INSTALLER).toContain(`<string>${LAUNCHD_LABELS.supervisor}</string>`);
