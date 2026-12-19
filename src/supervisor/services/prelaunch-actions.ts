@@ -2,6 +2,7 @@ import { lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:f
 import { homedir } from "node:os";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { PrelaunchAction } from "../../shared/types.js";
+import { childEnv } from "./own-trust-env.js";
 
 export type PrelaunchErrorCode =
 	| "path_not_absolute"
@@ -248,6 +249,7 @@ async function runGitInit(target: string): Promise<void> {
 	const proc = Bun.spawnSync({
 		cmd: ["git", "init", "--quiet"],
 		cwd: target,
+		env: childEnv(),
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -405,7 +407,7 @@ async function runGitClone(
 	try {
 		const proc = Bun.spawn({
 			cmd,
-			env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+			env: childEnv({ GIT_TERMINAL_PROMPT: "0" }),
 			stdin: "ignore",
 			stdout: "pipe",
 			stderr: "pipe",
@@ -432,6 +434,7 @@ async function readOriginRemote(dir: string): Promise<string | null> {
 		const proc = Bun.spawn({
 			cmd: ["git", "remote", "get-url", "origin"],
 			cwd: dir,
+			env: childEnv(),
 			stdin: "ignore",
 			stdout: "pipe",
 			stderr: "pipe",

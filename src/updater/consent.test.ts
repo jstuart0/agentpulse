@@ -122,6 +122,26 @@ describe("auto on", () => {
 		expect(io.asked).toHaveLength(1);
 	}, 60_000);
 
+	test("the timer trusts the server certificate the installer saved, and only a plain file of ours", async () => {
+		fx = await createFixture();
+		const f = fx;
+		setConsentIoForTests(ttyIo("correct"));
+		await enableAuto(f.deps(), { allowMigrations: false, window: null }, say);
+		expect(f.fake.timerInstalled?.caCertPath).toBeUndefined();
+
+		const ca = join(f.dir, "server-ca.pem");
+		writeFileSync(ca, "-----BEGIN CERTIFICATE-----\n");
+		setConsentIoForTests(ttyIo("correct"));
+		await enableAuto(f.deps(), { allowMigrations: false, window: null }, say);
+		expect(f.fake.timerInstalled?.caCertPath).toBe(ca);
+
+		rmSync(ca);
+		symlinkSync("/etc/hosts", ca);
+		setConsentIoForTests(ttyIo("correct"));
+		await enableAuto(f.deps(), { allowMigrations: false, window: null }, say);
+		expect(f.fake.timerInstalled?.caCertPath).toBeUndefined();
+	}, 60_000);
+
 	test("no terminal, a wrong word, or an empty answer: refused, no file, no timer", async () => {
 		fx = await createFixture();
 		const f = fx;

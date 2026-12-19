@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { groupReach, runStopLadder } from "../process-stop.js";
+import { childEnv } from "../services/own-trust-env.js";
 import { resolveCodex } from "./codex-protocol.js";
 
 /** A request got no answer in the time it was given. The request may still have been received. */
@@ -429,7 +430,7 @@ export async function startCodexAppServer(
 		stdio: ["pipe", "pipe", "pipe"],
 		// Own process group on POSIX, so an escalation reaches the wrapper's children too.
 		detached: posix,
-		env: options.env ?? process.env,
+		env: childEnv({}, options.env ?? process.env), // a caller-built env is stripped too
 		...(options.cwd ? { cwd: options.cwd } : {}),
 	});
 	child.stdin.on("error", () => {});

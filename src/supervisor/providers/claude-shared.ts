@@ -8,6 +8,7 @@ import type {
 	ManagedState,
 	Session,
 } from "../../shared/types.js";
+import { childEnv } from "../services/own-trust-env.js";
 import type { ReportOutcome } from "../services/report-gate.js";
 
 export type LaunchMetadata = {
@@ -325,7 +326,7 @@ function assertEnvAllowed(env: Record<string, unknown> | undefined) {
 export function buildLaunchEnv(launch: LaunchRequest) {
 	assertEnvAllowed(launch.env);
 	return {
-		...process.env,
+		...childEnv(),
 		...launch.env,
 		AGENTPULSE_LAUNCH_CORRELATION_ID: launch.launchCorrelationId,
 	};
@@ -334,7 +335,7 @@ export function buildLaunchEnv(launch: LaunchRequest) {
 export function buildActionEnv(action: ClaudePromptAction) {
 	assertEnvAllowed(action.env);
 	return {
-		...process.env,
+		...childEnv(),
 		...(action.env ?? {}),
 		AGENTPULSE_LAUNCH_CORRELATION_ID: action.sessionId,
 	};

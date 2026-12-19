@@ -38,6 +38,8 @@ export interface TimerSpec {
 	home: string;
 	/** PATH for the timer's job: must hold git and bun. */
 	path: string;
+	/** The server certificate the installer's --ca-cert saved, when there is one: the job trusts it (Bun reads it at start). */
+	caCertPath?: string;
 }
 
 export interface ServiceManager {
@@ -79,7 +81,7 @@ function xmlEscape(text: string): string {
 
 /** A unit or plist is text a manager parses line by line: a newline or another control character in a path would end the line and start a directive of its own. */
 function assertNoControlCharacters(spec: TimerSpec): void {
-	for (const value of [spec.bunBin, spec.bundlePath, spec.home, spec.path]) {
+	for (const value of [spec.bunBin, spec.bundlePath, spec.home, spec.path, spec.caCertPath ?? ""]) {
 		if ([...value].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)) {
 			throw new Error("a path for the updater's timer holds a control character");
 		}
@@ -107,7 +109,11 @@ ${args.map((a) => `    <string>${xmlEscape(a)}</string>`).join("\n")}
   <dict>
     <key>HOME</key><string>${xmlEscape(spec.home)}</string>
     <key>PATH</key><string>${xmlEscape(spec.path)}</string>
-    <key>${REAL_SERVICES_ENV}</key><string>1</string>
+    <key>${REAL_SERVICES_ENV}</key><string>1</string>${
+			spec.caCertPath
+				? `\n    <key>NODE_EXTRA_CA_CERTS</key><string>${xmlEscape(spec.caCertPath)}</string>`
+				: ""
+		}
   </dict>
   <key>StartInterval</key>
   <integer>${UPDATER_INTERVAL_SECONDS}</integer>
@@ -143,7 +149,9 @@ Type=oneshot
 WorkingDirectory=${workDir.replaceAll("%", "%%")}
 Environment="HOME=${systemdValue(spec.home)}"
 Environment="PATH=${systemdValue(spec.path)}"
-Environment=${REAL_SERVICES_ENV}=1
+Environment=${REAL_SERVICES_ENV}=1${
+		spec.caCertPath ? `\nEnvironment="NODE_EXTRA_CA_CERTS=${systemdValue(spec.caCertPath)}"` : ""
+	}
 ExecStart=${[spec.bunBin, spec.bundlePath, "update", "--auto"].map(systemdWord).join(" ")}
 `;
 	const timer = `[Unit]

@@ -59,6 +59,7 @@ import {
 } from "./services/keep-alive.js";
 import { parseErrorBody, sanitizeForLog } from "./services/log-sanitize.js";
 import { createManagedThreadRecord } from "./services/managed-thread-record.js";
+import { dropOwnTrustFromEnv } from "./services/own-trust-env.js";
 import { executePrelaunchActions } from "./services/prelaunch-actions.js";
 import { retryWithBackoff } from "./services/registration-retry.js";
 import { createReportGate, heartbeatBody, heartbeatOutbox } from "./services/report-gate.js";
@@ -148,6 +149,8 @@ async function request(path: string, options?: RequestInit) {
 }
 
 async function main() {
+	// Bun has already read the certificate setting; agents must not inherit it (own-trust-env.ts).
+	dropOwnTrustFromEnv();
 	// AGEN-21: self-heal a pre-fix, over-permissive supervisor.json before
 	// anything reads it.
 	ensureSupervisorConfigPrivate();

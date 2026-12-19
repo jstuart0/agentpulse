@@ -270,12 +270,23 @@ export async function enableAuto(
 			bundlePath: join(updaterPaths(deps.home).updaterCurrent, "updater.js"),
 			home: deps.home,
 			path,
+			...serverCaCert(deps.home),
 		});
 	} catch {
 		restoreConsent(deps, original);
 		return { ok: false, code: "timer_failed" };
 	}
 	return { ok: true };
+}
+
+/** The certificate the installer's --ca-cert saved, as a timer spec part: only a plain file of ours counts (never a link). */
+function serverCaCert(home: string): { caCertPath?: string } {
+	const path = join(home, ".agentpulse", "server-ca.pem");
+	try {
+		const st = lstatSync(path);
+		if (st.isFile() && st.nlink === 1) return { caCertPath: path };
+	} catch {}
+	return {};
 }
 
 export async function disableAuto(deps: UpdaterDeps): Promise<ConsentResult> {
