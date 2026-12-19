@@ -35,7 +35,7 @@ describe("the supervisor's certificate setting stays its own", () => {
 			]);
 			expect(r.stdout.toString().trim()).toBe("unset");
 		} finally {
-			if (prior === undefined) delete process.env.NODE_EXTRA_CA_CERTS;
+			if (prior === undefined) Reflect.deleteProperty(process.env, "NODE_EXTRA_CA_CERTS");
 			else process.env.NODE_EXTRA_CA_CERTS = prior;
 		}
 	});

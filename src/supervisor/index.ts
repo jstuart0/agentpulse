@@ -59,6 +59,7 @@ import {
 } from "./services/keep-alive.js";
 import { parseErrorBody, sanitizeForLog } from "./services/log-sanitize.js";
 import { createManagedThreadRecord } from "./services/managed-thread-record.js";
+import { dropOwnTrustFromEnv } from "./services/own-trust-env.js";
 import { executePrelaunchActions } from "./services/prelaunch-actions.js";
 import { retryWithBackoff } from "./services/registration-retry.js";
 import { createReportGate, heartbeatBody, heartbeatOutbox } from "./services/report-gate.js";
@@ -80,7 +81,6 @@ import {
 	resolveNeutralCwd,
 } from "./services/session-resume.js";
 import { assertTrustedRootsExcludeAgentpulseDir } from "./services/spawn-cwd.js";
-import { dropOwnTrustFromEnv } from "./services/own-trust-env.js";
 import { createUpdateDrain } from "./services/update-drain.js";
 
 const REQUEST_TIMEOUT_MS = 15_000;

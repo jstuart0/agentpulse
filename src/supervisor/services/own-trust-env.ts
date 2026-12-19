@@ -11,5 +11,5 @@
 export const OWN_TRUST_ENV_NAMES = ["NODE_EXTRA_CA_CERTS"] as const;
 
 export function dropOwnTrustFromEnv(env: NodeJS.ProcessEnv = process.env): void {
-	for (const name of OWN_TRUST_ENV_NAMES) delete env[name];
+	for (const name of OWN_TRUST_ENV_NAMES) Reflect.deleteProperty(env, name);
 }
