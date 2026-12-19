@@ -756,33 +756,36 @@ ap_url_host() {
 # An IPv6 literal $1 written out in full (eight lower-case groups of four digits), so 2001:DB8:0:0:0:0:0:1 and
 # 2001:db8::1 compare equal. Anything that isn't a plain IPv6 literal (a name, an IPv4 address, a dotted tail,
 # a zone id) is returned as it came.
+# The number of colon-separated groups in $1 (0 for an empty string).
+ap_colon_count() {
+  local IFS=:
+  set -- $1
+  printf '%s' "$#"
+}
+
 ap_ipv6_full() {
-  local a="$1" head tail h t i missing out="" g
+  local a="$1" head tail h t missing i joined="" g out=""
   case "$a" in
     *:*) ;;
     *) printf '%s' "$a"; return 0 ;;
   esac
   if [[ ! "$a" =~ ^[0-9A-Fa-f:]+$ ]] || [[ "$a" == *:::* ]]; then printf '%s' "$a"; return 0; fi
   a="$(printf '%s' "$a" | tr 'A-F' 'a-f')"
-  local -a hs=() ts=()
   if [[ "$a" == *::* ]]; then
-    if [[ "${a#*::}" == *::* ]]; then printf '%s' "$a"; return 0; fi
+    if [[ "${a#*::}" == *::* ]]; then printf '%s' "$1"; return 0; fi
     head="${a%%::*}"; tail="${a#*::}"
-    if [[ -n "$head" ]]; then IFS=: read -r -a hs <<<"$head"; fi
-    if [[ -n "$tail" ]]; then IFS=: read -r -a ts <<<"$tail"; fi
-    h=${#hs[@]}; t=${#ts[@]}
+    h="$(ap_colon_count "$head")"; t="$(ap_colon_count "$tail")"
     missing=$((8 - h - t))
-    if (( missing < 1 )); then printf '%s' "$a"; return 0; fi
-    local -a all=()
-    if (( h > 0 )); then all=("${hs[@]}"); fi
-    for ((i = 0; i < missing; i++)); do all+=("0"); done
-    if (( t > 0 )); then all+=("${ts[@]}"); fi
+    if (( missing < 1 )); then printf '%s' "$1"; return 0; fi
+    joined="$head"
+    for ((i = 0; i < missing; i++)); do joined="${joined:+${joined}:}0"; done
+    if [[ -n "$tail" ]]; then joined="${joined:+${joined}:}${tail}"; fi
   else
-    local -a all=()
-    IFS=: read -r -a all <<<"$a"
-    if (( ${#all[@]} != 8 )); then printf '%s' "$a"; return 0; fi
+    joined="$a"
+    if [[ "$(ap_colon_count "$joined")" != 8 ]]; then printf '%s' "$1"; return 0; fi
   fi
-  for g in "${all[@]}"; do
+  local IFS=:
+  for g in $joined; do
     if [[ -z "$g" || ${#g} -gt 4 ]]; then printf '%s' "$1"; return 0; fi
     out="${out:+${out}:}$(printf '%04x' "$((16#$g))")"
   done

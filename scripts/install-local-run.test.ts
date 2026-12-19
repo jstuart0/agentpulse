@@ -4393,7 +4393,7 @@ describe("--ca-cert and systemd helpers, run on their own", () => {
 		spawnChecked([Bun.which(BASHES[0].bash) ?? BASHES[0].bash, "-c", script], {
 			env: { PATH: process.env.PATH ?? "" },
 		}).stdout.toString();
-	const libs = `${fn(SOURCE, "ap_url_host")}\n${fn(SOURCE, "ap_ipv6_full")}\n${fn(SOURCE, "ap_cert_names_host")}\n${fn(SOURCE, "ap_systemd_value")}`;
+	const libs = `${fn(SOURCE, "ap_url_host")}\n${fn(SOURCE, "ap_colon_count")}\n${fn(SOURCE, "ap_ipv6_full")}\n${fn(SOURCE, "ap_cert_names_host")}\n${fn(SOURCE, "ap_systemd_value")}`;
 
 	test("ap_systemd_value escapes backslash, double quote and percent", () => {
 		expect(run(`${libs}\nap_systemd_value 'a\\b"c%d'`)).toBe('a\\\\b\\"c%%d');
