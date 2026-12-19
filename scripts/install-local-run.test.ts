@@ -3900,7 +3900,7 @@ describe("the installer follows releases, never moves a checkout backwards, and 
 				"systemd: the certificate is saved 0600 and the unit trusts it, also after a re-run without it",
 				(bash) => {
 					const home = fresh("home");
-					const first = go(bash, [...base, URL, "--ca-cert", certFile()], {
+					const first = go(bash, [...base, URL, "--ca-cert", certFile(), "--ca-cert-any-name"], {
 						path: supPath(),
 						home,
 						env: env(),
@@ -3933,6 +3933,7 @@ describe("the installer follows releases, never moves a checkout backwards, and 
 						URL,
 						"--ca-cert",
 						certFile(),
+						"--ca-cert-any-name",
 					],
 					{
 						path: supPath(),
@@ -4036,6 +4037,133 @@ describe("the installer follows releases, never moves a checkout backwards, and 
 				},
 			);
 
+			/** A leaf for `host` issued by a throwaway CA (so not self-signed). */
+			const issuedCert = (host: string) => {
+				const dir = fresh("issued");
+				const sh = (...a: string[]) => {
+					const r = spawnChecked(["openssl", ...a], { cwd: dir });
+					if (r.exitCode !== 0) throw new Error(`openssl ${a[0]} failed: ${r.stderr.toString()}`);
+				};
+				sh(
+					"req",
+					"-x509",
+					"-newkey",
+					"rsa:2048",
+					"-nodes",
+					"-keyout",
+					"ca.key",
+					"-out",
+					"ca.crt",
+					"-days",
+					"2",
+					"-subj",
+					"/CN=Test CA",
+				);
+				sh(
+					"req",
+					"-newkey",
+					"rsa:2048",
+					"-nodes",
+					"-keyout",
+					"leaf.key",
+					"-out",
+					"leaf.csr",
+					"-subj",
+					`/CN=${host}`,
+				);
+				writeFileSync(join(dir, "ext"), `subjectAltName=DNS:${host}\n`);
+				sh(
+					"x509",
+					"-req",
+					"-in",
+					"leaf.csr",
+					"-CA",
+					"ca.crt",
+					"-CAkey",
+					"ca.key",
+					"-CAcreateserial",
+					"-out",
+					"leaf.crt",
+					"-days",
+					"2",
+					"-extfile",
+					"ext",
+				);
+				return join(dir, "leaf.crt");
+			};
+
+			test.skipIf(!hasOpenssl)(
+				"a certificate issued by another authority is refused even when it names the server, unless --ca-cert-any-name",
+				() => {
+					const leaf = issuedCert(HOST);
+					const refused = go(MAIN, [...base, URL, "--ca-cert", leaf], {
+						path: supPathSsl(),
+						env: env(),
+					});
+					expect(refused.code).toBe(1);
+					expect(refused.stderr).toContain("isn't self-signed");
+					expect(refused.stdout).not.toContain(BANNER);
+					const allowed = go(MAIN, [...base, URL, "--ca-cert", leaf, "--ca-cert-any-name"], {
+						path: supPathSsl(),
+						env: env(),
+					});
+					expect(allowed.code).toBe(0);
+				},
+			);
+
+			test.skipIf(!hasOpenssl)(
+				"a self-signed CA:FALSE certificate naming the server is accepted",
+				() => {
+					const dir = fresh("cafalse");
+					const crt = join(dir, "server.crt");
+					const gen = spawnChecked([
+						"openssl",
+						"req",
+						"-x509",
+						"-newkey",
+						"rsa:2048",
+						"-nodes",
+						"-keyout",
+						join(dir, "k.pem"),
+						"-out",
+						crt,
+						"-days",
+						"2",
+						"-subj",
+						`/CN=${HOST}`,
+						"-addext",
+						`subjectAltName=DNS:${HOST}`,
+						"-addext",
+						"basicConstraints=critical,CA:FALSE",
+					]);
+					expect(gen.exitCode).toBe(0);
+					const r = go(MAIN, [...base, URL, "--ca-cert", crt], { path: supPathSsl(), env: env() });
+					expect(r.code).toBe(0);
+				},
+			);
+
+			once(
+				"with no supervisor to install, a bad --trusted-root or --ca-cert is reported as ignored, not an error",
+				(bash) => {
+					const r = go(
+						bash,
+						[
+							...PLAIN,
+							"--disable-auth",
+							"false",
+							"--trusted-root",
+							"/nope/missing",
+							"--ca-cert",
+							"/nope/missing.crt",
+						],
+						{ path: mkPath(), env: bunEnv() },
+					);
+					expect(r.code).toBe(0);
+					expect(r.stdout).toContain("--trusted-root is ignored");
+					expect(r.stdout).toContain("--ca-cert is ignored");
+				},
+			);
+
 			test.skipIf(!hasOpenssl)("a certificate openssl can't parse is refused", () => {
 				const r = go(MAIN, [...base, URL, "--ca-cert", certFile()], {
 					path: supPathSsl(),
@@ -4046,9 +4174,17 @@ describe("the installer follows releases, never moves a checkout backwards, and 
 			});
 
 			once(
-				"without openssl the certificate is saved and the person is told it wasn't inspected",
+				"without openssl a certificate is refused (fail closed) unless --ca-cert-any-name; then it is saved and flagged",
 				(bash) => {
-					const r = go(bash, [...base, URL, "--ca-cert", certFile()], {
+					const refused = go(bash, [...base, URL, "--ca-cert", certFile()], {
+						path: supPath(),
+						env: env(),
+					});
+					expect(refused.code).toBe(1);
+					expect(refused.stderr).toContain("needs openssl to inspect the certificate");
+					expect(refused.stdout).not.toContain(BANNER);
+					expect(existsSync(join(refused.home, ".agentpulse", "server-ca.pem"))).toBe(false);
+					const r = go(bash, [...base, URL, "--ca-cert", certFile(), "--ca-cert-any-name"], {
 						path: supPath(),
 						env: env(),
 					});
@@ -4089,7 +4225,7 @@ describe("the installer follows releases, never moves a checkout backwards, and 
 				);
 				// The first `head` reads the file, then replaces it (head is what the installer reads it with).
 				const swap = `${real("head")} "$@"; st=$?; if [ -n "\${AP_SWAP_DST-}" ] && [ ! -e "$AP_STUB_LOG.swapped" ]; then : > "$AP_STUB_LOG.swapped"; cat "$AP_SWAP_SRC" > "$AP_SWAP_DST"; fi; exit $st`;
-				const r = go(bash, [...base, URL, "--ca-cert", first], {
+				const r = go(bash, [...base, URL, "--ca-cert", first, "--ca-cert-any-name"], {
 					path: mkPath({ stubs: { head: swap, systemctl: registers } }),
 					env: { ...env(), AP_SWAP_DST: first, AP_SWAP_SRC: evil },
 				});
@@ -4113,6 +4249,7 @@ describe("the installer follows releases, never moves a checkout backwards, and 
 							URL,
 							"--ca-cert",
 							certFile(),
+							"--ca-cert-any-name",
 						],
 						{ path: supPathPy(), home, env: { ...env(), AP_REGISTER_WAIT_SECONDS: "1" } },
 					);
@@ -4130,7 +4267,7 @@ describe("the installer follows releases, never moves a checkout backwards, and 
 				"a full install with --service none leaves the server and the hook step without it",
 				(bash) => {
 					const home = fresh("home");
-					const r = go(bash, ["--service", "none", "--ca-cert", certFile()], {
+					const r = go(bash, ["--service", "none", "--ca-cert", certFile(), "--ca-cert-any-name"], {
 						path: supPathPy(false, {
 							// The hook step pipes the server's setup script into bash: what it sees is logged.
 							bash: 'echo "CAENV bash ${NODE_EXTRA_CA_CERTS-unset}" >> "$AP_STUB_LOG"; cat > /dev/null',

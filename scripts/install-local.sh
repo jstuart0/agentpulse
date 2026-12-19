@@ -115,7 +115,8 @@ Options:
                            saved as ~/.agentpulse/server-ca.pem and trusted by the supervisor and by
                            agentpulse update. With openssl present it must name the server's host; the
                            subject and SHA-256 fingerprint are printed
-  --ca-cert-any-name       Accept a --ca-cert that doesn't name the server's host (a root you mean to trust)
+  --ca-cert-any-name       Accept a --ca-cert that isn't a self-signed certificate naming the server (a root or an
+                           issued certificate you mean to trust), or that can't be inspected for want of openssl
   --yes, -y                Never ask a question (also AGENTPULSE_NONINTERACTIVE=1)
   --service <mode>         auto | none | systemd | launchd
 
@@ -810,7 +811,10 @@ ap_local_check_ca_cert() {
   if [[ "${SUPERVISOR_ONLY}" == "true" ]]; then url="${SERVER_URL}"; fi
   host="$(ap_url_host "$url")"
   if ! command -v openssl >/dev/null 2>&1; then
-    CA_CERT_REPORT="  ! openssl isn't installed here, so this certificate wasn't inspected: make sure it is the server's own"
+    if [[ "${CA_CERT_ANY_NAME}" != "true" ]]; then
+      ap_local_arg_bad --ca-cert "needs openssl to inspect the certificate (to show what is trusted and to check it is this server's own), and openssl isn't installed here. Install it, or add --ca-cert-any-name if you have checked the certificate yourself"
+    fi
+    CA_CERT_REPORT="  ! openssl isn't installed here, so this certificate wasn't inspected (--ca-cert-any-name)"
     return 0
   fi
   if ! text="$(printf '%s' "$CA_CERT_PEM" | openssl x509 -noout -text 2>/dev/null)"; then
@@ -823,6 +827,10 @@ ap_local_check_ca_cert() {
   if printf '%s\n' "$text" | grep -q 'CA:TRUE'; then ca=" (it is marked as a certificate authority)"; fi
   CA_CERT_REPORT="  Trusting this certificate for the supervisor${ca}:"$'\n'"    ${subject}"$'\n'"    ${issuer}"$'\n'"    ${fp}"$'\n'"    ${dates}"
   if [[ "${CA_CERT_ANY_NAME}" == "true" ]]; then return 0; fi
+  # A certificate that is not self-signed (issued by another CA) is a bigger thing to trust than "this server".
+  if [[ "${subject#subject=}" != "${issuer#issuer=}" ]]; then
+    ap_local_arg_bad --ca-cert "isn't self-signed (it was issued by another authority): trusting it trusts what that authority vouches for, not just this server. Give the server's own self-signed certificate, or add --ca-cert-any-name if you mean to trust it"
+  fi
   case "$url" in
     https://*) ;;
     *) return 0 ;;
@@ -936,7 +944,13 @@ ap_local_validate_args() {
     fi
     ap_local_arg_bad --ca-cert "is only used when the supervisor is installed (it can't be combined with --skip-supervisor)"
   fi
-  if [[ -n "${TRUSTED_ROOTS_GIVEN}" ]]; then
+  # Whether the supervisor is going to be installed at all (a full install with auth on and no --api-key skips
+  # it): if not, --trusted-root and --ca-cert are not checked, only reported later as ignored.
+  local supervisor_wanted="false"
+  if [[ "${SUPERVISOR_ONLY}" == "true" || "${DISABLE_AUTH}" == "true" || -n "${API_KEY}" ]]; then
+    supervisor_wanted="true"
+  fi
+  if [[ -n "${TRUSTED_ROOTS_GIVEN}" && "${supervisor_wanted}" == "true" ]]; then
     local root tidy problem roots=""
     while IFS= read -r root; do
       if [[ -z "$root" ]]; then continue; fi
@@ -948,8 +962,10 @@ ap_local_validate_args() {
     done <<<"${TRUSTED_ROOTS_GIVEN}"
     TRUSTED_ROOTS_GIVEN="$(ap_unique_lines "$roots")"
   fi
-  if [[ -n "${CA_CERT_GIVEN}" ]]; then
+  if [[ -n "${CA_CERT_GIVEN}" && "${supervisor_wanted}" == "true" ]]; then
     ap_local_check_ca_cert
+  elif [[ -n "${CA_CERT_GIVEN}" ]]; then
+    :
   elif [[ "${CA_CERT_ANY_NAME}" == "true" ]]; then
     ap_local_arg_bad --ca-cert-any-name "only means something together with --ca-cert"
   fi
