@@ -201,7 +201,9 @@ describeSqliteOnly("on SQLite", () => {
 				Array.from({ length: 300 }, () => readEvent()),
 			);
 		}
-		getSqlite().exec("ANALYZE");
+		// Only the table the probes read: a whole-database ANALYZE leaves statistics on tables other
+		// suites in this process plan against.
+		getSqlite().exec("ANALYZE events");
 		const { activity, stale } = await probeStatements();
 		for (const [name, probe] of [
 			["activity", activity],

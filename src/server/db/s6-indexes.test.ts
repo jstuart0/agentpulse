@@ -66,8 +66,8 @@ describe("migration 0017 indexes", () => {
 				.insert(launchRequests)
 				.values(rows.slice(i, i + 500) as never);
 		}
-		if (config.dialect !== "postgres") await executeRows(getDb(), sql`ANALYZE`);
-		else await executeRows(getDb(), sql`ANALYZE launch_requests`);
+		// Only this table: a whole-database ANALYZE leaves statistics other suites in this process plan against.
+		await executeRows(getDb(), sql`ANALYZE launch_requests`);
 
 		const todayStart = new Date(Date.now() - 3600_000).toISOString();
 		const subquery = launchesTodaySubquery({}, todayStart);

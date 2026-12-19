@@ -35,6 +35,8 @@ const { config } = await import("../config.js");
 const { app } = await import("../app.js");
 const { countDbCalls } = await import("../test-utils/db-call-counter.js");
 const { processHookEvent } = await import("../services/event-processor.js");
+const { getDb } = await import("../db/client.js");
+const { notificationChannels } = await import("../db/schema/index.js");
 
 const SECRET = "request-cost-pin-secret";
 const originalSecret = process.env.FORWARDAUTH_TRUST_SECRET;
@@ -60,6 +62,9 @@ afterAll(() => {
 async function reset() {
 	await resetIdentityState();
 	await clearInstanceSettings();
+	// The channels list reads one credential per verified Telegram channel, so a channel another test
+	// file left in the shared database would add a statement: the costs below are for an empty list.
+	await getDb().delete(notificationChannels);
 }
 beforeEach(reset);
 afterEach(reset);
