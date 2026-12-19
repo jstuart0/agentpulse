@@ -68,8 +68,36 @@ const put = (id: string, body: unknown) =>
 	});
 async function list() {
 	const res = await app.request("/api/v1/ai/providers");
-	return (await res.json()) as { defaultProviderId: string | null; fastProviderId: string | null };
+	return (await res.json()) as {
+		providers: Array<{ id: string; kind: string; model: string; baseUrl: string | null }>;
+		defaultProviderId: string | null;
+		fastProviderId: string | null;
+	};
 }
+
+test("creates and lists a Mistral provider without exposing its API key", async () => {
+	const apiKey = "placeholder-mistral-key";
+	const model = "mistral-small-latest";
+	const res = await app.request("/api/v1/ai/providers", {
+		method: "POST",
+		headers: json,
+		body: JSON.stringify({ name: "Mistral AI", kind: "mistral", model, apiKey }),
+	});
+	expect(res.status).toBe(201);
+	const created = (await res.json()) as { provider: { id: string } };
+	expect(created.provider.id).toBeTruthy();
+	expect(JSON.stringify(created)).not.toContain(apiKey);
+
+	const result = await list();
+	expect(result.providers).toHaveLength(1);
+	expect(result.providers[0]).toMatchObject({
+		id: created.provider.id,
+		kind: "mistral",
+		model,
+		baseUrl: null,
+	});
+	expect(JSON.stringify(result)).not.toContain(apiKey);
+});
 
 describe("fast provider selection", () => {
 	test("none is set to begin with", async () => {

@@ -1,5 +1,6 @@
 import { createAnthropicAdapter } from "./anthropic.js";
 import { createCohereAdapter } from "./cohere.js";
+import { MISTRAL_BASE_URL, createMistralAdapter } from "./mistral.js";
 import { createOpenAICompatibleAdapter } from "./openai-compatible.js";
 import type { LlmAdapter, ProviderKind } from "./types.js";
 
@@ -23,6 +24,8 @@ function defaultBaseUrl(kind: ProviderKind): string {
 			return "https://generativelanguage.googleapis.com/v1beta/openai";
 		case "openai_compatible":
 			return "http://localhost:11434/v1"; // Ollama default
+		case "mistral":
+			return MISTRAL_BASE_URL;
 		case "cohere":
 			return "https://api.cohere.com";
 	}
@@ -37,6 +40,10 @@ export function getAdapter(provider: ProviderConfig): LlmAdapter {
 
 	if (provider.kind === "cohere") {
 		return createCohereAdapter({ apiKey: provider.apiKey, baseUrl });
+	}
+
+	if (provider.kind === "mistral") {
+		return createMistralAdapter({ apiKey: provider.apiKey, baseUrl });
 	}
 
 	// Everything else uses the OpenAI-compatible chat completions surface.

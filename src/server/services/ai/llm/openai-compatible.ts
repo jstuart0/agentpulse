@@ -44,6 +44,11 @@ interface OpenAICompatibleParams {
  *     for other models, which have no use for it. `google` gets nothing: some
  *     models there cannot turn thinking off. A reasoning model that spends its
  *     budget thinking anyway now ends in an `empty_output` error, not a bad answer.
+ *   - `mistral` gets no reasoning flag at all. Its `reasoning_effort` is
+ *     documented per model (Small 4 takes high/none, Large 4 takes
+ *     low/medium/high and rejects none) and a pinned older model may reject
+ *     the parameter, so a single value is not safe. An answer that is only
+ *     reasoning ends in `empty_output`, as for `google`.
  */
 /**
  * The lowest `reasoning_effort` an OpenAI model accepts, or null for a model
@@ -58,7 +63,54 @@ export function openAiLowestEffort(model: string): "none" | "minimal" | "low" | 
 	return null;
 }
 
+/**
+ * `message.content` / `delta.content` as a provider may send it: a string, or
+ * (Mistral reasoning models) a list of typed chunks: `thinking` chunks holding
+ * the chain of thought and `text` chunks holding the answer. Only text chunks
+ * are answer text; a thinking chunk is never one.
+ */
+type ContentChunk = { type?: string; text?: string; thinking?: unknown };
+type ContentField = string | ContentChunk[] | null | undefined;
+
+function answerText(content: ContentField): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	let text = "";
+	for (const chunk of content) {
+		if (chunk?.type === "text" && typeof chunk.text === "string") text += chunk.text;
+	}
+	return text;
+}
+
+function hasThinkingChunk(content: ContentField): boolean {
+	return Array.isArray(content) && content.some((chunk) => chunk?.type === "thinking");
+}
+
+/**
+ * Cached prompt tokens, mapped only for kinds whose cached-read price is in the rate
+ * table. `prompt_tokens` already counts them, which is the convention `priceCompletion`
+ * expects of an OpenAI-style usage.
+ */
+const CACHED_TOKEN_KINDS: ReadonlySet<ProviderKind> = new Set(["mistral"]);
+
+type OpenAiUsage = {
+	prompt_tokens?: number;
+	completion_tokens?: number;
+	prompt_tokens_details?: { cached_tokens?: number } | null;
+};
+
+function cachedReadTokens(kind: ProviderKind, usage: OpenAiUsage | undefined): number | undefined {
+	if (!CACHED_TOKEN_KINDS.has(kind)) return undefined;
+	const cached = usage?.prompt_tokens_details?.cached_tokens;
+	return typeof cached === "number" && cached > 0 ? cached : undefined;
+}
+
 const THINKING_FLAGS_KINDS: ReadonlySet<ProviderKind> = new Set(["openai_compatible"]);
+/**
+ * Mistral's chat API documents no `stream_options` and reports usage in every
+ * streamed chunk already; its request schema is strict about unknown fields.
+ */
+const NO_STREAM_OPTIONS_KINDS: ReadonlySet<ProviderKind> = new Set(["mistral"]);
 const REASONING_EFFORT_KINDS: ReadonlySet<ProviderKind> = new Set([
 	"openai_compatible",
 	"openrouter",
@@ -165,16 +217,13 @@ export function createOpenAICompatibleAdapter(params: OpenAICompatibleParams): L
 			const json = (await readJsonCapped(response)) as {
 				choices?: Array<{
 					message?: {
-						content?: string | null;
+						content?: ContentField;
 						reasoning?: string | null;
 						refusal?: string | null;
 					};
 					finish_reason?: string | null;
 				}>;
-				usage?: {
-					prompt_tokens?: number;
-					completion_tokens?: number;
-				};
+				usage?: OpenAiUsage;
 			};
 
 			// `reasoning` is never an answer. A reasoning model that runs out of
@@ -184,7 +233,7 @@ export function createOpenAICompatibleAdapter(params: OpenAICompatibleParams): L
 			// empty reply the caller handles itself: it arrives as a
 			// `content_filter` stop or in `message.refusal` with null content.
 			const choice = json.choices?.[0]?.message;
-			const content = choice?.content ?? "";
+			const content = answerText(choice?.content);
 			const refusal = choice?.refusal?.trim() ? choice.refusal : "";
 			const text = content.trim() ? content : refusal;
 			const usage = json.usage ?? {};
@@ -193,6 +242,9 @@ export function createOpenAICompatibleAdapter(params: OpenAICompatibleParams): L
 					usage.prompt_tokens ?? estimateTokens(request.systemPrompt + request.transcriptPrompt),
 				outputTokens: usage.completion_tokens ?? estimateTokens(text),
 				estimated: usage.prompt_tokens === undefined,
+				...(cachedReadTokens(kind, usage)
+					? { cacheReadTokens: cachedReadTokens(kind, usage) }
+					: {}),
 			};
 			const stopReason: LlmStopReason = content.trim()
 				? mapStopReason(json.choices?.[0]?.finish_reason, OPENAI_STOP_REASONS)
@@ -203,7 +255,7 @@ export function createOpenAICompatibleAdapter(params: OpenAICompatibleParams): L
 				throw emptyOutputError(
 					kind,
 					json.choices?.[0]?.finish_reason,
-					Boolean(choice?.reasoning),
+					Boolean(choice?.reasoning) || hasThinkingChunk(choice?.content),
 					reported,
 				);
 			}
@@ -222,8 +274,9 @@ export function createOpenAICompatibleAdapter(params: OpenAICompatibleParams): L
 				stream: true,
 				// Ollama + OpenAI both support usage in the final SSE chunk
 				// when stream_options.include_usage = true. Harmless on the
-				// servers that ignore the option.
-				stream_options: { include_usage: true },
+				// servers that ignore the option; withheld from kinds whose
+				// schema rejects it.
+				...(NO_STREAM_OPTIONS_KINDS.has(kind) ? {} : { stream_options: { include_usage: true } }),
 			};
 
 			const response = await llmFetch(
@@ -251,6 +304,7 @@ export function createOpenAICompatibleAdapter(params: OpenAICompatibleParams): L
 			let fullText = "";
 			let promptTokens: number | undefined;
 			let completionTokens: number | undefined;
+			let cachedTokens: number | undefined;
 			let finalRaw: unknown = null;
 			let finishReason: string | null | undefined;
 			let sawReasoning = false;
@@ -272,13 +326,13 @@ export function createOpenAICompatibleAdapter(params: OpenAICompatibleParams): L
 						let parsed: {
 							choices?: Array<{
 								delta?: {
-									content?: string | null;
+									content?: ContentField;
 									reasoning?: string | null;
 									refusal?: string | null;
 								};
 								finish_reason?: string | null;
 							}>;
-							usage?: { prompt_tokens?: number; completion_tokens?: number };
+							usage?: OpenAiUsage;
 						};
 						try {
 							parsed = JSON.parse(payload);
@@ -291,14 +345,17 @@ export function createOpenAICompatibleAdapter(params: OpenAICompatibleParams): L
 						if (parsed.choices?.[0]?.delta?.reasoning) sawReasoning = true;
 						const refusalDelta = parsed.choices?.[0]?.delta?.refusal;
 						if (typeof refusalDelta === "string") refusalText += refusalDelta;
-						const delta = parsed.choices?.[0]?.delta?.content;
-						if (typeof delta === "string" && delta.length > 0) {
+						const deltaContent = parsed.choices?.[0]?.delta?.content;
+						if (hasThinkingChunk(deltaContent)) sawReasoning = true;
+						const delta = answerText(deltaContent);
+						if (delta.length > 0) {
 							fullText += delta;
 							yield { kind: "delta", text: delta };
 						}
 						if (parsed.usage) {
 							promptTokens = parsed.usage.prompt_tokens ?? promptTokens;
 							completionTokens = parsed.usage.completion_tokens ?? completionTokens;
+							cachedTokens = cachedReadTokens(kind, parsed.usage) ?? cachedTokens;
 						}
 					}
 				}
@@ -310,6 +367,7 @@ export function createOpenAICompatibleAdapter(params: OpenAICompatibleParams): L
 					promptTokens ?? estimateTokens(request.systemPrompt + request.transcriptPrompt),
 				outputTokens: completionTokens ?? estimateTokens(answer),
 				estimated: promptTokens === undefined,
+				...(cachedTokens ? { cacheReadTokens: cachedTokens } : {}),
 			};
 			const stopReason: LlmStopReason =
 				!fullText.trim() && refusalText.trim()
