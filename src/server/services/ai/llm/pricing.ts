@@ -1,4 +1,4 @@
-import type { LlmUsage, ProviderKind } from "./types.js";
+import { type LlmUsage, type ProviderKind, modelIdMatcher } from "./types.js";
 
 /** USD per million tokens, rounded to integer cents per million for stability. */
 interface ModelRate {
@@ -24,48 +24,61 @@ const MODEL_RATES: Array<{ match: RegExp; rate: ModelRate }> = [
 	// `/^claude-opus-5/` also matches "claude-opus-5-5", and the claude-*-5 patterns must precede the
 	// claude-*-4 patterns below (`/^claude-haiku-4[^-]*/` prefix-matches "claude-haiku-4-5" too). Within
 	// a family the point release is listed before the bare name. Listing order is load-bearing, not
-	// stylistic. A 1h cache write (2x input) is billed here at the 5m rate (1.25x): the usage block
-	// doesn't say which, so it is undercounted.
+	// stylistic.
 	{
 		// $2 / $10, cache hit 0.05x input. Must precede claude-sonnet-5 below.
-		match: /^claude-sonnet-5-5/,
+		match: modelIdMatcher("claude-sonnet-5-5"),
 		rate: { inputPer1M: 200, outputPer1M: 1000, cacheReadPer1M: 10 },
 	},
 	{
 		// $2 / $10, cache hit 0.1x input (the introductory price became the standard one).
-		match: /^claude-sonnet-5/,
+		match: modelIdMatcher("claude-sonnet-5"),
 		rate: { inputPer1M: 200, outputPer1M: 1000, cacheReadPer1M: 20 },
 	},
 	{
-		// $8 / $40, cache hit 0.025x input. The lookahead keeps a dated Fable 5 snapshot
-		// ("claude-fable-5-2026...") out of this row. Must precede claude-fable-5-1 and claude-fable-5.
-		match: /^claude-fable-5-2(?!\d)/,
+		// $8 / $40, cache hit 0.025x input. modelIdMatcher keeps a dated Fable 5 snapshot
+		// ("claude-fable-5-20260801") out of this row, and an unlisted point release ("claude-fable-5-10",
+		// "claude-haiku-5-50") out of its neighbour's: it falls to the logged fallback instead.
+		match: modelIdMatcher("claude-fable-5-2"),
 		rate: { inputPer1M: 800, outputPer1M: 4000, cacheReadPer1M: 20 },
 	},
 	{
 		// $10 / $50, cache hit 0.025x input. Must precede claude-fable-5.
-		match: /^claude-fable-5-1/,
+		match: modelIdMatcher("claude-fable-5-1"),
 		rate: { inputPer1M: 1000, outputPer1M: 5000, cacheReadPer1M: 25 },
 	},
 	{
 		// $10 / $50, cache hit 0.1x input.
-		match: /^claude-fable-5/,
+		match: modelIdMatcher("claude-fable-5"),
+		rate: { inputPer1M: 1000, outputPer1M: 5000, cacheReadPer1M: 100 },
+	},
+	{
+		// Mythos 5.2, 5.1 and 5 share the Fable prices of the same number (limited availability).
+		match: modelIdMatcher("claude-mythos-5-2"),
+		rate: { inputPer1M: 800, outputPer1M: 4000, cacheReadPer1M: 20 },
+	},
+	{
+		match: modelIdMatcher("claude-mythos-5-1"),
+		rate: { inputPer1M: 1000, outputPer1M: 5000, cacheReadPer1M: 25 },
+	},
+	{
+		match: modelIdMatcher("claude-mythos-5"),
 		rate: { inputPer1M: 1000, outputPer1M: 5000, cacheReadPer1M: 100 },
 	},
 	{
 		// $4 / $20, cache hit 0.05x input. Must precede claude-opus-5.
-		match: /^claude-opus-5-5/,
+		match: modelIdMatcher("claude-opus-5-5"),
 		rate: { inputPer1M: 400, outputPer1M: 2000, cacheReadPer1M: 20 },
 	},
 	{
 		// $5 / $25, cache hit 0.1x input.
-		match: /^claude-opus-5/,
+		match: modelIdMatcher("claude-opus-5"),
 		rate: { inputPer1M: 500, outputPer1M: 2500, cacheReadPer1M: 50 },
 	},
 	{
 		// List price $0.10 / $0.50 per 1M up to a 100K-token prompt, $0.50 / $2.50 beyond (the prompt
 		// counts input, cache writes and cache reads). Cache hits $0.01 / $0.05.
-		match: /^claude-haiku-5-5/,
+		match: modelIdMatcher("claude-haiku-5-5"),
 		rate: {
 			inputPer1M: 10,
 			outputPer1M: 50,
@@ -79,7 +92,7 @@ const MODEL_RATES: Array<{ match: RegExp; rate: ModelRate }> = [
 	{
 		// Opus 4.5 to 4.8 are $5 / $25 (Opus 4 and 4.1 stay $15 / $75 below). Must precede
 		// claude-opus-4[^-]* below, which would otherwise take them.
-		match: /^claude-opus-4-[5-8](?!\d)/,
+		match: /^claude-opus-4-[5-8](?:-\d{8})?$/,
 		rate: { inputPer1M: 500, outputPer1M: 2500, cacheReadPer1M: 50 },
 	},
 	{
@@ -140,6 +153,10 @@ const MODEL_RATES: Array<{ match: RegExp; rate: ModelRate }> = [
 	{ match: /^command-r/, rate: { inputPer1M: 15, outputPer1M: 60 } },
 ];
 
+/** Anthropic cache-write prices relative to the input rate, by cache lifetime. */
+const CACHE_WRITE_5M_MULTIPLIER = 1.25;
+const CACHE_WRITE_1H_MULTIPLIER = 2;
+
 /** Local/self-hosted kinds assumed free. */
 const FREE_KINDS: readonly ProviderKind[] = ["openai_compatible"] as const;
 
@@ -189,8 +206,15 @@ export function priceCompletion(kind: ProviderKind, model: string, usage: LlmUsa
 		? usage.inputTokens
 		: Math.max(0, usage.inputTokens - cacheReadTokens);
 	const inputCost = (inputTokens * rate.inputPer1M) / 1_000_000;
+	// Cache writes are 1.25x input for the 5-minute cache and 2x for the 1-hour cache. Without a
+	// split, every write is billed as 5-minute; the split is clamped to the total it is a part of.
+	const cacheWriteTokens = usage.cacheWriteTokens ?? 0;
+	const cacheWrite1h = Math.min(Math.max(0, usage.cacheWrite1hTokens ?? 0), cacheWriteTokens);
 	const cacheWriteCost = anthropicStyle
-		? ((usage.cacheWriteTokens ?? 0) * 1.25 * rate.inputPer1M) / 1_000_000
+		? (((cacheWriteTokens - cacheWrite1h) * CACHE_WRITE_5M_MULTIPLIER +
+				cacheWrite1h * CACHE_WRITE_1H_MULTIPLIER) *
+				rate.inputPer1M) /
+			1_000_000
 		: 0;
 	const cacheCost =
 		rate.cacheReadPer1M && cacheReadTokens

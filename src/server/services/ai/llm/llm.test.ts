@@ -125,10 +125,60 @@ describe("anthropic adapter", () => {
 		const off = await sentBody("claude-sonnet-5-5");
 		expect(off).not.toHaveProperty("thinking");
 		expect(off).not.toHaveProperty("output_config");
-		// plain Sonnet 5 is a different model: nothing is sent for it
-		expect(await sentBody("claude-sonnet-5", { disableReasoning: true })).not.toHaveProperty(
+		// a name that merely starts like it is not Sonnet 5.5
+		expect(await sentBody("claude-sonnet-5-50", { disableReasoning: true })).not.toHaveProperty(
 			"thinking",
 		);
+	});
+
+	test("turns thinking off with disabled on Sonnet 5 and Opus 5, plain or dated, only on request", async () => {
+		for (const model of ["claude-sonnet-5", "claude-opus-5", "claude-opus-5-20261001"]) {
+			const on = await sentBody(model, { disableReasoning: true });
+			expect(on.thinking).toEqual({ type: "disabled" });
+			expect(on).not.toHaveProperty("output_config");
+			expect(await sentBody(model)).not.toHaveProperty("thinking");
+		}
+	});
+
+	test("reads the 1-hour share of cache writes from usage.cache_creation", async () => {
+		const usageOf = async (usage: unknown) => {
+			mockFetch(
+				new Response(JSON.stringify({ content: [{ type: "text", text: "ok" }], usage }), {
+					status: 200,
+				}),
+			);
+			const adapter = createAnthropicAdapter({ apiKey: "sk-ant-test" });
+			return (
+				await adapter.complete({
+					systemPrompt: "s",
+					transcriptPrompt: "t",
+					model: "claude-opus-5-5",
+				})
+			).usage;
+		};
+		const split = await usageOf({
+			input_tokens: 10,
+			output_tokens: 1,
+			cache_creation_input_tokens: 248,
+			cache_creation: { ephemeral_5m_input_tokens: 148, ephemeral_1h_input_tokens: 100 },
+		});
+		expect(split.cacheWriteTokens).toBe(248);
+		expect(split.cacheWrite1hTokens).toBe(100);
+		// no split reported (older API shape), or a malformed one: no 1h share is claimed
+		expect(
+			(await usageOf({ input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 5 }))
+				.cacheWrite1hTokens,
+		).toBeUndefined();
+		expect(
+			(
+				await usageOf({
+					input_tokens: 1,
+					output_tokens: 1,
+					cache_creation_input_tokens: 5,
+					cache_creation: { ephemeral_1h_input_tokens: "7" },
+				})
+			).cacheWrite1hTokens,
+		).toBeUndefined();
 	});
 
 	test("asks Opus 5.5 for low effort, never thinking disabled, only on request", async () => {
@@ -482,6 +532,9 @@ describe("pricing", () => {
 		["claude-fable-5-2", 800, 4000, 20],
 		["claude-fable-5-1", 1000, 5000, 25],
 		["claude-fable-5", 1000, 5000, 100],
+		["claude-mythos-5-2", 800, 4000, 20],
+		["claude-mythos-5-1", 1000, 5000, 25],
+		["claude-mythos-5", 1000, 5000, 100],
 		["claude-opus-5-5", 400, 2000, 20],
 		["claude-opus-5", 500, 2500, 50],
 		["claude-opus-4-8", 500, 2500, 50],
@@ -532,6 +585,75 @@ describe("pricing", () => {
 			}
 		},
 	);
+
+	test("an unlisted point release is not priced as its neighbour: it falls back and is logged", () => {
+		const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			for (const model of [
+				"claude-fable-5-10",
+				"claude-haiku-5-50",
+				"claude-opus-5-50",
+				"claude-sonnet-5-55",
+				"claude-mythos-5-20",
+			]) {
+				const cents = priceCompletion("anthropic", model, {
+					inputTokens: 1_000_000,
+					outputTokens: 0,
+					estimated: false,
+				});
+				expect(cents).toBe(300); // FALLBACK_RATE input
+			}
+			expect(warnSpy).toHaveBeenCalledTimes(5);
+		} finally {
+			warnSpy.mockRestore();
+		}
+		// positive control: the dated form of a listed id still matches its own row
+		expect(
+			priceCompletion("anthropic", "claude-haiku-5-5-20261101", {
+				inputTokens: 100_000,
+				outputTokens: 0,
+				estimated: false,
+			}),
+		).toBe(1); // 100k at 10c/1M (30c if it fell back)
+	});
+
+	test("bills 1-hour cache writes at 2x input and 5-minute ones at 1.25x", () => {
+		const base = { inputTokens: 0, outputTokens: 0, estimated: false } as const;
+		// claude-opus-5-5: $4 input = 400c per 1M. 1M 5m = 500c, 1M 1h = 800c.
+		expect(
+			priceCompletion("anthropic", "claude-opus-5-5", { ...base, cacheWriteTokens: 1_000_000 }),
+		).toBe(500);
+		expect(
+			priceCompletion("anthropic", "claude-opus-5-5", {
+				...base,
+				cacheWriteTokens: 1_000_000,
+				cacheWrite1hTokens: 1_000_000,
+			}),
+		).toBe(800);
+		// mixed: 600k at 1.25x + 400k at 2x = 300 + 320 = 620c
+		expect(
+			priceCompletion("anthropic", "claude-opus-5-5", {
+				...base,
+				cacheWriteTokens: 1_000_000,
+				cacheWrite1hTokens: 400_000,
+			}),
+		).toBe(620);
+		// a split larger than the total, or negative, is clamped to it
+		expect(
+			priceCompletion("anthropic", "claude-opus-5-5", {
+				...base,
+				cacheWriteTokens: 1_000_000,
+				cacheWrite1hTokens: 5_000_000,
+			}),
+		).toBe(800);
+		expect(
+			priceCompletion("anthropic", "claude-opus-5-5", {
+				...base,
+				cacheWriteTokens: 1_000_000,
+				cacheWrite1hTokens: -3,
+			}),
+		).toBe(500);
+	});
 
 	test("a dated Fable 5 snapshot is not taken for Fable 5.2", () => {
 		const cents = priceCompletion("anthropic", "claude-fable-5-20260801", {
