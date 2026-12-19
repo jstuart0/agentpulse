@@ -4112,6 +4112,74 @@ describe("the installer follows releases, never moves a checkout backwards, and 
 			);
 
 			test.skipIf(!hasOpenssl)(
+				"a leaf issued by a CA with the very same name is not taken for self-signed",
+				() => {
+					const dir = fresh("samedn");
+					const sh = (...a: string[]) => {
+						const r = spawnChecked(["openssl", ...a], { cwd: dir });
+						if (r.exitCode !== 0) throw new Error(`openssl ${a[0]} failed: ${r.stderr.toString()}`);
+					};
+					sh(
+						"req",
+						"-x509",
+						"-newkey",
+						"rsa:2048",
+						"-nodes",
+						"-keyout",
+						"ca.key",
+						"-out",
+						"ca.crt",
+						"-days",
+						"2",
+						"-subj",
+						`/CN=${HOST}`,
+					);
+					sh(
+						"req",
+						"-newkey",
+						"rsa:2048",
+						"-nodes",
+						"-keyout",
+						"leaf.key",
+						"-out",
+						"leaf.csr",
+						"-subj",
+						`/CN=${HOST}`,
+					);
+					writeFileSync(join(dir, "ext"), `subjectAltName=DNS:${HOST}\n`);
+					sh(
+						"x509",
+						"-req",
+						"-in",
+						"leaf.csr",
+						"-CA",
+						"ca.crt",
+						"-CAkey",
+						"ca.key",
+						"-CAcreateserial",
+						"-out",
+						"leaf.crt",
+						"-days",
+						"2",
+						"-extfile",
+						"ext",
+					);
+					const refused = go(MAIN, [...base, URL, "--ca-cert", join(dir, "leaf.crt")], {
+						path: supPathSsl(),
+						env: env(),
+					});
+					expect(refused.code).toBe(1);
+					expect(refused.stderr).toContain("isn't self-signed");
+					// positive control: the CA itself really is self-signed and names the host
+					const own = go(MAIN, [...base, URL, "--ca-cert", join(dir, "ca.crt")], {
+						path: supPathSsl(),
+						env: env(),
+					});
+					expect(own.code).toBe(0);
+				},
+			);
+
+			test.skipIf(!hasOpenssl)(
 				"a self-signed CA:FALSE certificate naming the server is accepted",
 				() => {
 					const dir = fresh("cafalse");
@@ -4325,7 +4393,7 @@ describe("--ca-cert and systemd helpers, run on their own", () => {
 		spawnChecked([Bun.which(BASHES[0].bash) ?? BASHES[0].bash, "-c", script], {
 			env: { PATH: process.env.PATH ?? "" },
 		}).stdout.toString();
-	const libs = `${fn(SOURCE, "ap_url_host")}\n${fn(SOURCE, "ap_cert_names_host")}\n${fn(SOURCE, "ap_systemd_value")}`;
+	const libs = `${fn(SOURCE, "ap_url_host")}\n${fn(SOURCE, "ap_ipv6_full")}\n${fn(SOURCE, "ap_cert_names_host")}\n${fn(SOURCE, "ap_systemd_value")}`;
 
 	test("ap_systemd_value escapes backslash, double quote and percent", () => {
 		expect(run(`${libs}\nap_systemd_value 'a\\b"c%d'`)).toBe('a\\\\b\\"c%%d');
@@ -4358,5 +4426,23 @@ describe("--ca-cert and systemd helpers, run on their own", () => {
 		expect(names(text("DNS:a.example"), "subject= /CN=b.example", "b.example")).toBe("no");
 		expect(names("no san here", "subject=CN = b.example", "b.example")).toBe("yes");
 		expect(names("no san here", "subject= /CN=other", "b.example")).toBe("no");
+		// openssl prints an IPv6 address in full, upper case; the URL has it in short form
+		const v6 = text("IP Address:2001:DB8:0:0:0:0:0:1");
+		expect(names(v6, "subject= /CN=x", "2001:db8::1")).toBe("yes");
+		expect(names(v6, "subject= /CN=x", "2001:db8::2")).toBe("no");
+		expect(names(text("IP Address:0:0:0:0:0:0:0:1"), "subject= /CN=x", "::1")).toBe("yes");
+		expect(names(text("DNS:a.example"), "subject= /CN=x", "::1")).toBe("no");
+	});
+	test("ap_ipv6_full writes an address out in full and leaves other things alone", () => {
+		for (const [input, out] of [
+			["2001:DB8:0:0:0:0:0:1", "2001:0db8:0000:0000:0000:0000:0000:0001"],
+			["2001:db8::1", "2001:0db8:0000:0000:0000:0000:0000:0001"],
+			["::", "0000:0000:0000:0000:0000:0000:0000:0000"],
+			["a.example", "a.example"],
+			["10.0.0.5", "10.0.0.5"],
+			["1::2::3", "1::2::3"],
+		]) {
+			expect(run(`${libs}\nap_ipv6_full '${input}'`)).toBe(out);
+		}
 	});
 });

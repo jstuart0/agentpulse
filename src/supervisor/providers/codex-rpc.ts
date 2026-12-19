@@ -430,7 +430,7 @@ export async function startCodexAppServer(
 		stdio: ["pipe", "pipe", "pipe"],
 		// Own process group on POSIX, so an escalation reaches the wrapper's children too.
 		detached: posix,
-		env: options.env ?? childEnv(),
+		env: childEnv({}, options.env ?? process.env), // a caller-built env is stripped too
 		...(options.cwd ? { cwd: options.cwd } : {}),
 	});
 	child.stdin.on("error", () => {});

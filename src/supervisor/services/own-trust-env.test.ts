@@ -160,7 +160,14 @@ console.log(JSON.stringify(out));
 					else if (text[end] === ")" && --depth === 0) break;
 				}
 				sites++;
-				if (!/\benv\b/.test(text.slice(m.index, end)))
+				// the options object must carry the `env:` key, or the shorthand `env` where this file builds that
+				// variable from childEnv / buildActionEnv / buildLaunchEnv
+				const options = text.slice(m.index, end);
+				const keyed = /\benv\s*:/.test(options);
+				const shorthand =
+					/[{,]\s*env\s*[,}]/.test(options) &&
+					/\bconst env\s*=\s*(?:childEnv|buildActionEnv|buildLaunchEnv)\(/.test(text);
+				if (!keyed && !shorthand)
 					missing.push(`${file}:${text.slice(0, m.index).split("\n").length}`);
 			}
 		}
