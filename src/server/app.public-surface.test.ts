@@ -318,7 +318,7 @@ const PUBLIC_NO_CRED_EXPECT: Record<string, { status: number; error?: string }> 
 	"POST /api/v1/auth/change-password": { status: 401 },
 	"POST /app-api/v1/auth/change-password": { status: 401 },
 	"POST /api/v1/channels/telegram/webhook": { status: 404, error: "telegram_disabled" },
-	"POST /api/v1/channels/discord/interactions": { status: 404, error: "discord_disabled" },
+	"POST /api/v1/channels/discord/interactions": { status: 401, error: "invalid_signature" },
 	"POST /api/v1/csp-report": { status: 204 },
 	"POST /api/v1/pair": { status: 400, error: "invalid_code" },
 };

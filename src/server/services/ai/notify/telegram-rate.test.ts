@@ -66,4 +66,10 @@ describe("the global cap", () => {
 		expect(decide({ globalLastHour: 29 })).toBe("send");
 		expect(decide({ verdict: "needs_you", globalLastHour: 29 })).toBe("send");
 	});
+
+	test("a kind's own cap replaces Telegram's", () => {
+		expect(decide({ globalLastHour: 30, globalCap: 40 })).toBe("send");
+		expect(decide({ globalLastHour: 40, globalCap: 40 })).toBe("skipped_rate_limit");
+		expect(decide({ globalLastHour: 5, globalCap: 5 })).toBe("skipped_rate_limit");
+	});
 });

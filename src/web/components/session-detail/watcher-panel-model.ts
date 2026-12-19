@@ -153,6 +153,9 @@ const TELEGRAM_LABEL: Record<NonNullable<AiWatcherReport["telegramStatus"]>, str
 	skipped_rate_limit: "Not sent to Telegram (rate limit)",
 	skipped_no_channel: "In the inbox only",
 	failed: "Telegram delivery failed",
+	discord_sent: "Sent to Discord",
+	discord_skipped_rate_limit: "Not sent to Discord (rate limit)",
+	discord_failed: "Discord delivery failed",
 };
 
 export function telegramLabel(status: AiWatcherReport["telegramStatus"]): string | null {

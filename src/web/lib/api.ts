@@ -28,6 +28,7 @@ import type {
 	LabsFlags as SharedLabsFlags,
 	SupervisorRecord,
 	WatcherPolicy,
+	WatcherReportTelegramStatus,
 } from "../../shared/types.js";
 
 import {
@@ -1025,7 +1026,10 @@ export const api = {
 			source: "db" | "env" | "missing";
 			botTokenHint: string | null;
 		}>("/channels/telegram/credentials", { method: "DELETE" }),
-	updateChannelConfig: (id: string, body: { askEnabled?: boolean; detail?: "minimal" | "full" }) =>
+	updateChannelConfig: (
+		id: string,
+		body: { askEnabled?: boolean; detail?: "minimal" | "full"; reviewerIds?: string[] },
+	) =>
 		request<{ channel: NotificationChannelRecord }>(`/channels/${id}/config`, {
 			method: "PATCH",
 			body: JSON.stringify(body),
@@ -1402,9 +1406,10 @@ type ChannelEnrollment =
 			label?: string;
 			webhookUrl: string;
 			publicKey: string;
-			botToken?: string;
+			/** Discord user ids allowed to Approve or Decline (1 to 10). */
+			reviewerIds: string[];
 			detail?: "minimal" | "full";
-		};
+	  };
 
 export interface ChannelStats {
 	assignedSessionCount: number;
@@ -1618,7 +1623,7 @@ export interface AiWatcherReport {
 	why: string | null;
 	status: "claimed" | "delivered" | "failed" | "suppressed";
 	failureCode: string | null;
-	telegramStatus: "sent" | "skipped_rate_limit" | "skipped_no_channel" | "failed" | null;
+	telegramStatus: WatcherReportTelegramStatus | null;
 	createdAt: string;
 }
 

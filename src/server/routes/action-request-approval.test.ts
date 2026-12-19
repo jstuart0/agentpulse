@@ -241,7 +241,10 @@ describe("a chat approval (Telegram)", () => {
 		const channels = readFileSync(join(import.meta.dir, "channels.ts"), "utf8");
 		// The one inline actor is the channel owner's authority check in channelOwnerMayApprove,
 		// which carries the owner's user id; nothing that is *passed to a resolver* is inline.
-		expect(channels.match(/label:\s*"telegram"/g)?.length).toBe(1);
+		// (The label names the channel's kind: Telegram's, or Discord's for a Discord channel.)
+		expect(
+			channels.match(/label:\s*channel\.kind === "discord" \? "discord" : "telegram"/g)?.length,
+		).toBe(1);
 		expect(channels.match(/actor:\s*TELEGRAM_ACTOR/g)?.length).toBe(3); // ask, action request, HITL decision
 	});
 });

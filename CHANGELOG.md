@@ -24,7 +24,18 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ### Added
 
-- Enable Discord in Labs to receive Notify reports and approve or decline watcher proposals through an application-owned webhook.
+- **Discord channel (Labs `discordChannel`).** Send Notify reports and watcher proposals to Discord through a webhook
+  owned by your own Discord application, with Approve and Decline buttons. A person enrolls the channel in Settings (an
+  API key can't) with the webhook URL, the application's public key and **1 to 10 reviewer Discord user ids**, at most
+  five channels per user. The channel stays unverified, sends nothing and takes no decision until Discord has pinged
+  `/api/v1/channels/discord/interactions` with a request signed by that key. A click counts only when it is signed by
+  that key, comes from the guild and channel the webhook posts to (read from Discord when the channel is enrolled) and
+  its Discord user is on the reviewer list; Approve and Decline are both refused otherwise. The reviewer's Discord
+  user, guild, channel and interaction ids are recorded in the dispatch audit and the timeline. Discord sends are
+  rate-limited on their own counts (30 an hour, like Telegram), model and session text is escaped so it can't form
+  links or mentions, and the endpoint answers every request it can't verify the same way, including when Discord is
+  switched off in Labs. Additive for clients: a new channel kind `discord` and new report statuses `discord_sent`,
+  `discord_skipped_rate_limit` and `discord_failed` in `telegramStatus`; no migration.
 - **Update notice on every client (AGEN-155).** The server reads a signed release manifest from the project's GitHub Pages
   site once a day (one plain HTTPS GET; no cookie, query, header or installation id). `GET /api/v1/health` carries `update`
   and `GET /api/v1/capabilities` carries the full status; `GET /api/v1/health?manifest=1` also returns the verified envelope.

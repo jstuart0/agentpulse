@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { DISCORD_ACTOR, TELEGRAM_ACTOR } from "../auth/actor.js";
+import { getTrustedClientIp, rateLimitKeyForIp } from "../auth/client-ip.js";
 import { type AuthUser, requireAuth } from "../auth/middleware.js";
 import {
 	getRequestActor,
@@ -40,12 +41,19 @@ import {
 	getChannel,
 	getChannelCredential,
 	getChannelStats,
-	listActiveDiscordChannelCredentials,
 	listChannels,
+	markDiscordChannelsVerified,
+	parseReviewerIds,
 	relinkChannel,
 	relinkReason,
+	setDiscordReviewers,
 	updateChannelConfig,
 } from "../services/channels/channels-service.js";
+import {
+	type DiscordDirectoryEntry,
+	SNOWFLAKE,
+	discordChannelsForApplication,
+} from "../services/channels/discord-directory.js";
 import {
 	sendDiscordTest,
 	validDiscordHeaders,
@@ -611,38 +619,27 @@ channelsRouter.get("/channels", async (c) => {
 });
 
 channelsRouter.post("/channels", async (c) => {
-	const body = await c.req.json<{
-		kind: string;
-		label?: string;
-		webhookUrl?: string;
-		publicKey?: string;
-		botToken?: string;
-		detail?: "minimal" | "full";
-	}>().catch(() => null);
+	const body = await c.req
+		.json<{
+			kind: string;
+			label?: string;
+			webhookUrl?: string;
+			publicKey?: string;
+			reviewerIds?: unknown;
+			detail?: "minimal" | "full";
+			botToken?: unknown;
+		}>()
+		.catch(() => null);
 	if (!body || (body.label !== undefined && typeof body.label !== "string")) {
 		return c.json({ error: "Invalid channel" }, 400);
 	}
 	const actor = await getRequestActor(c);
 	if (body.kind === "discord") {
-		if (
-			typeof body.webhookUrl !== "string" ||
-			typeof body.publicKey !== "string" ||
-			(body.botToken !== undefined &&
-				(typeof body.botToken !== "string" || !body.botToken.trim() || body.botToken.length > 512)) ||
-			(body.detail !== undefined && body.detail !== "minimal" && body.detail !== "full")
-		) {
-			return c.json({ error: "Invalid Discord settings" }, 400);
-		}
-		const channel = await createDiscordChannel({
-			userId: actor.userId ?? "local",
-			label: body.label,
-			webhookUrl: body.webhookUrl.trim(),
-			publicKey: body.publicKey.trim(),
-			botToken: body.botToken?.trim(),
-			detail: body.detail,
-		});
-		if (!channel) return c.json({ error: "Invalid Discord webhook URL or public key" }, 400);
-		return c.json({ channel }, 201);
+		const badOrigin = refuseBadOrigin(c);
+		if (badOrigin) return badOrigin;
+		const authUser = authUserOf(c);
+		if (!(authUser && isHumanCaller(authUser))) return c.json({ error: "human_required" }, 403);
+		return createDiscordChannelRoute(c, actor, body);
 	}
 	if (body.kind !== "telegram") return c.json({ error: "Unsupported kind" }, 400);
 	if (!getTelegramBotToken()) {
@@ -665,6 +662,57 @@ channelsRouter.post("/channels", async (c) => {
 	);
 });
 
+/**
+ * Enrolling a Discord channel registers a public key the unauthenticated
+ * interactions endpoint will then trust and names the people whose clicks
+ * release a prompt to an agent, so it is a person's act: no API key, a
+ * manage key included (the same rule as re-linking a channel). The caller
+ * has already passed that check, inline in the route.
+ */
+async function createDiscordChannelRoute(
+	c: Context,
+	actor: Awaited<ReturnType<typeof getRequestActor>>,
+	body: {
+		label?: string;
+		webhookUrl?: string;
+		publicKey?: string;
+		reviewerIds?: unknown;
+		detail?: "minimal" | "full";
+		botToken?: unknown;
+	},
+) {
+	if (!(await isLabsFlagEnabled("discordChannel")))
+		return c.json({ error: "discord_disabled" }, 409);
+	if (
+		typeof body.webhookUrl !== "string" ||
+		typeof body.publicKey !== "string" ||
+		body.botToken !== undefined ||
+		(body.detail !== undefined && body.detail !== "minimal" && body.detail !== "full")
+	) {
+		return c.json({ error: "Invalid Discord settings" }, 400);
+	}
+	const result = await createDiscordChannel({
+		userId: actor.userId ?? "local",
+		label: body.label,
+		webhookUrl: body.webhookUrl.trim(),
+		publicKey: body.publicKey.trim(),
+		reviewerIds: body.reviewerIds,
+		detail: body.detail,
+	});
+	if (result.ok) return c.json({ channel: result.channel }, 201);
+	const refusals = {
+		invalid_input: [400, "Invalid Discord webhook URL or public key"],
+		invalid_reviewers: [400, "Name 1 to 10 reviewers by their Discord user ids"],
+		channel_limit: [409, "Delete a Discord channel before adding another"],
+		webhook_unavailable: [
+			502,
+			"Discord didn't confirm that webhook. Use a webhook owned by your application.",
+		],
+	} as const;
+	const [status, message] = refusals[result.error];
+	return c.json({ error: result.error, message }, status);
+}
+
 channelsRouter.delete("/channels/:id", async (c) => {
 	const id = c.req.param("id") ?? "";
 	if (!(await manageableChannel(c, id))) return c.json({ error: "Channel not found" }, 404);
@@ -685,7 +733,11 @@ channelsRouter.delete("/channels/:id", async (c) => {
  */
 channelsRouter.patch("/channels/:id/config", async (c) => {
 	const id = c.req.param("id") ?? "";
-	const body = await c.req.json<{ askEnabled?: boolean; detail?: unknown }>();
+	const body = await c.req.json<{
+		askEnabled?: boolean;
+		detail?: unknown;
+		reviewerIds?: unknown;
+	}>();
 	const patch: Record<string, unknown> = {};
 	if (typeof body.askEnabled === "boolean") patch.askEnabled = body.askEnabled;
 	if (body.detail !== undefined) {
@@ -694,11 +746,27 @@ channelsRouter.patch("/channels/:id/config", async (c) => {
 		}
 		patch.detail = body.detail;
 	}
-	if (Object.keys(patch).length === 0) {
+	if (Object.keys(patch).length === 0 && body.reviewerIds === undefined) {
 		return c.json({ error: "No supported fields in body" }, 400);
 	}
 	const found = await manageableChannel(c, id);
 	if (!found) return c.json({ error: "Channel not found" }, 404);
+	if (body.reviewerIds !== undefined) {
+		// Who may click Approve is a person's decision, like enrolling the channel.
+		if (found.channel.kind !== "discord")
+			return c.json({ error: "Reviewers are for Discord" }, 400);
+		const badOrigin = refuseBadOrigin(c);
+		if (badOrigin) return badOrigin;
+		const authUser = authUserOf(c);
+		if (!(authUser && isHumanCaller(authUser))) return c.json({ error: "human_required" }, 403);
+		const reviewerIds = parseReviewerIds(body.reviewerIds);
+		if (!reviewerIds) {
+			return c.json({ error: "Name 1 to 10 reviewers by their Discord user ids" }, 400);
+		}
+		if (!(await setDiscordReviewers(id, reviewerIds))) {
+			return c.json({ error: "Channel not found" }, 404);
+		}
+	}
 	if (found.channel.kind === "telegram" && patch.detail === "full") {
 		const credential = await getChannelCredential(id);
 		if (credential?.chatId.startsWith("-")) {
@@ -1001,28 +1069,39 @@ channelsRouter.get("/channels/:id/stats", async (c) => {
 
 export { channelsRouter, telegramWebhookRouter, handleTelegramUpdate };
 
+/** What an interaction body claims. Nothing in it counts until the signature over it has verified. */
 interface DiscordInteraction {
-	type: number;
-	data?: { custom_id?: string };
+	id?: unknown;
+	type?: unknown;
+	application_id?: unknown;
+	guild_id?: unknown;
+	channel_id?: unknown;
+	member?: { user?: { id?: unknown } };
+	user?: { id?: unknown };
+	data?: { custom_id?: unknown };
 	message?: { embeds?: unknown[] };
 }
 
-type DiscordChannels = Awaited<ReturnType<typeof listActiveDiscordChannelCredentials>>;
-export const discordInteractionsRouter = new Hono<{
-	Variables: { discordChannels: DiscordChannels };
-}>();
+/** Requests per client address per minute, counted before any parsing or cryptography. */
+const DISCORD_INTERACTIONS_PER_IP_PER_MINUTE = 120;
+/** Distinct public keys tried for one application id. */
+const MAX_DISCORD_KEYS_TRIED = 5;
+const discordInteractionLimiter = new FixedWindowCounter(60_000);
+
+export const discordInteractionsRouter = new Hono();
 
 discordInteractionsRouter.post(
 	"/channels/discord/interactions",
 	async (c, next) => {
-		const channels = await listActiveDiscordChannelCredentials();
-		if (!channels.length) return c.json({ error: "discord_disabled" }, 404);
+		const client = rateLimitKeyForIp(getTrustedClientIp(c));
+		if (!discordInteractionLimiter.tryConsume(client, DISCORD_INTERACTIONS_PER_IP_PER_MINUTE)) {
+			return c.json({ error: "rate_limited" }, 429, { "Retry-After": "60" });
+		}
 		const signature = c.req.header("X-Signature-Ed25519") ?? "";
 		const timestamp = c.req.header("X-Signature-Timestamp") ?? "";
 		if (!validDiscordHeaders(signature, timestamp)) {
 			return c.json({ error: "invalid_signature" }, 401);
 		}
-		c.set("discordChannels", channels);
 		await next();
 	},
 	bodyLimit({
@@ -1030,10 +1109,28 @@ discordInteractionsRouter.post(
 		onError: (c) => c.json({ error: "payload_too_large" }, 413),
 	}),
 	async (c) => {
+		// Every refusal before a signature verifies is this one answer: the endpoint
+		// doesn't say whether Discord is enabled, or an application is known.
+		const unauthenticated = () => c.json({ error: "invalid_signature" }, 401);
 		const rawBody = new Uint8Array(await c.req.arrayBuffer());
-		const channels = c.get("discordChannels");
+		let interaction: DiscordInteraction;
+		try {
+			interaction = JSON.parse(new TextDecoder().decode(rawBody));
+		} catch {
+			return unauthenticated();
+		}
+		// The application id picks which key to try; it is a hint, not a fact, until the signature verifies.
+		const applicationId = interaction?.application_id;
+		if (typeof applicationId !== "string" || !SNOWFLAKE.test(applicationId)) {
+			return unauthenticated();
+		}
+		const candidates = await discordChannelsForApplication(applicationId);
+		if (candidates.length === 0 || !(await isLabsFlagEnabled("discordChannel"))) {
+			return unauthenticated();
+		}
 		let verifiedKey: string | undefined;
-		for (const publicKeyHex of new Set(channels.map((entry) => entry.publicKey))) {
+		const keys = [...new Set(candidates.map((entry) => entry.publicKey))];
+		for (const publicKeyHex of keys.slice(0, MAX_DISCORD_KEYS_TRIED)) {
 			const status = await verifyDiscordSignature({
 				publicKeyHex,
 				signatureHex: c.req.header("X-Signature-Ed25519") ?? "",
@@ -1046,16 +1143,16 @@ discordInteractionsRouter.post(
 				break;
 			}
 		}
-		if (!verifiedKey) return c.json({ error: "invalid_signature" }, 401);
-		let interaction: DiscordInteraction;
-		try {
-			interaction = JSON.parse(new TextDecoder().decode(rawBody));
-		} catch {
-			return c.json({ error: "invalid_json" }, 400);
+		if (!verifiedKey) return unauthenticated();
+		const signed = candidates.filter((entry) => entry.publicKey === verifiedKey);
+
+		if (interaction.type === 1) {
+			// Discord's endpoint check: the key signed for this endpoint, so these channels are live.
+			await markDiscordChannelsVerified(signed.filter((e) => !e.verifiedAt).map((e) => e.id));
+			return c.json({ type: 1 });
 		}
-		if (interaction?.type === 1) return c.json({ type: 1 });
-		const customId = interaction?.data?.custom_id;
-		if (interaction?.type !== 3 || typeof customId !== "string") {
+		const customId = interaction.data?.custom_id;
+		if (interaction.type !== 3 || typeof customId !== "string") {
 			return c.json({ error: "unsupported_interaction" }, 400);
 		}
 		const reply = (content: string) => c.json({ type: 4, data: { content, flags: 64 } });
@@ -1063,16 +1160,25 @@ discordInteractionsRouter.post(
 		const data = parseHitlCallbackData(customId);
 		if (!data) return reply("Unknown action.");
 		const hitl = await getHitlRequest(data.hitlId);
-		const channel = channels.find(
-			(entry) => entry.publicKey === verifiedKey && entry.channel.id === hitl?.channelId,
-		)?.channel;
-		if (!hitl || !channel) return reply("Not authorized.");
-		if (
-			data.action === "approve" &&
-			((await approvalsRefusedFor(channel)) ||
-				!(await channelOwnerMayApprove(channel, hitl.sessionId)))
-		) {
-			return reply("Approve this in the dashboard.");
+		const entry = signed.find((candidate) => candidate.id === hitl?.channelId);
+		if (!hitl || !entry) return reply("Not authorized.");
+
+		const identity = discordClickerOf(interaction, entry);
+		if (!identity) {
+			console.warn(
+				`[discord] interaction refused (channel ${entry.id}): not a listed reviewer here`,
+			);
+			return reply("Not authorized.");
+		}
+		const channel = await getChannel(entry.id);
+		if (!channel) return reply("Not authorized.");
+		if (data.action === "approve") {
+			if (
+				(await approvalsRefusedFor(channel)) ||
+				!(await channelOwnerMayApprove(channel, hitl.sessionId))
+			) {
+				return reply("Approve this in the dashboard.");
+			}
 		}
 		const result = await resolveProposal({
 			hitlId: hitl.id,
@@ -1080,6 +1186,7 @@ discordInteractionsRouter.post(
 			promptSha256: hitl.promptSha256 ?? undefined,
 			actor: DISCORD_ACTOR,
 			actorKind: "discord",
+			discord: identity,
 		});
 		const content = hitlOutcomeReply(data.action, result);
 		if (!result.ok) return reply(content);
@@ -1089,3 +1196,33 @@ discordInteractionsRouter.post(
 		});
 	},
 );
+
+/**
+ * Who clicked, when that is someone this channel lets decide: the channel is
+ * verified, the click came from its pinned guild and channel, and the clicker's
+ * Discord user id is on its reviewer list. Null otherwise, for Approve and
+ * Decline alike. A signature only proves Discord sent the click; this is what
+ * binds it to a person we named.
+ */
+function discordClickerOf(interaction: DiscordInteraction, entry: DiscordDirectoryEntry) {
+	const userId = interaction.member?.user?.id ?? interaction.user?.id;
+	const { id: interactionId, guild_id: guildId, channel_id: channelId } = interaction;
+	if (
+		!entry.verifiedAt ||
+		typeof userId !== "string" ||
+		typeof interactionId !== "string" ||
+		!SNOWFLAKE.test(interactionId) ||
+		guildId !== entry.guildId ||
+		channelId !== entry.channelId ||
+		!entry.reviewerIds.includes(userId)
+	) {
+		return null;
+	}
+	return {
+		userId,
+		guildId: entry.guildId,
+		channelId: entry.channelId,
+		interactionId,
+		channelRowId: entry.id,
+	};
+}

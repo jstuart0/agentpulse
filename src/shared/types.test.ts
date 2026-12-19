@@ -141,7 +141,12 @@ describe("shared kind allowlists", () => {
 		// channel transport must be added here AND wired into both
 		// runtime gates — otherwise it would silently fall through to
 		// the "telegram" default in the inbox composer.
-		const expected: readonly NotificationChannelKind[] = ["telegram", "discord", "webhook", "email"];
+		const expected: readonly NotificationChannelKind[] = [
+			"telegram",
+			"discord",
+			"webhook",
+			"email",
+		];
 		for (const kind of expected) {
 			expect(KNOWN_NOTIFICATION_CHANNEL_KINDS.includes(kind)).toBe(true);
 		}

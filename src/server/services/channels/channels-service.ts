@@ -8,6 +8,13 @@ import { getDb } from "../../db/client.js";
 import { aiHitlRequests, notificationChannels, watcherConfigs } from "../../db/schema/index.js";
 import { decryptSecret, decryptSecretAsync, encryptSecret } from "../ai/secrets.js";
 import { getMode } from "../instance-mode.js";
+import {
+	MAX_DISCORD_REVIEWERS,
+	SNOWFLAKE,
+	type StoredDiscordCredential,
+	invalidateDiscordDirectory,
+	readStoredDiscordCredential,
+} from "./discord-directory.js";
 import type { NotificationChannelKind, NotificationChannelRecord } from "./types.js";
 
 /**
@@ -311,6 +318,7 @@ export async function updateChannelConfig(
 		.update(notificationChannels)
 		.set({ config: merged, updatedAt: new Date().toISOString() })
 		.where(eq(notificationChannels.id, id));
+	invalidateDiscordDirectory();
 	return getChannel(id);
 }
 
@@ -321,6 +329,7 @@ export async function deactivateChannel(id: string): Promise<boolean> {
 		.set({ isActive: false, updatedAt: now })
 		.where(eq(notificationChannels.id, id))
 		.returning();
+	invalidateDiscordDirectory();
 	return rows.length > 0;
 }
 
@@ -329,6 +338,7 @@ export async function deleteChannel(id: string): Promise<boolean> {
 		.delete(notificationChannels)
 		.where(eq(notificationChannels.id, id))
 		.returning();
+	invalidateDiscordDirectory();
 	return rows.length > 0;
 }
 
@@ -417,75 +427,162 @@ export async function relinkReason(
 	return null;
 }
 
-export interface StoredDiscordCredential {
+/**
+ * The most Discord channels one user may own. Each one is an application
+ * public key the unauthenticated interactions endpoint will verify against, so
+ * the count is bounded where the rows are created.
+ */
+export const MAX_DISCORD_CHANNELS_PER_USER = 5;
+
+export type CreateDiscordChannelResult =
+	| { ok: true; channel: NotificationChannelRecord }
+	| {
+			ok: false;
+			error: "invalid_input" | "webhook_unavailable" | "channel_limit" | "invalid_reviewers";
+	  };
+
+/**
+ * Enroll a Discord channel. It starts unverified: the webhook is asked where it
+ * posts (the guild and channel every later click must come from) and which
+ * application owns it, and the channel counts as verified only once Discord
+ * has sent a PING signed by the given public key to the interactions endpoint
+ * (`markDiscordChannelsVerified`). Nothing is sent to it, and no decision is
+ * taken from it, before that.
+ */
+export async function createDiscordChannel(input: {
 	webhookUrl: string;
 	publicKey: string;
-	botToken?: string;
-}
-
-export async function createDiscordChannel(
-	input: StoredDiscordCredential & {
-		label?: string;
-		userId?: string;
-		detail?: "minimal" | "full";
-	},
-) {
-	const { validateDiscordWebhookUrl, validateDiscordPublicKey } = await import("./discord.js");
+	reviewerIds: unknown;
+	label?: string;
+	userId?: string;
+	detail?: "minimal" | "full";
+}): Promise<CreateDiscordChannelResult> {
+	const { validateDiscordWebhookUrl, validateDiscordPublicKey, fetchDiscordWebhookInfo } =
+		await import("./discord.js");
 	const webhookUrl = validateDiscordWebhookUrl(input.webhookUrl);
 	const publicKey = await validateDiscordPublicKey(input.publicKey);
-	if (!webhookUrl || !publicKey) return null;
-	const credential: StoredDiscordCredential = { webhookUrl, publicKey, botToken: input.botToken };
+	if (!webhookUrl || !publicKey) return { ok: false, error: "invalid_input" };
+	const reviewerIds = parseReviewerIds(input.reviewerIds);
+	if (!reviewerIds) return { ok: false, error: "invalid_reviewers" };
+	const userId = input.userId ?? "local";
+	const [owned] = await getDb()
+		.select({ n: sql<number>`count(*)` })
+		.from(notificationChannels)
+		.where(and(eq(notificationChannels.kind, "discord"), eq(notificationChannels.userId, userId)));
+	if (Number(owned?.n ?? 0) >= MAX_DISCORD_CHANNELS_PER_USER) {
+		return { ok: false, error: "channel_limit" };
+	}
+	const info = await fetchDiscordWebhookInfo(webhookUrl);
+	if (!info) return { ok: false, error: "webhook_unavailable" };
+	const credential: StoredDiscordCredential = {
+		webhookUrl,
+		publicKey,
+		applicationId: info.applicationId,
+		guildId: info.guildId,
+		channelId: info.channelId,
+		reviewerIds,
+	};
 	const now = new Date().toISOString();
 	const [row] = await getDb()
 		.insert(notificationChannels)
 		.values({
-			userId: input.userId ?? "local",
+			userId,
 			kind: "discord",
 			label: input.label?.trim().slice(0, 80) || "Discord",
 			credentialCiphertext: encryptSecret(JSON.stringify(credential)),
 			config: {
 				detail: input.detail ?? "minimal",
+				status: "pending_verification",
+				reviewerCount: reviewerIds.length,
 				publicKeyHint: `${publicKey.slice(0, 8)}…`,
 				webhookHint: `…${new URL(webhookUrl).pathname.split("/").at(-2)?.slice(-6)}`,
 			},
 			isActive: true,
-			verifiedAt: now,
+			verifiedAt: null,
 			createdAt: now,
 			updatedAt: now,
 		})
 		.returning();
-	return toRecord(row);
+	invalidateDiscordDirectory();
+	return { ok: true, channel: toRecord(row) };
 }
 
-async function discordCredential(row: typeof notificationChannels.$inferSelect) {
-	if (row.kind !== "discord" || !row.verifiedAt || !row.isActive || !row.credentialCiphertext) {
+/** A non-empty list of at most MAX_DISCORD_REVIEWERS distinct Discord user ids, or null. */
+export function parseReviewerIds(value: unknown): string[] | null {
+	if (!Array.isArray(value) || value.length === 0 || value.length > MAX_DISCORD_REVIEWERS) {
 		return null;
 	}
-	try {
-		return JSON.parse(await decryptSecretAsync(row.credentialCiphertext)) as StoredDiscordCredential;
-	} catch {
-		return null;
-	}
+	if (!value.every((id) => typeof id === "string" && SNOWFLAKE.test(id))) return null;
+	return [...new Set(value as string[])];
 }
 
-export async function getDiscordChannelCredential(id: string) {
+async function discordRow(id: string) {
 	const [row] = await getDb()
 		.select()
 		.from(notificationChannels)
-		.where(eq(notificationChannels.id, id));
-	return row ? discordCredential(row) : null;
+		.where(and(eq(notificationChannels.id, id), eq(notificationChannels.kind, "discord")))
+		.limit(1);
+	return row ?? null;
 }
 
-export async function listActiveDiscordChannelCredentials() {
-	const rows = await getDb()
-		.select()
-		.from(notificationChannels)
-		.where(and(eq(notificationChannels.kind, "discord"), eq(notificationChannels.isActive, true)));
-	const entries = await Promise.all(
-		rows.map(async (row) => {
-			const credential = await discordCredential(row);
-			return credential ? { channel: toRecord(row), publicKey: credential.publicKey } : null;
-		}),
+/** Replace a Discord channel's reviewer allowlist. The list lives in the encrypted credential. */
+export async function setDiscordReviewers(
+	id: string,
+	reviewerIds: string[],
+): Promise<NotificationChannelRecord | null> {
+	const row = await discordRow(id);
+	if (!row?.credentialCiphertext) return null;
+	const credential = readStoredDiscordCredential(
+		await decryptSecretAsync(row.credentialCiphertext),
 	);
-	return entries.filter((entry) => entry !== null);
+	if (!credential) return null;
+	await getDb()
+		.update(notificationChannels)
+		.set({
+			credentialCiphertext: encryptSecret(JSON.stringify({ ...credential, reviewerIds })),
+			config: { ...(row.config ?? {}), reviewerCount: reviewerIds.length },
+			updatedAt: new Date().toISOString(),
+		})
+		.where(eq(notificationChannels.id, id));
+	invalidateDiscordDirectory();
+	return getChannel(id);
+}
+
+/**
+ * A validly signed PING has reached the endpoint for these channels' key:
+ * they are verified from now on. Idempotent; returns how many changed.
+ */
+export async function markDiscordChannelsVerified(ids: string[]): Promise<number> {
+	if (ids.length === 0) return 0;
+	const now = new Date().toISOString();
+	let changed = 0;
+	for (const id of ids) {
+		const row = await discordRow(id);
+		if (!row || row.verifiedAt) continue;
+		const rows = await getDb()
+			.update(notificationChannels)
+			.set({
+				verifiedAt: now,
+				config: { ...(row.config ?? {}), status: "verified" },
+				updatedAt: now,
+			})
+			.where(and(eq(notificationChannels.id, id), isNull(notificationChannels.verifiedAt)))
+			.returning({ id: notificationChannels.id });
+		changed += rows.length;
+	}
+	if (changed > 0) invalidateDiscordDirectory();
+	return changed;
+}
+
+/** The credential used to send: only for an active, verified channel. */
+export async function getDiscordChannelCredential(
+	id: string,
+): Promise<StoredDiscordCredential | null> {
+	const row = await discordRow(id);
+	if (!row || !row.verifiedAt || !row.isActive || !row.credentialCiphertext) return null;
+	try {
+		return readStoredDiscordCredential(await decryptSecretAsync(row.credentialCiphertext));
+	} catch {
+		return null;
+	}
 }
