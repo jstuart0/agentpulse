@@ -55,7 +55,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 
 /** The release this file belongs to. `bun run release:prepare` rewrites it; `scripts/release/version-parity.test.ts` holds it equal to package.json. */
-export const RELAY_VERSION = "0.12.0";
+export const RELAY_VERSION = "0.13.0";
 
 const RELAY_FETCH_TIMEOUT_MS = 8_000;
 const SYNC_FETCH_TIMEOUT_MS = 5_000;
