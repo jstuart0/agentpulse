@@ -7,6 +7,53 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-19
+
+### Upgrade notes
+
+- Upgrade the server before supervisors, as always. No database migration.
+- The container image now contains `src/supervisor`; images built from `main` after 0.12.0 exited at boot without it.
+
+### Added
+
+- **Discord channel (Labs `discordChannel`).** Send Notify reports and watcher proposals to Discord through a webhook
+  owned by your own Discord application, with Approve and Decline buttons. A person enrolls the channel in Settings (an
+  API key can't) with the webhook URL, the application's public key and **1 to 10 reviewer Discord user ids**, at most
+  five channels per user. The channel stays unverified, sends nothing and takes no decision until Discord has pinged
+  `/api/v1/channels/discord/interactions` with a request signed by that key. A click counts only when it is signed by
+  that key, comes from the guild and channel the webhook posts to (read from Discord when the channel is enrolled) and
+  its Discord user is on the reviewer list, judged on the channel as stored at that moment (not a per-process cache); Approve and Decline are both refused otherwise, and in team mode the channel's owner must have authority over the session for either. Changing a Discord channel's reviewers or detail level is a signed-in person's act, never an API key's. The reviewer's Discord
+  user, guild, channel and interaction ids are recorded in the dispatch audit and the timeline. Discord sends are
+  rate-limited on their own counts (30 an hour, like Telegram), model and session text is escaped so it can't form
+  links or mentions, and the endpoint answers a request it can't verify with one 401, including when Discord is
+  switched off in Labs or the application is unknown (a client over its per-address limit gets 429 and an oversize body
+  gets 413, before any of that is judged). Additive for clients: a new channel kind `discord` and new report statuses `discord_sent`,
+  `discord_skipped_rate_limit` and `discord_failed` in `telegramStatus`; no migration.
+- **Mistral AI provider (#74, closes #1).** Choose Mistral in Settings → AI, enter a key and load its models. Reasoning
+  models' chunked replies are read as text only, cached input is priced, and a Mistral key is masked by the redactor.
+  The iOS app does not yet decode the `mistral` provider kind (follow-up).
+- **`install-local.sh --trusted-root <dir>` and `--ca-cert <file>` (#72).** The
+  installer asks which folders the supervisor may work in instead of defaulting to the home folder, which the
+  supervisor refuses (`-TrustedRoot` on Windows). `--ca-cert` (macOS and Linux only) trusts a server's self-signed certificate for a `--supervisor-only` install: it accepts
+  only a certificate that is self-signed (checked by its signature with `openssl`) and names the server, and refuses
+  without `openssl`. `--yes` (`-Yes`) takes the defaults without asking.
+
+### Changed
+
+- **Anthropic models (#71).** `temperature` is sent only to models that accept it (current models refuse it), reasoning
+  is reduced on the models that support it, prices are current for the 5.x models (Claude Haiku 5.5 was priced about 30x
+  its list price), 1-hour cache writes are priced at 2x, and model ids are matched exactly.
+- **The supervisor's own CA setting no longer reaches agents (#72).** Agents are started with an explicit environment
+  that leaves out the `NODE_EXTRA_CA_CERTS` the supervisor uses to trust its own server.
+
+### Fixed
+
+- **The container image boots again (#70).** The runner stage copies `src/supervisor`, and a test fails if any runtime
+  import of the server is missing from the image.
+- **CI on main is green again (#75).** Three tests depended on state earlier test files left in the shared test database.
+
+## [0.12.0] — 2026-12-19
+
 ### Upgrade notes
 
 - **0.12.0 is the first release that can verify a signed release manifest (AGEN-155).** Installs on 0.11.0 or older never
@@ -24,19 +71,6 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ### Added
 
-- **Discord channel (Labs `discordChannel`).** Send Notify reports and watcher proposals to Discord through a webhook
-  owned by your own Discord application, with Approve and Decline buttons. A person enrolls the channel in Settings (an
-  API key can't) with the webhook URL, the application's public key and **1 to 10 reviewer Discord user ids**, at most
-  five channels per user. The channel stays unverified, sends nothing and takes no decision until Discord has pinged
-  `/api/v1/channels/discord/interactions` with a request signed by that key. A click counts only when it is signed by
-  that key, comes from the guild and channel the webhook posts to (read from Discord when the channel is enrolled) and
-  its Discord user is on the reviewer list, judged on the channel as stored at that moment (not a per-process cache); Approve and Decline are both refused otherwise, and in team mode the channel's owner must have authority over the session for either. Changing a Discord channel's reviewers or detail level is a signed-in person's act, never an API key's. The reviewer's Discord
-  user, guild, channel and interaction ids are recorded in the dispatch audit and the timeline. Discord sends are
-  rate-limited on their own counts (30 an hour, like Telegram), model and session text is escaped so it can't form
-  links or mentions, and the endpoint answers a request it can't verify with one 401, including when Discord is
-  switched off in Labs or the application is unknown (a client over its per-address limit gets 429 and an oversize body
-  gets 413, before any of that is judged). Additive for clients: a new channel kind `discord` and new report statuses `discord_sent`,
-  `discord_skipped_rate_limit` and `discord_failed` in `telegramStatus`; no migration.
 - **Update notice on every client (AGEN-155).** The server reads a signed release manifest from the project's GitHub Pages
   site once a day (one plain HTTPS GET; no cookie, query, header or installation id). `GET /api/v1/health` carries `update`
   and `GET /api/v1/capabilities` carries the full status; `GET /api/v1/health?manifest=1` also returns the verified envelope.
