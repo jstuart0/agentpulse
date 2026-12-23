@@ -60,6 +60,8 @@ export function fakeClient(overrides: Partial<AgentPulseClient> = {}): AgentPuls
 		listLaunches: notStubbed("listLaunches"),
 		getLaunch: notStubbed("getLaunch"),
 		getInbox: notStubbed("getInbox"),
+		listAnalysisRuns: notStubbed("listAnalysisRuns"),
+		getAnalysisRun: notStubbed("getAnalysisRun"),
 		recommendLaunch: notStubbed("recommendLaunch"),
 		previewTemplate: notStubbed("previewTemplate"),
 		createLaunch: notStubbed("createLaunch"),

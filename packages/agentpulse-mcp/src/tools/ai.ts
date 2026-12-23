@@ -85,5 +85,31 @@ export function registerAiTools(ctx: ToolContext, flags: ScopeFlags): void {
 				};
 			},
 		);
+
+		registerReadTool(
+			ctx,
+			{
+				name: "list_analysis_runs",
+				description:
+					"Cross-session analysis reports you can see: status, time range, session count, error code. Metadata only: the report text is for a signed-in person on the dashboard, never returned here. Requires AI and the analysisReports Labs flag.",
+				inputSchema: {},
+			},
+			async (_args, client) => {
+				const { runs } = await client.listAnalysisRuns();
+				const capped = capList(runs);
+				return { runs: capped.items, ...(capped.hint ? { truncated: capped.hint } : {}) };
+			},
+		);
+
+		registerReadTool(
+			ctx,
+			{
+				name: "get_analysis_run",
+				description:
+					"One analysis report's metadata: status, time range, error code, cost, and per session whether it was included and how many events and actions were read. Never the report text, session names or machines (those are for a signed-in person). A hidden or purged report answers as a tombstone.",
+				inputSchema: { run_id: z.string() },
+			},
+			async (args, client) => client.getAnalysisRun(args.run_id),
+		);
 	}
 }

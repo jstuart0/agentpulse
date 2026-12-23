@@ -1298,3 +1298,70 @@ export interface UpdateStatus {
 export interface UnknownUpdateStatus {
 	state: "unknown";
 }
+
+// --- Analysis reports (AGEN-165): metadata only; the report text never reaches a key. Held equal to
+// src/shared/analysis-report.ts by src/shared/analysis-report-mcp-parity.test.ts. ---
+export const ANALYSIS_RUN_STATUSES = [
+	"queued",
+	"running",
+	"succeeded",
+	"failed",
+	"cancelled",
+] as const;
+export type AnalysisRunStatus = (typeof ANALYSIS_RUN_STATUSES)[number];
+export const ANALYSIS_SESSION_EXCLUSIONS = [
+	"consent_missing",
+	"not_readable",
+	"deleted",
+	"no_events",
+] as const;
+export type AnalysisSessionExclusion = (typeof ANALYSIS_SESSION_EXCLUSIONS)[number];
+
+export interface AnalysisRunListItem {
+	kind: "run";
+	id: string;
+	status: AnalysisRunStatus;
+	createdAt: string;
+	completedAt: string | null;
+	requestedByUserId: string | null;
+	mine: boolean;
+	timeFrom: string;
+	timeTo: string;
+	errorCode: string | null;
+	sessionCount: number;
+}
+
+export interface AnalysisRunTombstone {
+	kind: "tombstone";
+	id: string;
+	status: AnalysisRunStatus;
+	createdAt: string;
+	completedAt: string | null;
+	mine: boolean;
+	state: "hidden" | "purged";
+	purgedReason: string | null;
+}
+
+export type AnalysisRunListEntry = AnalysisRunListItem | AnalysisRunTombstone;
+
+export interface AnalysisRunMeta {
+	kind: "meta";
+	id: string;
+	status: AnalysisRunStatus;
+	createdAt: string;
+	startedAt: string | null;
+	completedAt: string | null;
+	timeFrom: string;
+	timeTo: string;
+	errorCode: string | null;
+	costCents: number | null;
+	sessions: Array<{
+		sessionId: string;
+		included: boolean | null;
+		exclusion: AnalysisSessionExclusion | null;
+		keyEventsUsed: number | null;
+		actionsUsed: number | null;
+	}>;
+}
+
+export type GetAnalysisRunResult = AnalysisRunMeta | AnalysisRunTombstone;

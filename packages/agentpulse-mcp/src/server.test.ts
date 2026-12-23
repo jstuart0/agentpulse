@@ -259,6 +259,8 @@ const MANAGE_ONLY_TOOL_NAMES = [
 	"list_launches",
 	"get_launch",
 	"get_inbox",
+	"list_analysis_runs",
+	"get_analysis_run",
 ];
 
 describe("tools/list — observe vs manage scope split (test-contract 14, C1 + F23)", () => {
@@ -334,7 +336,7 @@ describe("every registered read tool: readOnlyHint + no rUI (test-contract 15) +
 		const { tools } = await mcpClient.listTools();
 		const phase3Names = new Set([...OBSERVE_TOOL_NAMES, ...MANAGE_ONLY_TOOL_NAMES]);
 		const phase3Tools = tools.filter((t) => phase3Names.has(t.name));
-		expect(phase3Tools.length).toBe(16);
+		expect(phase3Tools.length).toBe(18);
 		for (const tool of phase3Tools) {
 			expect(tool.annotations?.readOnlyHint, `${tool.name} should be readOnlyHint:true`).toBe(true);
 			expect(
@@ -387,6 +389,8 @@ describe("converse read-only check (M6): every read tool only calls GET-shaped c
 		list_launches: {},
 		get_launch: { launch_id: "l1" },
 		get_inbox: {},
+		list_analysis_runs: {},
+		get_analysis_run: { run_id: "r1" },
 	};
 
 	test("every AgentPulseClient method invoked by a read tool is one of the client's own (GET-only) methods", async () => {
@@ -446,6 +450,17 @@ describe("converse read-only check (M6): every read tool only calls GET-shaped c
 			listLaunches: track("listLaunches", { launches: [], total: 0 }),
 			getLaunch: track("getLaunch", { launchRequest: undefined as never, session: null }),
 			getInbox: track("getInbox", { items: [], total: 0, byKind: {} as never }),
+			listAnalysisRuns: track("listAnalysisRuns", { runs: [] }),
+			getAnalysisRun: track("getAnalysisRun", {
+				kind: "tombstone",
+				id: "r1",
+				status: "queued",
+				createdAt: "",
+				completedAt: null,
+				mine: true,
+				state: "hidden",
+				purgedReason: null,
+			}),
 		});
 
 		const { server, registry } = buildMcpServer({ client, scopes: ["observe", "manage"] });
@@ -458,7 +473,7 @@ describe("converse read-only check (M6): every read tool only calls GET-shaped c
 		// `registry`, 10 of them legitimately non-read) is covered with real
 		// HTTP-verb instrumentation by tool-invariants.test.ts's assertion 17.
 		const phase3Entries = registry.filter((entry) => entry.name in ARGS_FOR);
-		expect(phase3Entries.length).toBe(16);
+		expect(phase3Entries.length).toBe(18);
 		for (const entry of phase3Entries) {
 			expect(entry.readOnly, `${entry.name} must be a read tool in Phase 3`).toBe(true);
 			const args = ARGS_FOR[entry.name];
@@ -476,6 +491,6 @@ describe("converse read-only check (M6): every read tool only calls GET-shaped c
 				true,
 			);
 		}
-		expect(calledMethods.length).toBe(16);
+		expect(calledMethods.length).toBe(18);
 	});
 });
