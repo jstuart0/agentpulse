@@ -7,14 +7,14 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { eq, sql } from "drizzle-orm";
 import { getDb, initializeDatabase } from "../db/client.js";
-import { executeRows } from "../db/sql-helpers.js";
 import { events, sessions, transcriptCursors } from "../db/schema/index.js";
+import { executeRows } from "../db/sql-helpers.js";
+import { isPostgresTest } from "../test-utils/backend.js";
 import {
 	claudeAssistantLine,
 	makeFixtureHome,
 	writeLines,
 } from "../test-utils/transcript-fixtures.js";
-import { isPostgresTest } from "../test-utils/backend.js";
 import { TranscriptSyncWorker } from "./transcript-sync.js";
 
 await initializeDatabase();
@@ -100,7 +100,7 @@ describe("transcript_cursors", () => {
 			expect(await count(id)).toBe(0);
 			expect(await cursorOf(id)).toBeUndefined();
 		} finally {
-			await run("DROP TRIGGER ap_cursor_fail" + (isPostgresTest ? " ON transcript_cursors" : ""));
+			await run(`DROP TRIGGER ap_cursor_fail${isPostgresTest ? " ON transcript_cursors" : ""}`);
 		}
 		await make().tick();
 		expect(await count(id)).toBe(70);
