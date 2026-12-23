@@ -26,7 +26,7 @@ describe("parseTranscriptDelta — D5 Pattern A' TRANSCRIPT_PARSERS map", () => 
 
 // AGEN-146: a batch whose insert throws is skipped, counted and logged redacted; the cursor moves on.
 describe("transcript sync insert failure", () => {
-	test("the cursor advances, the failure is counted and its log carries no secret", async () => {
+	test("the test database is a temporary one, never the developer's (step 0)", async () => {
 		const { realpathSync } = await import("node:fs");
 		const { tmpdir } = await import("node:os");
 		const { resolve } = await import("node:path");
@@ -35,6 +35,9 @@ describe("transcript sync insert failure", () => {
 			resolve(config.sqlitePath).startsWith(root),
 		);
 		expect(underTmp).toBe(true);
+	});
+
+	test("the cursor advances, the failure is counted and its log carries no secret", async () => {
 		const { eq } = await import("drizzle-orm");
 		const { spyOn } = await import("bun:test");
 		const { getDb, initializeDatabase } = await import("../db/client.js");
