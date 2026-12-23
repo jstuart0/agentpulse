@@ -74,6 +74,11 @@ describe("isFullHostPath", () => {
 	test("the message says why a device path is refused", () => {
 		expect(notFullPathMessage("win32", "w", "\\\\?\\C:\\x")).toContain("plain drive path");
 		expect(notFullPathMessage("posix", "h", "work")).toStartWith("Not a full path on h.");
+		// each family names only its own example
+		expect(notFullPathMessage("win32", "h", "/tmp/x")).toContain("C:\\work\\project");
+		expect(notFullPathMessage("win32", "h", "/tmp/x")).not.toContain("/home/you");
+		expect(notFullPathMessage("posix", "h", "work")).toContain("/home/you/project");
+		expect(notFullPathMessage("posix", "h", "work")).not.toContain("C:");
 	});
 });
 

@@ -17,6 +17,7 @@ import {
 	PREVIEW_DEBOUNCE_MS,
 	forgetQuickLaunchMemory,
 	hasPendingQuickLaunch,
+	pathExample,
 	useQuickLaunch,
 } from "./useQuickLaunch.js";
 
@@ -308,6 +309,13 @@ describe("useQuickLaunch", () => {
 		]);
 		expect(h.current.value?.oldHost).toBe(true);
 		await h.unmount();
+	});
+
+	test("pathExample follows the platform", () => {
+		expect(pathExample("win32")).toBe("C:\\work\\project");
+		expect(pathExample("darwin")).toBe("/Users/you/project");
+		expect(pathExample("linux")).toBe("/home/you/project");
+		expect(pathExample(undefined)).toBe("/home/you/project");
 	});
 
 	test("a Windows host's example is a drive path", async () => {
@@ -666,6 +674,89 @@ describe("useQuickLaunch", () => {
 		expect(creates).toHaveLength(2);
 		expect(creates[1]?.body.metadata.clientRequestId).toBe(
 			creates[0]?.body.metadata.clientRequestId,
+		);
+		await h.unmount();
+	});
+
+	test("a request the browser wouldn't keep survives closing and reopening the dialog on the same page", async () => {
+		stubApi({
+			createLaunch: (body: never) => {
+				creates.push({ body });
+				return creates.length === 1
+					? Promise.reject(new Error("lost"))
+					: Promise.resolve({ launchRequest: LAUNCH });
+			},
+		});
+		storage.setItem = () => {
+			throw new Error("QuotaExceededError");
+		};
+		const first = await mounted();
+		await fillCwd(first);
+		await first.current.value?.submit();
+		await first.unmount();
+		expect(hasPendingQuickLaunch("me", storage)).toBe(true);
+		const h = await mounted();
+		const q = h.current.value;
+		expect(q?.locked).toBe(true);
+		expect(q?.pendingNotice).toBe(MAYBE_STORED_UNSAVED_MESSAGE);
+		await h.current.value?.submit();
+		expect(creates).toHaveLength(2);
+		expect(creates[1]?.body.metadata.clientRequestId).toBe(
+			creates[0]?.body.metadata.clientRequestId,
+		);
+		expect(hasPendingQuickLaunch("me", storage)).toBe(false);
+		await h.unmount();
+	});
+
+	test("a first load of recent launches isn't a retry; a retry is", async () => {
+		stubApi({ createLaunch: () => Promise.reject(new Error("lost")) });
+		const first = await mounted();
+		await fillCwd(first);
+		await first.current.value?.submit();
+		await first.unmount();
+		const slow = deferred<unknown>();
+		stubApi({ getLaunches: () => slow.promise as never });
+		const h = await mounted();
+		expect(h.current.value?.recentLaunchesRetrying).toBe(false);
+		slow.resolve({ launches: [], total: 0 });
+		await flush();
+		await h.render(undefined);
+		expect(h.current.value?.recentLaunchesRetrying).toBe(false);
+		await h.unmount();
+	});
+
+	test("every failed send counts, so the alert can be put back in front of the person", async () => {
+		stubApi({ createLaunch: () => Promise.reject(new Error("lost")) });
+		const h = await mounted();
+		await fillCwd(h);
+		await h.current.value?.submit();
+		await h.render(undefined);
+		expect(h.current.value?.failedSends).toBe(1);
+		await h.current.value?.submit();
+		await h.render(undefined);
+		expect(h.current.value?.failedSends).toBe(2);
+		await h.unmount();
+	});
+
+	test("a POSIX path on a Windows host names the drive-path example as the reason", async () => {
+		stubApi({
+			getSupervisors: () =>
+				Promise.resolve({ supervisors: [host("h1", { platform: "win32" })], total: 1 }),
+			previewTemplate: (body: never) =>
+				Promise.resolve(
+					previewFor(body, {
+						ok: false,
+						errors: [
+							"Not a full path on h1-name. Use a drive path (for example C:\\work\\project).",
+						],
+						warnings: [],
+					}),
+				),
+		});
+		const h = await mounted();
+		await fillCwd(h, "/tmp/x");
+		expect(h.current.value?.reasons[0]).toBe(
+			"Not a full path on h1-name. Use a drive path (for example C:\\work\\project).",
 		);
 		await h.unmount();
 	});

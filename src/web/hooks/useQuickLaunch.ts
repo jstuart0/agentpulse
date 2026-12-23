@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
 	EMPTY_PROMPT_HELP,
+	PENDING_TTL_MS,
 	type PendingAttempt,
 	type PendingStorage,
 	QUICK_LAUNCH_INFO_WARNINGS,
@@ -69,6 +70,7 @@ export function pathExample(platform: string | undefined): string {
 	return "/home/you/project";
 }
 
+const NOT_FULL_PATH = "Not a full path on";
 const OUTSIDE_ROOTS = "Working directory is outside the supervisor's trusted roots.";
 
 /** The server's host error in words a person reads: ids as the dialog's names, and the roots error names the roots. */
@@ -104,17 +106,42 @@ interface Remembered {
 /** D15: the form lives in module memory for the page's life. Cleared after a stored launch and on sign-out. */
 let remembered: Remembered | null = null;
 
-/** Is there a launch from before a reload that may not have started? Read by the dashboard's reminder. */
+/**
+ * Pending attempts the browser wouldn't keep (storage full, blocked, or absent), per viewer, for this page's
+ * life: closing and reopening the dialog still finds the request, so Start again reuses its id. A reload loses it.
+ */
+const unsaved = new Map<string, PendingAttempt>();
+
+function readAnyPending(
+	storage: PendingStorage | null,
+	viewer: string,
+	now: number,
+): { entry: PendingAttempt; saved: boolean } | null {
+	const stored = storage ? readPending(storage, viewer, now) : null;
+	if (stored) return { entry: stored, saved: true };
+	const held = unsaved.get(viewer);
+	if (held && now - held.savedAt < PENDING_TTL_MS) return { entry: held, saved: false };
+	unsaved.delete(viewer);
+	return null;
+}
+
+function clearAnyPending(storage: PendingStorage | null, viewer: string): void {
+	if (storage) clearPending(storage, viewer);
+	unsaved.delete(viewer);
+}
+
+/** Is there a launch that may not have started? Read by the dashboard's reminder. */
 export function hasPendingQuickLaunch(
 	viewer: string,
 	storage: PendingStorage | null = sessionStorageOrNull(),
 	now = Date.now(),
 ): boolean {
-	return storage !== null && readPending(storage, viewer, now) !== null;
+	return readAnyPending(storage, viewer, now) !== null;
 }
 
 export function forgetQuickLaunchMemory(): void {
 	remembered = null;
+	unsaved.clear();
 }
 
 function sessionStorageOrNull(): PendingStorage | null {
@@ -162,7 +189,10 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 	const [recent, setRecent] = useState<LaunchRequest[] | null>(null);
 	const [recentError, setRecentError] = useState(false);
 	// False when the browser refused to keep the pending request, so a reload can't be promised safe.
-	const [savedDurably, setSavedDurably] = useState(true);
+	const restoredAtMount = useRef(readAnyPending(storage, viewer, now()));
+	const [savedDurably, setSavedDurably] = useState(restoredAtMount.current?.saved ?? true);
+	// Counts failed sends, so the dialog can put the alert back in front of the person each time.
+	const [failedSends, setFailedSends] = useState(0);
 
 	const attempt = useRef<PendingAttempt | null>(null);
 	const keyRef = useRef<{ content: string; id: string } | null>(null);
@@ -172,10 +202,8 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 
 	// A pending attempt from before a reload comes back locked.
 	const [pending, setPending] = useState<PendingAttempt | null>(() => {
-		if (!storage) return null;
-		const found = readPending(storage, viewer, now());
-		attempt.current = found;
-		return found;
+		attempt.current = restoredAtMount.current?.entry ?? null;
+		return attempt.current;
 	});
 	const locked = pending !== null;
 	// A restored attempt rebuilds the whole form from the stored body, so the summary and a later Edit start from what was sent.
@@ -385,7 +413,11 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 		else if (previewError) reasons.push(previewError);
 		else if (cwdReason) reasons.push(cwdReason);
 		else if (!previewSettled) reasons.push(checking ? "Checking…" : "Waiting for the check.");
-		else if (hostRow && !hostRow.ok) reasons.push(HOST_CANT_RUN_REASON);
+		else if (hostRow && !hostRow.ok) {
+			// A directory that isn't a full path on that host is a fix the person makes in the field above.
+			const notFull = hostErrors.find((e) => e.startsWith(NOT_FULL_PATH));
+			reasons.push(notFull ?? HOST_CANT_RUN_REASON);
+		}
 		if (needsAgentDefaultAck && !agentDefaultAck) {
 			reasons.push("Tick the box about the agent's own settings.");
 		}
@@ -412,9 +444,9 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 	);
 
 	const [recentRetrying, setRecentRetrying] = useState(false);
-	const loadRecent = useCallback(async () => {
-		// The error and its Retry button stay on screen while the retry runs.
-		setRecentRetrying(true);
+	const loadRecent = useCallback(async (isRetry: boolean) => {
+		// The error and its Retry button stay on screen while a retry runs; the first load is not a retry.
+		if (isRetry) setRecentRetrying(true);
 		try {
 			const res = await api.getLaunches();
 			setRecent(res.launches.slice(0, RECENT_LAUNCHES_MAX));
@@ -430,11 +462,11 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 	useEffect(() => {
 		if (!locked || recentAsked.current) return;
 		recentAsked.current = true;
-		void loadRecent();
+		void loadRecent(false);
 	}, [locked, loadRecent]);
 
 	const discardPending = useCallback(() => {
-		if (storage) clearPending(storage, viewer);
+		clearAnyPending(storage, viewer);
 		attempt.current = null;
 		keyRef.current = null;
 		recentAsked.current = false;
@@ -446,7 +478,7 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 	}, [storage, viewer, resetAcks]);
 
 	const dropAttempt = useCallback(() => {
-		if (storage) clearPending(storage, viewer);
+		clearAnyPending(storage, viewer);
 		attempt.current = null;
 		keyRef.current = null;
 		setPending(null);
@@ -496,7 +528,9 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 				return null;
 			}
 			const saved = storage !== null && writePending(storage, viewer, entry);
+			if (!saved) unsaved.set(viewer, entry);
 			setSavedDurably(saved);
+			setFailedSends((n) => n + 1);
 			// The page shows the request exactly as it was sent, so a retry in place can't look different from it.
 			setForm(formFromBody(entry.body));
 			setPending(entry);
@@ -551,9 +585,10 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 		recentLaunchesError: recentError,
 		recentLaunchesRetrying: recentRetrying,
 		pendingRequestId: pending?.id ?? null,
-		retryRecentLaunches: loadRecent,
+		retryRecentLaunches: () => loadRecent(true),
 		created,
 		emptyPromptHelp: EMPTY_PROMPT_HELP,
+		failedSends,
 		pendingNotice: savedDurably ? MAYBE_STORED_MESSAGE : MAYBE_STORED_UNSAVED_MESSAGE,
 	};
 }

@@ -16,7 +16,7 @@ import type {
 	SandboxMode,
 } from "../../shared/types.js";
 import { useHostLabel } from "../hooks/useHostLabel.js";
-import { useQuickLaunch } from "../hooks/useQuickLaunch.js";
+import { pathExample, useQuickLaunch } from "../hooks/useQuickLaunch.js";
 import { cn } from "../lib/utils.js";
 import { useUsersStore } from "../stores/users-store.js";
 import { ChoiceGroup } from "./ChoiceGroup.js";
@@ -121,11 +121,13 @@ export function NewSessionDialog({
 	};
 	const errorRef = useRef<HTMLDivElement>(null);
 	const recentRef = useRef<HTMLDivElement>(null);
+	const restoredRef = useRef<HTMLParagraphElement>(null);
 	const wasRetrying = useRef(false);
 	const directoryRef = useRef<HTMLInputElement>(null);
 	const advancedRef = useRef<HTMLDetailsElement>(null);
 	const focusDirectoryAfterEdit = useRef(false);
 	const { form, locked, submitting } = q;
+	const hostsReady = q.hosts.phase === "ready";
 	const body = q.pending?.body ?? null;
 	const shownCwd = body ? body.template.cwd : form.cwd.trim();
 	const shownHost = body ? q.supervisors.find((s) => s.id === body.requestedSupervisorId) : q.host;
@@ -134,8 +136,16 @@ export function NewSessionDialog({
 		if (q.submitError && !locked) errorRef.current?.focus();
 	}, [q.submitError, locked]);
 
+	// The notice about a launch that may not have started is the first thing read, on arrival and after every
+	// failed Start again (the button that had focus was disabled while sending, so focus would fall to the page).
+	const pendingBoxShown =
+		hostsReady && (q.phase === "maybe_stored" || q.phase === "restored" || locked);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: failedSends is the signal to focus again
+	useEffect(() => {
+		if (pendingBoxShown) restoredRef.current?.focus();
+	}, [pendingBoxShown, q.failedSends]);
+
 	// Once the hosts are in, the directory is the next thing to fill, unless the person already moved on.
-	const hostsReady = q.hosts.phase === "ready";
 	useEffect(() => {
 		if (!hostsReady || locked) return;
 		const active = document.activeElement;
@@ -239,7 +249,13 @@ export function NewSessionDialog({
 			<div className="space-y-4">
 				{q.phase === "maybe_stored" || q.phase === "restored" || locked ? (
 					<div className={WARN_BOX} data-testid="maybe-stored">
-						<p data-autofocus="" role="alert" tabIndex={-1} className="focus:outline-none">
+						<p
+							key={q.failedSends}
+							ref={restoredRef}
+							role="alert"
+							tabIndex={-1}
+							className="focus:outline-none"
+						>
 							{q.submitError ?? q.pendingNotice}
 						</p>
 						<div className="mt-2">
@@ -278,7 +294,10 @@ export function NewSessionDialog({
 						</div>
 						<button
 							type="button"
-							className={cn(SECONDARY_BUTTON, "mt-3")}
+							className={cn(
+								SECONDARY_BUTTON,
+								"mt-3 border-amber-500 dark:border-amber-300/60 dark:text-amber-100",
+							)}
 							onClick={() => {
 								focusDirectoryAfterEdit.current = true;
 								q.discardPending();
@@ -364,7 +383,7 @@ export function NewSessionDialog({
 						readOnly={locked}
 						autoComplete="off"
 						spellCheck={false}
-						placeholder="/home/you/project"
+						placeholder={pathExample(q.host?.platform)}
 						aria-describedby={ids.reasons}
 						onChange={(e) => q.update({ cwd: e.target.value })}
 					/>
@@ -584,7 +603,7 @@ export function NewSessionDialog({
 						type="submit"
 						className={PRIMARY_BUTTON}
 						disabled={!q.canStart}
-						aria-describedby={`${ids.reasons} ${ids.footerNote}`}
+						aria-describedby={note ? `${ids.reasons} ${ids.footerNote}` : ids.reasons}
 					>
 						{submitting ? "Starting…" : q.checking ? "Checking…" : locked ? "Start again" : "Start"}
 					</button>

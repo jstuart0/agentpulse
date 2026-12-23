@@ -814,7 +814,11 @@ export function DashboardPage() {
 					{launchMayBePending && !newSessionOpen && (
 						<p className="mt-2 text-sm text-amber-800 dark:text-amber-300">
 							A launch may not have finished starting.{" "}
-							<button type="button" className="underline" onClick={() => setNewSessionOpen(true)}>
+							<button
+								type="button"
+								className="min-h-[44px] underline md:min-h-0"
+								onClick={() => setNewSessionOpen(true)}
+							>
 								Review it
 							</button>
 						</p>

@@ -38,7 +38,11 @@ export function FirstRunLaunchCard({ fallbackFocusId }: { fallbackFocusId?: stri
 		return (
 			<p className="mb-4 text-sm text-amber-800 dark:text-amber-300">
 				A launch may not have finished starting.{" "}
-				<button type="button" className="underline" onClick={() => setOpen(true)}>
+				<button
+					type="button"
+					className="min-h-[44px] underline md:min-h-0"
+					onClick={() => setOpen(true)}
+				>
 					Review it
 				</button>
 				{open && (

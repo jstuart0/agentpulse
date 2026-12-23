@@ -59,7 +59,10 @@ export function notFullPathMessage(family: HostPathFamily, hostName: string, cwd
 	if (family === "win32" && DEVICE_PATH.test(cwd)) {
 		return `Not a full path on ${hostName}. Use a plain drive path (for example C:\\work\\project), not a \\\\?\\ or \\\\.\\ path.`;
 	}
-	return `Not a full path on ${hostName}. Use a full path (for example /home/you/project, or C:\\work\\project on Windows).`;
+	if (family === "win32") {
+		return `Not a full path on ${hostName}. Use a drive path (for example C:\\work\\project).`;
+	}
+	return `Not a full path on ${hostName}. Use a full path (for example /home/you/project).`;
 }
 
 function rootPrefix(family: HostPathFamily, path: string): string {
