@@ -101,6 +101,9 @@ export const BUDGETS: Budget[] = [
 	{ chunk: "index", maxGzip: 123_800, measured: 123_674 },
 	{ chunk: "SetupPage", maxGzip: 10_300, measured: 9_774 },
 	{ chunk: "OpenCodePluginFiles", maxGzip: 24_000, measured: 23_905 },
+	// AGEN-164: usage, two lazy chunks; index grew 73 bytes (three api methods), under its limit.
+	{ chunk: "SessionUsagePanel", maxGzip: 1_700, measured: 1_495 },
+	{ chunk: "UsageOverview", maxGzip: 1_300, measured: 1_118 },
 ];
 
 /** A missing chunk fails: a renamed chunk must not silently escape its budget. `scale` shrinks every limit (the self-test). */

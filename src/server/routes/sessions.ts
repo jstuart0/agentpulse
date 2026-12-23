@@ -116,6 +116,12 @@ import {
 	resetNameSource,
 	unacknowledgeSession,
 } from "../services/session-tracker.js";
+import { canReadUsage } from "../services/session-usage-access.js";
+import {
+	USAGE_AGGREGATE_DEFAULT_DAYS,
+	getUsageAggregate,
+} from "../services/session-usage-aggregate.js";
+import { resetUsage, usageDetailFor, usageSummariesFor } from "../services/session-usage.js";
 import { computeChecksum } from "../util/checksum.js";
 import { OwnTurnBusyError } from "../util/own-turn.js";
 import { InvalidAgentTypeQueryError, parseAgentTypeQuery } from "./agent-type-query.js";
@@ -386,6 +392,56 @@ async function orBusy(c: Context, handle: () => Promise<Response>): Promise<Resp
 }
 
 /**
+ * Adds `usage` to list and card rows the viewer may read (AGEN-164). The one place a row gets it: never the
+ * shared DTO builder, the notifier or a WebSocket frame. A lookup failure leaves the rows as they were,
+ * since usage is an extra and the list is not.
+ */
+async function attachUsage<T extends { sessionId: string; ownerUserId?: string | null }>(
+	c: Context,
+	rows: T[],
+): Promise<T[]> {
+	if (rows.length === 0) return rows;
+	try {
+		const actor = await getRequestActor(c);
+		const found = await usageSummariesFor(
+			actor,
+			rows.map((r) => ({ sessionId: r.sessionId, ownerUserId: r.ownerUserId ?? null })),
+		);
+		if (found.size === 0) return rows;
+		return rows.map((r) => {
+			const usage = found.get(r.sessionId);
+			return usage ? { ...r, usage } : r;
+		});
+	} catch (err) {
+		console.error(
+			JSON.stringify({
+				kind: "usage_attach_failed",
+				level: "error",
+				error: err instanceof Error ? err.name : "unknown",
+			}),
+		);
+		return rows;
+	}
+}
+
+/** The detail's session with its full usage summary, when it has usage and the viewer may read it. */
+async function withDetailUsage<T extends { ownerUserId?: string | null }>(
+	c: Context,
+	sessionId: string,
+	session: T,
+): Promise<T> {
+	try {
+		if (!canReadUsage(await getRequestActor(c), { ownerUserId: session.ownerUserId ?? null })) {
+			return session;
+		}
+		const detail = await usageDetailFor(sessionId);
+		return detail ? { ...session, usage: detail.summary } : session;
+	} catch {
+		return session;
+	}
+}
+
+/**
  * Tell every open dashboard the session changed, in the shape every other
  * session update takes (owner fields included, the recorded key never). A
  * session that no longer exists broadcasts nothing.
@@ -565,7 +621,15 @@ sessionsRouter.get("/sessions", async (c) => {
 			limit,
 			offset,
 		});
-		return c.json({ ...result, ownerScope, hostFilter });
+		return c.json({
+			...result,
+			sessions: await attachUsage(
+				c,
+				result.sessions as Array<{ sessionId: string; ownerUserId?: string | null }>,
+			),
+			ownerScope,
+			hostFilter,
+		});
 	});
 });
 
@@ -607,6 +671,92 @@ sessionsRouter.get("/sessions/stats", async (c) => {
 		}
 		return c.json({ ownerScope, hostFilter, ...(await getStats(options)) });
 	});
+});
+
+// GET /api/v1/sessions/usage - Lifetime usage of the sessions with usage updated in the window (AGEN-164).
+// Registered before `/sessions/:sessionId`, or "usage" would be read as a session id.
+const MAX_USAGE_DAYS = 90;
+sessionsRouter.get("/sessions/usage", async (c) => {
+	const ownerResult = ownerScopeFromQuery(c);
+	if ("refusal" in ownerResult) return ownerResult.refusal;
+	const hostResult = hostScopeFromQuery(c);
+	if ("refusal" in hostResult) return hostResult.refusal;
+	const groupBy = c.req.query("group_by");
+	if (groupBy !== undefined && groupBy !== "model") {
+		return c.json({ error: "invalid_group_by", value: echoed(groupBy) }, 400);
+	}
+	const days = parseBoundedInt(
+		c.req.query("days"),
+		USAGE_AGGREGATE_DEFAULT_DAYS,
+		1,
+		MAX_USAGE_DAYS,
+	);
+	if (days === null) {
+		return c.json(
+			{ error: "invalid_days", value: echoed(c.req.query("days")), max: MAX_USAGE_DAYS },
+			400,
+		);
+	}
+	const ownerScope = ownerResult.echo;
+	const hostFilter = hostResult.echo;
+	if (await namesNoSuchUser(ownerScope)) {
+		return c.json({
+			ownerScope,
+			hostFilter,
+			since: new Date(Date.now() - days * 86_400_000).toISOString(),
+			totals: {
+				sessions: 0,
+				totalTokens: 0,
+				estCostUsd: null,
+				costLowerBound: false,
+				unpricedTokens: 0,
+			},
+			byModel: [],
+			topSessions: [],
+		});
+	}
+	return orBusy(c, async () => {
+		const body = await getUsageAggregate({
+			actor: await getRequestActor(c),
+			owner: ownerResult.scope,
+			host: hostResult.scope,
+			days,
+			ownerEcho: JSON.stringify(ownerScope),
+			hostEcho: JSON.stringify(hostFilter),
+		});
+		return c.json({ ownerScope, hostFilter, ...body });
+	});
+});
+
+// GET /api/v1/sessions/:sessionId/usage - The stored rows and summary of one session.
+sessionsRouter.get("/sessions/:sessionId/usage", async (c: Context) => {
+	const sessionId = c.req.param("sessionId");
+	const [row] = await getDb()
+		.select({ ownerUserId: sessions.ownerUserId })
+		.from(sessions)
+		.where(eq(sessions.sessionId, sessionId))
+		.limit(1);
+	// Missing and unreadable are one answer, so this is no oracle for which sessions exist.
+	if (!row || !canReadUsage(await getRequestActor(c), row)) {
+		return c.json({ error: "Session not found" }, 404);
+	}
+	const detail = await usageDetailFor(sessionId);
+	c.header("Cache-Control", "no-store");
+	return c.json(detail ?? { v: 1, rows: [], summary: null });
+});
+
+// DELETE /api/v1/sessions/:sessionId/usage - An admin clears a session's usage rows and receipts.
+sessionsRouter.delete("/sessions/:sessionId/usage", async (c: Context) => {
+	const sessionId = c.req.param("sessionId");
+	const [row] = await getDb()
+		.select({ sessionId: sessions.sessionId })
+		.from(sessions)
+		.where(eq(sessions.sessionId, sessionId))
+		.limit(1);
+	if (!row) return c.json({ error: "Session not found" }, 404);
+	await resetUsage(sessionId);
+	logAdminAction("session_usage_reset", await getRequestActor(c), { sessionId });
+	return c.json({ ok: true });
 });
 
 // GET /api/v1/sessions/:sessionId - Session detail
@@ -715,7 +865,12 @@ sessionsRouter.get("/sessions/:sessionId", async (c: Context) => {
 	const reportedByKey =
 		operator && !omit.has("reportedByKey") ? await reportedByKeyFor(c, detail) : undefined;
 
-	return c.json({ session, events: sessionEvents, controlActions, reportedByKey });
+	return c.json({
+		session: await withDetailUsage(c, sessionId, session),
+		events: sessionEvents,
+		controlActions,
+		reportedByKey,
+	});
 });
 
 // GET /api/v1/sessions/:sessionId/timeline - Paginated event timeline

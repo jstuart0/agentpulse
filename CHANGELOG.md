@@ -7,6 +7,17 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ## [Unreleased]
 
+### Added
+
+- **Token usage and estimated cost (AGEN-164, in progress).** Sessions show the tokens they used and an estimated cost
+  from published list prices (an estimate, never a bill; models with no published price count tokens only). The
+  Codex observer reports usage from the rollout files it already reads (`POST /api/v1/hooks/usage`, a separate route
+  that never creates or reopens a session). The session card, the session page (per-model table, admin "Reset
+  usage") and the dashboard (usage by model, collapsed) show it, and the MCP tool `get_usage_summary` reads it.
+  New endpoints: `GET /sessions/usage`, `GET`/`DELETE /sessions/:id/usage`; new capability `sessionUsage`.
+  Upgrade note: migration `0023_session_usage` (two tables and one index; the number is renumbered at merge). Upgrade
+  the server first, then supervisors.
+
 ## [0.13.0] — 2026-12-19
 
 ### Upgrade notes

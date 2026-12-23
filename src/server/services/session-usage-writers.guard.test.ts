@@ -22,7 +22,9 @@ const using = (re: RegExp) => files.filter((f) => re.test(f.text)).map((f) => f.
 describe("usage table access", () => {
 	test("sessionUsage is referenced only by the schema, the writer service and the test helpers", () => {
 		const allowed = [/^server\/db\//, /^server\/services\/session-usage\.ts$/];
-		const offenders = using(/\bsessionUsage\b/).filter((f) => !allowed.some((a) => a.test(f)));
+		const offenders = using(/(?<!["'])\bsessionUsage\b(?!["'])/).filter(
+			(f) => !allowed.some((a) => a.test(f)),
+		);
 		expect(offenders).toEqual([]);
 	});
 	test("sessionUsageRuns is referenced only by the schema, the writer and the retention prune", () => {
@@ -43,9 +45,9 @@ describe("usage table access", () => {
 });
 
 describe("enrichment stays at the route", () => {
-	test("only routes call usageSummariesFor or usageDetailFor", () => {
-		const offenders = using(/\busage(?:Summaries|Detail)For\b/).filter(
-			(f) => !/^server\/(routes\/|services\/session-usage\.ts$)/.test(f),
+	test("only routes/sessions.ts and the writer service call attachUsage, usageSummariesFor or usageDetailFor", () => {
+		const offenders = using(/\b(?:usage(?:Summaries|Detail)For|attachUsage)\b/).filter(
+			(f) => !/^server\/(routes\/sessions\.ts$|services\/session-usage\.ts$)/.test(f),
 		);
 		expect(offenders).toEqual([]);
 	});

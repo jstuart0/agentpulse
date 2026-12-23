@@ -60,6 +60,8 @@ export function compactSessionRow(
 		// model (AGEN) simply doesn't send this field, and it stays
 		// undefined here too — no error, no stale guess.
 		operationalStatus: session.operationalStatus,
+		// Optional: absent when the session has no usage, the caller may not read it, or the server is older.
+		...(session.usage ? { usage: session.usage } : {}),
 	};
 }
 

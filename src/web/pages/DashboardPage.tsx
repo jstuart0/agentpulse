@@ -1,5 +1,5 @@
 import { ChevronDown, HelpCircle } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -110,6 +110,9 @@ import {
 // AGEN: bulk "mark all as seen" sends one request per session, capped at
 // this many in flight at once rather than firing the whole waiting set
 // simultaneously. Shared by the mark-all run itself and its batched Undo.
+const UsageOverview = lazy(() =>
+	import("../components/UsageOverview.js").then((m) => ({ default: m.UsageOverview })),
+);
 const MARK_ALL_CONCURRENCY = 5;
 
 /** A "Retry" that ends a sentence stays on the sentence's line: padding on an inline element grows the tap area without growing the line. */
@@ -835,6 +838,11 @@ export function DashboardPage() {
 				<>
 					{refreshDelayed && (
 						<output className="mb-2 block text-xs text-hint">Updates are delayed. Retrying…</output>
+					)}
+					{scope && (
+						<Suspense fallback={null}>
+							<UsageOverview scope={scope} viewerUserId={viewerUserId} />
+						</Suspense>
 					)}
 					<ConnectMachineCard suppress={emptyState?.actions.includes("setup") ?? false} />
 

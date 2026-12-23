@@ -1,0 +1,274 @@
+/**
+ * `GET /sessions/usage` (AGEN-164, Decision 19): lifetime usage totals of the sessions whose usage was updated
+ * inside the window, scoped by the same owner and machine grammars as the stats, narrowed to what the viewer may
+ * read. Two statements, no `events` read; window functions give the totals and the `other` remainder before
+ * the LIMIT, so at most 21 and 10 rows reach JavaScript. A 150 s cache (stale-while-revalidate for another
+ * 150 s) keeps the dashboard's 120 s poll off the database.
+ */
+import { type SQL, and, sql } from "drizzle-orm";
+import type { HostScope } from "../../shared/machine-scope.js";
+import type { OwnerScope } from "../../shared/owner-scope.js";
+import type {
+	UsageAggregate,
+	UsageAggregateModel,
+	UsageAggregateSession,
+} from "../../shared/types.js";
+import type { Actor } from "../auth/actor.js";
+import { config } from "../config.js";
+import { getDb } from "../db/client.js";
+import { sessions } from "../db/schema/index.js";
+import { executeRows } from "../db/sql-helpers.js";
+import { createInFlight } from "../util/in-flight.js";
+import { runInOwnTurn } from "../util/own-turn.js";
+import { hostScopeCondition } from "./effective-machine.js";
+import { ownerScopeCondition } from "./session-tracker.js";
+import { usageReadCondition, usageVisibilityClass } from "./session-usage-access.js";
+import { bumpUsageCounter } from "./session-usage-counters.js";
+import { toDbTimestamp } from "./util/db-time.js";
+
+export const USAGE_AGGREGATE_MODELS_MAX = 20;
+export const USAGE_AGGREGATE_SESSIONS_MAX = 10;
+export const USAGE_AGGREGATE_DEFAULT_DAYS = 30;
+export const USAGE_AGGREGATE_TTL_MS = 150_000;
+export const USAGE_AGGREGATE_STALE_MS = 150_000;
+const DEGRADED_TTL_MS = 10_000;
+const CACHE_MAX_ENTRIES = 256;
+const MICRO = 1_000_000;
+
+type AggregateBody = Omit<UsageAggregate, "ownerScope" | "hostFilter">;
+
+export interface AggregateQuery {
+	actor: Actor;
+	owner: OwnerScope | undefined;
+	host: HostScope | undefined;
+	days: number;
+	/** What the caller echoes back, folded into the cache key. */
+	ownerEcho: string;
+	hostEcho: string;
+}
+
+const D = () => sql.raw(config.dialect === "postgres" ? "DOUBLE PRECISION" : "REAL");
+const TOKENS = sql`(u.input_tokens + u.cache_read_tokens + u.cache_write_5m_tokens + u.cache_write_1h_tokens + u.output_tokens)`;
+
+interface Group {
+	tokens: number;
+	cost: number;
+	priced: number;
+	unpriced: number;
+	lower: number;
+}
+
+function costOf(g: Group): { estCostUsd: number | null; costLowerBound: boolean } {
+	return {
+		estCostUsd: g.priced > 0 ? g.cost / MICRO : null,
+		costLowerBound: g.lower > 0 || (g.priced > 0 && g.unpriced > 0),
+	};
+}
+
+const num = (v: unknown): number => {
+	const n = Number(v ?? 0);
+	return Number.isFinite(n) ? Math.max(0, n) : 0;
+};
+
+function emptyBody(sinceIso: string, degraded?: true): AggregateBody {
+	return {
+		since: sinceIso,
+		totals: {
+			sessions: 0,
+			totalTokens: 0,
+			estCostUsd: null,
+			costLowerBound: false,
+			unpricedTokens: 0,
+		},
+		byModel: [],
+		topSessions: [],
+		...(degraded ? { degraded } : {}),
+	};
+}
+
+let computeHook: (() => void) | null = null;
+/** Tests only: runs at the start of every computation, and may throw to model a database error. */
+export function _setUsageAggregateComputeHookForTest(fn: (() => void) | null): void {
+	computeHook = fn;
+}
+
+async function compute(q: AggregateQuery, sinceIso: string): Promise<AggregateBody> {
+	computeHook?.();
+	const readable = usageReadCondition(q.actor);
+	if (readable === "none") return emptyBody(sinceIso);
+	const conditions: SQL[] = [sql`u.updated_at >= ${sinceIso}`];
+	const owner = ownerScopeCondition(q.owner);
+	if (owner) conditions.push(owner);
+	const host = hostScopeCondition(q.host);
+	if (host) conditions.push(host);
+	if (readable !== "all") conditions.push(readable);
+	const where = and(...conditions) as SQL;
+	const from = sql`FROM session_usage u JOIN ${sessions} ON ${sessions.sessionId} = u.session_id`;
+	const d = D();
+
+	const modelRows = await executeRows<Record<string, unknown>>(
+		getDb(),
+		sql`SELECT u.model AS model,
+			CAST(sum(${TOKENS}) AS ${d}) AS tokens,
+			CAST(sum(coalesce(u.est_cost_micro_usd, 0)) AS ${d}) AS cost,
+			count(u.est_cost_micro_usd) AS priced,
+			CAST(sum(CASE WHEN u.est_cost_micro_usd IS NULL THEN ${TOKENS} ELSE 0 END) AS ${d}) AS unpriced,
+			sum(CASE WHEN u.cost_lower_bound THEN 1 ELSE 0 END) AS lower,
+			count(DISTINCT u.session_id) AS sessions,
+			CAST(sum(sum(${TOKENS})) OVER () AS ${d}) AS all_tokens,
+			CAST(sum(sum(coalesce(u.est_cost_micro_usd, 0))) OVER () AS ${d}) AS all_cost,
+			sum(count(u.est_cost_micro_usd)) OVER () AS all_priced,
+			CAST(sum(sum(CASE WHEN u.est_cost_micro_usd IS NULL THEN ${TOKENS} ELSE 0 END)) OVER () AS ${d}) AS all_unpriced,
+			sum(sum(CASE WHEN u.cost_lower_bound THEN 1 ELSE 0 END)) OVER () AS all_lower,
+			count(*) OVER () AS model_groups
+			${from} WHERE ${where}
+			GROUP BY u.model
+			ORDER BY cost DESC, tokens DESC, u.model
+			LIMIT ${USAGE_AGGREGATE_MODELS_MAX + 1}`,
+	);
+	const sessionRows = await executeRows<Record<string, unknown>>(
+		getDb(),
+		sql`SELECT u.session_id AS session_id, ${sessions.displayName} AS display_name,
+			CAST(sum(${TOKENS}) AS ${d}) AS tokens,
+			CAST(sum(coalesce(u.est_cost_micro_usd, 0)) AS ${d}) AS cost,
+			count(u.est_cost_micro_usd) AS priced,
+			CAST(sum(CASE WHEN u.est_cost_micro_usd IS NULL THEN ${TOKENS} ELSE 0 END) AS ${d}) AS unpriced,
+			sum(CASE WHEN u.cost_lower_bound THEN 1 ELSE 0 END) AS lower,
+			count(*) OVER () AS session_groups
+			${from} WHERE ${where}
+			GROUP BY u.session_id, ${sessions.displayName}
+			ORDER BY cost DESC, tokens DESC, u.session_id
+			LIMIT ${USAGE_AGGREGATE_SESSIONS_MAX}`,
+	);
+	const first = modelRows[0];
+	if (!first) return emptyBody(sinceIso);
+	const groupOf = (r: Record<string, unknown>): Group => ({
+		tokens: num(r.tokens),
+		cost: num(r.cost),
+		priced: num(r.priced),
+		unpriced: num(r.unpriced),
+		lower: num(r.lower),
+	});
+	const all: Group = {
+		tokens: num(first.all_tokens),
+		cost: num(first.all_cost),
+		priced: num(first.all_priced),
+		unpriced: num(first.all_unpriced),
+		lower: num(first.all_lower),
+	};
+	const shown = modelRows.slice(0, USAGE_AGGREGATE_MODELS_MAX);
+	const byModel: UsageAggregateModel[] = shown.map((r) => ({
+		model: String(r.model),
+		totalTokens: num(r.tokens),
+		sessions: num(r.sessions),
+		...costOf(groupOf(r)),
+	}));
+	const body: AggregateBody = {
+		since: sinceIso,
+		totals: {
+			sessions: num(sessionRows[0]?.session_groups),
+			totalTokens: all.tokens,
+			unpricedTokens: all.unpriced,
+			...costOf(all),
+		},
+		byModel,
+		topSessions: sessionRows.map(
+			(r): UsageAggregateSession => ({
+				sessionId: String(r.session_id),
+				displayName: (r.display_name as string | null) ?? null,
+				totalTokens: num(r.tokens),
+				...costOf(groupOf(r)),
+			}),
+		),
+	};
+	if (modelRows.length > USAGE_AGGREGATE_MODELS_MAX) {
+		const rest: Group = shown.reduce((acc, r) => {
+			const g = groupOf(r);
+			return {
+				tokens: acc.tokens - g.tokens,
+				cost: acc.cost - g.cost,
+				priced: acc.priced - g.priced,
+				unpriced: acc.unpriced - g.unpriced,
+				lower: acc.lower - g.lower,
+			};
+		}, all);
+		body.other = {
+			model: "other",
+			totalTokens: Math.max(0, rest.tokens),
+			sessions: Math.max(0, num(first.model_groups) - USAGE_AGGREGATE_MODELS_MAX),
+			...costOf({ ...rest, tokens: Math.max(0, rest.tokens), cost: Math.max(0, rest.cost) }),
+		};
+	}
+	return body;
+}
+
+interface CacheEntry {
+	body: AggregateBody;
+	freshUntil: number;
+	staleUntil: number;
+}
+const cache = new Map<string, CacheEntry>();
+const shared = createInFlight<AggregateBody>();
+let lastDegradedLogAt = 0;
+let clockOverride: (() => number) | null = null;
+
+/** Tests only. */
+export function _setUsageAggregateClockForTest(fn: (() => number) | null): void {
+	clockOverride = fn;
+}
+/** Tests only. */
+export function _resetUsageAggregateCacheForTest(): void {
+	cache.clear();
+	lastDegradedLogAt = 0;
+}
+const nowMs = () => (clockOverride ?? Date.now)();
+
+function remember(key: string, body: AggregateBody, ttlMs: number, staleMs: number) {
+	cache.delete(key);
+	cache.set(key, { body, freshUntil: nowMs() + ttlMs, staleUntil: nowMs() + ttlMs + staleMs });
+	while (cache.size > CACHE_MAX_ENTRIES) {
+		const oldest = cache.keys().next().value;
+		if (oldest === undefined) break;
+		cache.delete(oldest);
+	}
+}
+
+async function load(key: string, q: AggregateQuery): Promise<AggregateBody> {
+	return shared(key, async () => {
+		const sinceIso = toDbTimestamp(new Date(nowMs() - q.days * 86_400_000));
+		try {
+			const run = () => compute(q, sinceIso);
+			const body = await (config.dialect === "sqlite" ? runInOwnTurn(run) : run());
+			remember(key, body, USAGE_AGGREGATE_TTL_MS, USAGE_AGGREGATE_STALE_MS);
+			return body;
+		} catch (err) {
+			if (err instanceof Error && err.name === "OwnTurnBusyError") throw err;
+			bumpUsageCounter("aggregateDegraded");
+			if (nowMs() - lastDegradedLogAt >= 60_000) {
+				lastDegradedLogAt = nowMs();
+				console.error(
+					JSON.stringify({
+						kind: "usage_aggregate_degraded",
+						level: "error",
+						error: err instanceof Error ? err.name : "unknown",
+					}),
+				);
+			}
+			const body = emptyBody(sinceIso, true);
+			remember(key, body, DEGRADED_TTL_MS, 0);
+			return body;
+		}
+	});
+}
+
+export async function getUsageAggregate(q: AggregateQuery): Promise<AggregateBody> {
+	const key = [usageVisibilityClass(q.actor), q.ownerEcho, q.hostEcho, q.days].join("|");
+	const hit = cache.get(key);
+	const t = nowMs();
+	if (hit && t < hit.freshUntil) return hit.body;
+	if (hit && t < hit.staleUntil) {
+		void load(key, q).catch(() => {});
+		return hit.body;
+	}
+	return load(key, q);
+}

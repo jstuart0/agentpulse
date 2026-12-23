@@ -14,6 +14,7 @@ import {
 import type { OwnerChipModel } from "../lib/owner-chip.js";
 import { sessionActionAccess } from "../lib/session-action-access.js";
 import { sessionHostLabel } from "../lib/session-host.js";
+import { usageChipText } from "../lib/usage-format.js";
 import {
 	canAcknowledgeSession,
 	extractProjectName,
@@ -735,6 +736,15 @@ export function SessionCard({ session, intelligence, ownerChip }: SessionCardPro
 				>
 					{formatDuration(session.lastActivityAt)} ago
 				</span>
+				{session.usage && (
+					<span
+						className="text-xs text-muted-foreground"
+						title="Estimated from the tokens this session used. Not a bill."
+						data-usage-chip
+					>
+						{usageChipText(session.usage)}
+					</span>
+				)}
 				<span className="text-xs text-muted-foreground ml-auto">{session.totalToolUses} tools</span>
 			</div>
 

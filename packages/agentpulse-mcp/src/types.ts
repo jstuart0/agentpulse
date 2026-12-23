@@ -306,6 +306,40 @@ export interface SessionUsageSummary extends SessionUsageBrief {
 	contextWindow?: number;
 }
 
+export interface UsageAggregateModel {
+	model: string;
+	totalTokens: number;
+	estCostUsd: number | null;
+	costLowerBound: boolean;
+	sessions: number;
+}
+
+export interface UsageAggregateSession {
+	sessionId: string;
+	displayName: string | null;
+	totalTokens: number;
+	estCostUsd: number | null;
+	costLowerBound: boolean;
+}
+
+/** `GET /sessions/usage`: lifetime totals of the sessions with usage updated in the window (AGEN-164). */
+export interface UsageAggregate {
+	ownerScope: OwnerScopeEcho;
+	hostFilter: HostFilterEcho;
+	since: string;
+	totals: {
+		sessions: number;
+		totalTokens: number;
+		estCostUsd: number | null;
+		costLowerBound: boolean;
+		unpricedTokens: number;
+	};
+	byModel: UsageAggregateModel[];
+	other?: UsageAggregateModel;
+	topSessions: UsageAggregateSession[];
+	degraded?: boolean;
+}
+
 /** One Codex rate-limit window. `resetsAt` is ISO or null. */
 export interface SupervisorRateLimitWindow {
 	windowMinutes: number;
