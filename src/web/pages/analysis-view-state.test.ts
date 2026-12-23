@@ -190,7 +190,7 @@ describe("a run that is waiting or running", () => {
 		expect(running).toHaveLength(2);
 		expect(running[0]).toMatch(/^Started .+\.$/);
 		expect(running[1]).toBe(
-			"It stops by itself after about 13 minutes if the provider doesn't answer.",
+			"It stops by itself within about 13 minutes if the provider doesn't answer.",
 		);
 		// A different configured limit gives a different number: nothing is hard-coded.
 		expect(

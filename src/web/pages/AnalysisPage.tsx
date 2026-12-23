@@ -514,7 +514,7 @@ function ViewDetail({
 				</p>
 			))}
 			{cancelError && (
-				<p id="an-cancel-error" className="text-xs text-red-800 dark:text-red-300">
+				<p id="an-cancel-error" role="alert" className="text-xs text-red-800 dark:text-red-300">
 					{cancelError}
 				</p>
 			)}

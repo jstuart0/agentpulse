@@ -109,6 +109,7 @@ describe("consent confirmation copy", () => {
 		expect(CONSENT.confirmBody(2)).toBe(
 			"This deletes 2 finished reports that include it. Turning it back on won't restore them.",
 		);
-		expect(CONSENT.confirmBody(1)).toContain("1 finished report that");
+		expect(CONSENT.confirmBody(1)).toContain("1 finished report that includes it");
+		expect(CONSENT.confirmBody(2)).toContain("that include it");
 	});
 });

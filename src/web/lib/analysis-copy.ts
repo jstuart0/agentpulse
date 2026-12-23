@@ -121,7 +121,7 @@ export const CONSENT = {
 	removedHere: "Removed from analysis reports.",
 	confirmTitle: (name: string) => `Remove ${name} from analysis reports?`,
 	confirmBody: (count: number) =>
-		`This deletes ${count} finished ${count === 1 ? "report" : "reports"} that include it. Turning it back on won't restore ${count === 1 ? "it" : "them"}.`,
+		`This deletes ${count} finished ${count === 1 ? "report" : "reports"} that ${count === 1 ? "includes" : "include"} it. Turning it back on won't restore ${count === 1 ? "it" : "them"}.`,
 	confirmButton: "Remove and delete",
 	confirmBusy: "Removing…",
 	flagOff:
@@ -182,7 +182,7 @@ export const PAGE = {
 	startedAt: (when: string) => `Started ${when}.`,
 	waitingToStart: "Waiting for its turn.",
 	stopsBy: (minutes: number) =>
-		`It stops by itself after about ${minutes} ${minutes === 1 ? "minute" : "minutes"} if the provider doesn't answer.`,
+		`It stops by itself within about ${minutes} ${minutes === 1 ? "minute" : "minutes"} if the provider doesn't answer.`,
 	cancelRefused: "Couldn't cancel this report.",
 	removedLabel: "Removed",
 	hiddenLabel: "Hidden",
