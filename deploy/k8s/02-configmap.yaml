@@ -81,6 +81,11 @@ data:
   # one key) may create per minute before the rest are dropped. Default 120.
   # AGENTPULSE_SESSION_CREATE_LIMIT: "120"
   #
+  # Transcript sync: whether the server reads agents' transcript files from its own filesystem
+  # (auto = solo mode only, on, off). A container sees only its own home, so leave auto or off
+  # unless the transcripts are mounted and ~/.agentpulse/exclude is mounted with them.
+  # AGENTPULSE_TRANSCRIPT_SYNC: "auto"
+  #
   # Session summary: the time limit of one model call, in seconds (30 to 1800,
   # default 360). Slow local models on large sessions may need more. The summary
   # lease and the failure breaker window follow it; use one value on every replica.

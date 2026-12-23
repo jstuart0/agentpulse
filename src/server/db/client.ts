@@ -21,6 +21,7 @@ import {
 import * as schema from "./schema/index.js";
 import { SESSION_CHILD_FK_TARGETS } from "./session-child-fks.js";
 import { describeLedgerReport, reconcileSqliteMigrationLedger } from "./sqlite-migration-ledger.js";
+import { TRANSCRIPT_CURSORS_DDL_SQLITE } from "./transcript-cursors-ddl.js";
 import { AI_DISPATCH_AUDIT_TRIGGERS_SQLITE, DEDUPE_OPEN_RUNS_SQL } from "./watcher-modes-ddl.js";
 
 // Hand-written DDL shared with drizzle/sqlite/0012 (see watcher-modes-ddl.ts).
@@ -1129,6 +1130,8 @@ async function runLegacySqliteInit(sqlite: Database): Promise<void> {
 		"CREATE INDEX IF NOT EXISTS idx_managed_delivery_receipts_created_at ON managed_delivery_receipts(created_at)",
 		// Migration 0022 (AGEN-123): the owner-only record of what each fork tool call ran.
 		...FORK_TOOL_CALLS_DDL_SQLITE,
+		// Migration 0024 (AGEN-163): where the transcript sync stands in each session's file.
+		...TRANSCRIPT_CURSORS_DDL_SQLITE,
 		// Migration 0020 (AGEN-87): Codex approvals and their append-only audit. The
 		// approvals table is born with its cascade FK, so it is not in
 		// rebuildSessionChildFks. Same columns, index names and column order as the

@@ -24,6 +24,7 @@ import {
 } from "../shared/session-resume.js";
 import { CLAUDE_TURN_INTERRUPT } from "../shared/stop-turn.js";
 import type { SupervisorRegistrationInput } from "../shared/types.js";
+import { codexObserverFeatures } from "./services/codex-observer-mode.js";
 import { childEnv } from "./services/own-trust-env.js";
 
 export interface SupervisorConfig {
@@ -123,6 +124,7 @@ export function buildDefaultConfig(): SupervisorConfig {
 				"enforces_launch_privileges",
 				"offline_outbox",
 				...localUpdaterFeature(),
+				...codexObserverFeatures(process.env, resolveHomeDir()),
 			],
 		},
 	};
@@ -291,6 +293,7 @@ export async function withExecutableCapabilities(
 				"enforces_launch_privileges",
 				"offline_outbox",
 				...localUpdaterFeature(),
+				...codexObserverFeatures(process.env, resolveHomeDir()),
 				...(git.resolvedPath ? ["can_scaffold_workarea", "can_clone_repo"] : []),
 				...(terminalSupport.length > 0 ? ["interactive_terminal"] : []),
 				...(interactiveTerminalControl.available ? ["interactive_terminal_control"] : []),

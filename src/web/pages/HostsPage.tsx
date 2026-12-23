@@ -13,6 +13,7 @@ import { useSecretLifetime } from "../hooks/useSecretLifetime.js";
 import { useSupervisorList } from "../hooks/useSupervisorList.js";
 import { describeApiError } from "../lib/api-errors.js";
 import { ApiError, api } from "../lib/api.js";
+import { codexObserverLabel } from "../lib/codex-observer-label.js";
 import { SECRET_LIFETIME_NOTE } from "../lib/one-time-secret.js";
 import { ownerLabel } from "../lib/owner-label.js";
 import { assignablePeople, withCurrentOwner } from "../lib/people.js";
@@ -513,6 +514,11 @@ export function HostsPage() {
 												<div className="mt-1 text-foreground">
 													{supervisor.capabilities.features.join(", ") || "None"}
 												</div>
+												{codexObserverLabel(supervisor.capabilities.features) ? (
+													<div className="mt-1 text-xs text-muted-foreground">
+														{codexObserverLabel(supervisor.capabilities.features)}
+													</div>
+												) : null}
 											</div>
 											<div>
 												<div className="text-muted-foreground">Executables</div>
