@@ -1,0 +1,878 @@
+/**
+ * The analysis run store (AGEN-165, D4, D6, D12, D18): the only module that reads or writes
+ * `ai_analysis_runs`, `ai_analysis_run_sessions` and `ai_analysis_quota`.
+ *
+ *  - Create takes the one-active-run slot and a quota unit in one transaction, never through a caught unique
+ *    violation (which would abort a Postgres transaction): the insert is `ON CONFLICT DO NOTHING ... RETURNING`.
+ *  - Every write that ends a run goes through `endRun`, whose guard names the state being ended. It clears
+ *    the slot and, when no spend was reserved, gives the quota unit back, in the same guarded transaction, so
+ *    nothing is released twice.
+ *  - A run's UUID lease token is the only thing that lets the executor write; a write with a stale token
+ *    matches no row.
+ *  - `buildRunView` is the only producer of what a viewer sees: hidden or purged runs are tombstones.
+ */
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import type {
+	AnalysisCoverage,
+	AnalysisErrorCode,
+	AnalysisProvenance,
+	AnalysisPurgeReason,
+	AnalysisReport,
+	AnalysisRunListEntry,
+	AnalysisRunMeta,
+	AnalysisRunResponse,
+	AnalysisRunStatus,
+	AnalysisScopeSession,
+	AnalysisSessionExclusion,
+} from "../../../../shared/analysis-report.js";
+import type { Actor, InstanceModeName } from "../../../auth/actor.js";
+import { getDb } from "../../../db/client.js";
+import {
+	aiAnalysisQuota,
+	aiAnalysisRunSessions,
+	aiAnalysisRuns,
+	sessions,
+} from "../../../db/schema/index.js";
+import { executeRows } from "../../../db/sql-helpers.js";
+import { withTransaction } from "../../../db/with-transaction.js";
+import { canReadSession } from "../../authorization.js";
+import { registerConsentWithdrawalHook, validConsentCondition } from "./consent.js";
+
+export const ANALYSIS_DAILY_RUN_LIMIT = 20;
+export const ANALYSIS_MAX_ATTEMPTS = 2;
+export const ANALYSIS_LIST_LIMIT = 100;
+
+export type RunRow = typeof aiAnalysisRuns.$inferSelect;
+
+// ── subjects and viewers ────────────────────────────────────────────────────
+
+/** Who the one-run slot and the day quota belong to: `user:<id>`, else `key:<id>`, else `local`. */
+export function subjectOf(who: { userId: string | null; keyId: string | null }): string {
+	if (who.userId) return `user:${who.userId}`;
+	if (who.keyId) return `key:${who.keyId}`;
+	return "local";
+}
+
+/** The cap-day of a run: the UTC date (until the work log's zone history exists, UTC for everyone). */
+export function capDateOf(now: Date): string {
+	return now.toISOString().slice(0, 10);
+}
+
+export interface RunViewer {
+	userId: string | null;
+	keyId: string | null;
+	role: "admin" | "member" | "none";
+	mode: InstanceModeName;
+}
+
+export function viewerOf(actor: Actor, keyId: string | null, mode: InstanceModeName): RunViewer {
+	return { userId: actor.userId, keyId, role: actor.role ?? "member", mode };
+}
+
+/** Who may read or cancel a run (D4): solo everyone; team the requester or an admin. */
+export function ownsRun(
+	viewer: RunViewer,
+	run: { requestedByUserId: string | null; requestedByKeyId: string | null },
+): boolean {
+	if (viewer.mode === "solo") return true;
+	if (viewer.role === "none") return false;
+	if (viewer.role === "admin") return true;
+	if (run.requestedByUserId !== null) return viewer.userId === run.requestedByUserId;
+	return viewer.keyId !== null && viewer.keyId === run.requestedByKeyId;
+}
+
+/** `ownsRun` as a SQL condition over `ai_analysis_runs`; a parity test holds the two together. */
+export function ownsRunCondition(viewer: RunViewer) {
+	if (viewer.mode === "solo" || viewer.role === "admin") return sql`1 = 1`;
+	if (viewer.role === "none") return sql`1 = 0`;
+	const byUser = viewer.userId
+		? sql`${aiAnalysisRuns.requestedByUserId} = ${viewer.userId}`
+		: sql`1 = 0`;
+	const byKey = viewer.keyId
+		? sql`(${aiAnalysisRuns.requestedByUserId} IS NULL AND ${aiAnalysisRuns.requestedByKeyId} = ${viewer.keyId})`
+		: sql`1 = 0`;
+	return sql`(${byUser} OR ${byKey})`;
+}
+
+function mineOf(viewer: RunViewer, run: Pick<RunRow, "requestedByUserId" | "requestedByKeyId">) {
+	if (run.requestedByUserId !== null) return viewer.userId === run.requestedByUserId;
+	return viewer.keyId !== null && viewer.keyId === run.requestedByKeyId;
+}
+
+// ── create ──────────────────────────────────────────────────────────────────
+
+export type CreateRunResult =
+	| { ok: true; id: string }
+	| { ok: false; code: "run_in_progress" | "daily_run_limit" };
+
+export interface CreateRunInput {
+	subject: string;
+	requestedByUserId: string | null;
+	requestedByKeyId: string | null;
+	timeFrom: string;
+	timeTo: string;
+	scope: AnalysisScopeSession[];
+	now?: Date;
+}
+
+class CreateRefused extends Error {
+	constructor(readonly code: "run_in_progress" | "daily_run_limit") {
+		super(code);
+	}
+}
+
+export async function createRun(input: CreateRunInput): Promise<CreateRunResult> {
+	const now = input.now ?? new Date();
+	const stamp = now.toISOString();
+	const capDate = capDateOf(now);
+	const id = crypto.randomUUID();
+	try {
+		await withTransaction(async (tx) => {
+			const inserted = await tx
+				.insert(aiAnalysisRuns)
+				.values({
+					id,
+					status: "queued",
+					requestedByUserId: input.requestedByUserId,
+					requestedByKeyId: input.requestedByKeyId,
+					subject: input.subject,
+					capDate,
+					activeSubject: input.subject,
+					timeFrom: input.timeFrom,
+					timeTo: input.timeTo,
+					createdAt: stamp,
+					updatedAt: stamp,
+					scopeSessions: input.scope,
+				})
+				.onConflictDoNothing()
+				.returning({ id: aiAnalysisRuns.id });
+			if (inserted.length === 0) throw new CreateRefused("run_in_progress");
+			await tx
+				.insert(aiAnalysisQuota)
+				.values({ subject: input.subject, capDate, used: 0 })
+				.onConflictDoNothing();
+			const taken = await tx
+				.update(aiAnalysisQuota)
+				.set({ used: sql`${aiAnalysisQuota.used} + 1` })
+				.where(
+					and(
+						eq(aiAnalysisQuota.subject, input.subject),
+						eq(aiAnalysisQuota.capDate, capDate),
+						sql`${aiAnalysisQuota.used} < ${ANALYSIS_DAILY_RUN_LIMIT}`,
+					),
+				)
+				.returning({ used: aiAnalysisQuota.used });
+			if (taken.length === 0) throw new CreateRefused("daily_run_limit");
+			await tx.insert(aiAnalysisRunSessions).values(
+				input.scope.map((s) => ({
+					runId: id,
+					sessionId: s.sessionId,
+					ordinal: s.ordinal,
+				})),
+			);
+		});
+	} catch (error) {
+		if (error instanceof CreateRefused) return { ok: false, code: error.code };
+		throw error;
+	}
+	return { ok: true, id };
+}
+
+// ── ending a run ────────────────────────────────────────────────────────────
+
+/** The state a run is being ended from; each ending path names its own (D12). */
+export type EndGuard =
+	| { from: "queued" }
+	| { from: "running"; leaseToken: string }
+	| { from: "running"; leaseExpiredBefore: string }
+	| { from: "running"; atBoot: true };
+
+export interface EndRunOptions {
+	status: Extract<AnalysisRunStatus, "succeeded" | "failed" | "cancelled">;
+	code?: AnalysisErrorCode | null;
+	guard: EndGuard;
+	now?: Date;
+	/** Columns written with the ending (report, coverage, provenance, usage). */
+	patch?: Partial<typeof aiAnalysisRuns.$inferInsert>;
+}
+
+function guardCondition(runId: string, guard: EndGuard) {
+	const base = eq(aiAnalysisRuns.id, runId);
+	if (guard.from === "queued") return and(base, eq(aiAnalysisRuns.status, "queued"));
+	const running = and(base, eq(aiAnalysisRuns.status, "running"));
+	if ("leaseToken" in guard) return and(running, eq(aiAnalysisRuns.leaseToken, guard.leaseToken));
+	if ("leaseExpiredBefore" in guard) {
+		return and(running, lt(aiAnalysisRuns.leaseExpiresAt, guard.leaseExpiredBefore));
+	}
+	return running;
+}
+
+/**
+ * Ends a run: the guarded update, then (same transaction) the quota unit goes back unless the run reserved
+ * spend. Returns false when the guard matched nothing: another path already ended it.
+ */
+export async function endRun(
+	// biome-ignore lint/suspicious/noExplicitAny: dialect-portable transaction handle
+	tx: any,
+	runId: string,
+	options: EndRunOptions,
+): Promise<boolean> {
+	const stamp = (options.now ?? new Date()).toISOString();
+	const ended = await tx
+		.update(aiAnalysisRuns)
+		.set({
+			...(options.patch ?? {}),
+			status: options.status,
+			lastErrorCode: options.code ?? null,
+			completedAt: stamp,
+			updatedAt: stamp,
+			activeSubject: null,
+			leaseToken: null,
+			leaseExpiresAt: null,
+		})
+		.where(guardCondition(runId, options.guard))
+		.returning({
+			subject: aiAnalysisRuns.subject,
+			capDate: aiAnalysisRuns.capDate,
+			spendReserved: aiAnalysisRuns.spendReserved,
+			quotaReleased: aiAnalysisRuns.quotaReleased,
+		});
+	const row = ended[0];
+	if (!row) return false;
+	if (!row.spendReserved && !row.quotaReleased) {
+		await tx
+			.update(aiAnalysisQuota)
+			.set({ used: sql`${aiAnalysisQuota.used} - 1` })
+			.where(
+				and(
+					eq(aiAnalysisQuota.subject, row.subject),
+					eq(aiAnalysisQuota.capDate, row.capDate),
+					sql`${aiAnalysisQuota.used} > 0`,
+				),
+			);
+		await tx
+			.update(aiAnalysisRuns)
+			.set({ quotaReleased: true })
+			.where(eq(aiAnalysisRuns.id, runId));
+	}
+	return true;
+}
+
+/** `endRun` in its own transaction, for the paths that have no other write to make. */
+export async function endRunAlone(runId: string, options: EndRunOptions): Promise<boolean> {
+	return withTransaction((tx) => endRun(tx, runId, options));
+}
+
+/** Cancel (D12 path 5): a queued run only. */
+export async function cancelQueuedRun(runId: string): Promise<boolean> {
+	return endRunAlone(runId, { status: "cancelled", guard: { from: "queued" } });
+}
+
+// ── claim, lease, requeue ───────────────────────────────────────────────────
+
+export interface ClaimedRun {
+	row: RunRow;
+	leaseToken: string;
+}
+
+/** Takes the oldest queued run. Two claimers can read the same candidate; the status guard lets one win. */
+export async function claimNextRun(
+	leaseSeconds: number,
+	now = new Date(),
+): Promise<ClaimedRun | null> {
+	const [candidate] = await getDb()
+		.select({ id: aiAnalysisRuns.id })
+		.from(aiAnalysisRuns)
+		.where(eq(aiAnalysisRuns.status, "queued"))
+		.orderBy(asc(aiAnalysisRuns.createdAt), asc(aiAnalysisRuns.id))
+		.limit(1);
+	if (!candidate) return null;
+	const leaseToken = crypto.randomUUID();
+	const stamp = now.toISOString();
+	const claimed = await getDb()
+		.update(aiAnalysisRuns)
+		.set({
+			status: "running",
+			leaseToken,
+			leaseExpiresAt: new Date(now.getTime() + leaseSeconds * 1000).toISOString(),
+			attemptCount: sql`${aiAnalysisRuns.attemptCount} + 1`,
+			startedAt: sql`COALESCE(${aiAnalysisRuns.startedAt}, ${stamp})`,
+			updatedAt: stamp,
+		})
+		.where(and(eq(aiAnalysisRuns.id, candidate.id), eq(aiAnalysisRuns.status, "queued")))
+		.returning();
+	const row = claimed[0];
+	return row ? { row: row as RunRow, leaseToken } : null;
+}
+
+/** Renews the lease; false means the run was taken away (stale token, ended, reclaimed). */
+export async function renewLease(
+	runId: string,
+	leaseToken: string,
+	leaseSeconds: number,
+	now = new Date(),
+): Promise<boolean> {
+	const renewed = await getDb()
+		.update(aiAnalysisRuns)
+		.set({ leaseExpiresAt: new Date(now.getTime() + leaseSeconds * 1000).toISOString() })
+		.where(
+			and(
+				eq(aiAnalysisRuns.id, runId),
+				eq(aiAnalysisRuns.status, "running"),
+				eq(aiAnalysisRuns.leaseToken, leaseToken),
+			),
+		)
+		.returning({ id: aiAnalysisRuns.id });
+	return renewed.length > 0;
+}
+
+/** Records that the run reserved spend, so its quota unit stays used. Guarded by the lease token. */
+export async function markSpendReserved(runId: string, leaseToken: string): Promise<boolean> {
+	const marked = await getDb()
+		.update(aiAnalysisRuns)
+		.set({ spendReserved: true })
+		.where(
+			and(
+				eq(aiAnalysisRuns.id, runId),
+				eq(aiAnalysisRuns.status, "running"),
+				eq(aiAnalysisRuns.leaseToken, leaseToken),
+			),
+		)
+		.returning({ id: aiAnalysisRuns.id });
+	return marked.length > 0;
+}
+
+/** Puts a running run back in the queue (a busy scan). `giveBackAttempt` returns the attempt it took. */
+export async function requeueRun(
+	runId: string,
+	leaseToken: string,
+	giveBackAttempt: boolean,
+	now = new Date(),
+): Promise<boolean> {
+	const requeued = await getDb()
+		.update(aiAnalysisRuns)
+		.set({
+			status: "queued",
+			leaseToken: null,
+			leaseExpiresAt: null,
+			attemptCount: giveBackAttempt
+				? sql`CASE WHEN ${aiAnalysisRuns.attemptCount} > 0 THEN ${aiAnalysisRuns.attemptCount} - 1 ELSE 0 END`
+				: aiAnalysisRuns.attemptCount,
+			updatedAt: now.toISOString(),
+		})
+		.where(
+			and(
+				eq(aiAnalysisRuns.id, runId),
+				eq(aiAnalysisRuns.status, "running"),
+				eq(aiAnalysisRuns.leaseToken, leaseToken),
+			),
+		)
+		.returning({ id: aiAnalysisRuns.id });
+	return requeued.length > 0;
+}
+
+/**
+ * Lease reclaim (D12 path 2): a running run whose lease expired goes back to the queue, or, at the attempt
+ * cap, ends `interrupted`. Returns how many it touched.
+ */
+export async function reclaimExpiredRuns(now = new Date()): Promise<number> {
+	const stamp = now.toISOString();
+	const expired = await getDb()
+		.select({ id: aiAnalysisRuns.id, attempts: aiAnalysisRuns.attemptCount })
+		.from(aiAnalysisRuns)
+		.where(and(eq(aiAnalysisRuns.status, "running"), lt(aiAnalysisRuns.leaseExpiresAt, stamp)))
+		.limit(50);
+	let touched = 0;
+	for (const run of expired) {
+		if (run.attempts >= ANALYSIS_MAX_ATTEMPTS) {
+			if (
+				await endRunAlone(run.id, {
+					status: "failed",
+					code: "interrupted",
+					guard: { from: "running", leaseExpiredBefore: stamp },
+					now,
+				})
+			)
+				touched++;
+			continue;
+		}
+		const back = await getDb()
+			.update(aiAnalysisRuns)
+			.set({ status: "queued", leaseToken: null, leaseExpiresAt: null, updatedAt: stamp })
+			.where(
+				and(
+					eq(aiAnalysisRuns.id, run.id),
+					eq(aiAnalysisRuns.status, "running"),
+					lt(aiAnalysisRuns.leaseExpiresAt, stamp),
+				),
+			)
+			.returning({ id: aiAnalysisRuns.id });
+		if (back.length > 0) touched++;
+	}
+	return touched;
+}
+
+/** Boot recovery (D12 path 3): every run still `running` belongs to a process that is gone. */
+export async function recoverInterruptedAnalysisRuns(now = new Date()): Promise<number> {
+	const running = await getDb()
+		.select({ id: aiAnalysisRuns.id })
+		.from(aiAnalysisRuns)
+		.where(eq(aiAnalysisRuns.status, "running"));
+	let ended = 0;
+	for (const run of running) {
+		if (
+			await endRunAlone(run.id, {
+				status: "failed",
+				code: "interrupted",
+				guard: { from: "running", atBoot: true },
+				now,
+			})
+		)
+			ended++;
+	}
+	return ended;
+}
+
+// ── the executor's writes ───────────────────────────────────────────────────
+
+export interface RunOutcomeData {
+	report: AnalysisReport;
+	coverage: AnalysisCoverage;
+	provenance: AnalysisProvenance;
+	excludedSessionIds: string[];
+	scope: AnalysisScopeSession[];
+	promptVersion: string;
+	providerKind: string;
+	providerModel: string;
+	inputTokens: number;
+	outputTokens: number;
+	costCents: number;
+}
+
+export interface LinkOutcome {
+	sessionId: string;
+	included: boolean;
+	exclusion: AnalysisSessionExclusion | null;
+}
+
+async function writeLinkOutcomes(
+	// biome-ignore lint/suspicious/noExplicitAny: dialect-portable transaction handle
+	tx: any,
+	runId: string,
+	links: readonly LinkOutcome[],
+) {
+	for (const link of links) {
+		await tx
+			.update(aiAnalysisRunSessions)
+			.set({ included: link.included, exclusion: link.exclusion })
+			.where(
+				and(
+					eq(aiAnalysisRunSessions.runId, runId),
+					eq(aiAnalysisRunSessions.sessionId, link.sessionId),
+				),
+			);
+	}
+}
+
+/** Any link row whose session no longer has valid consent for this run (D5, D6). */
+async function consentLost(
+	// biome-ignore lint/suspicious/noExplicitAny: dialect-portable transaction handle
+	tx: any,
+	runId: string,
+): Promise<boolean> {
+	const lost = await tx
+		.select({ sessionId: aiAnalysisRunSessions.sessionId })
+		.from(aiAnalysisRunSessions)
+		.innerJoin(aiAnalysisRuns, eq(aiAnalysisRuns.id, aiAnalysisRunSessions.runId))
+		.where(
+			and(
+				eq(aiAnalysisRunSessions.runId, runId),
+				sql`NOT ${validConsentCondition(aiAnalysisRunSessions.sessionId, aiAnalysisRuns.createdAt)}`,
+			),
+		)
+		.limit(1);
+	return lost.length > 0;
+}
+
+/**
+ * The success write: in one transaction, under the lease token, checks consent for every linked session.
+ * A session that lost it means the run is stored purged (failed, `consent_missing`), never as a report.
+ */
+export async function completeRun(
+	runId: string,
+	leaseToken: string,
+	data: RunOutcomeData,
+	links: readonly LinkOutcome[],
+	now = new Date(),
+): Promise<"succeeded" | "purged" | "lost"> {
+	return withTransaction(async (tx) => {
+		const stamp = now.toISOString();
+		if (await consentLost(tx, runId)) {
+			const ended = await endRun(tx, runId, {
+				status: "failed",
+				code: "consent_missing",
+				guard: { from: "running", leaseToken },
+				now,
+				patch: { purgedReason: "consent_missing", purgedAt: stamp },
+			});
+			return ended ? ("purged" as const) : ("lost" as const);
+		}
+		const ended = await endRun(tx, runId, {
+			status: "succeeded",
+			guard: { from: "running", leaseToken },
+			now,
+			patch: {
+				report: data.report,
+				coverage: data.coverage,
+				provenance: data.provenance,
+				excludedSessionIds: data.excludedSessionIds,
+				scopeSessions: data.scope,
+				promptVersion: data.promptVersion,
+				providerKind: data.providerKind,
+				providerModel: data.providerModel,
+				inputTokens: data.inputTokens,
+				outputTokens: data.outputTokens,
+				costCents: data.costCents,
+			},
+		});
+		if (!ended) return "lost" as const;
+		await writeLinkOutcomes(tx, runId, links);
+		return "succeeded" as const;
+	});
+}
+
+/** The failure write: under the lease token, with the cost that was charged. */
+export async function failRun(
+	runId: string,
+	leaseToken: string,
+	code: AnalysisErrorCode,
+	extra: { costCents?: number; links?: readonly LinkOutcome[]; excludedSessionIds?: string[] } = {},
+	now = new Date(),
+): Promise<boolean> {
+	return withTransaction(async (tx) => {
+		const ended = await endRun(tx, runId, {
+			status: "failed",
+			code,
+			guard: { from: "running", leaseToken },
+			now,
+			patch: {
+				...(extra.costCents === undefined ? {} : { costCents: extra.costCents }),
+				...(extra.excludedSessionIds ? { excludedSessionIds: extra.excludedSessionIds } : {}),
+			},
+		});
+		if (ended && extra.links) await writeLinkOutcomes(tx, runId, extra.links);
+		return ended;
+	});
+}
+
+// ── withdrawal ──────────────────────────────────────────────────────────────
+
+const RUNS_PER_WITHDRAWAL = 500;
+
+/** D6, inside the withdrawal's transaction: cancel queued runs, fail running ones, purge finished ones. */
+async function onConsentWithdrawn(
+	// biome-ignore lint/suspicious/noExplicitAny: dialect-portable transaction handle
+	tx: any,
+	sessionId: string,
+): Promise<void> {
+	const named = await tx
+		.select({
+			id: aiAnalysisRuns.id,
+			status: aiAnalysisRuns.status,
+			leaseToken: aiAnalysisRuns.leaseToken,
+			purgedAt: aiAnalysisRuns.purgedAt,
+		})
+		.from(aiAnalysisRunSessions)
+		.innerJoin(aiAnalysisRuns, eq(aiAnalysisRuns.id, aiAnalysisRunSessions.runId))
+		.where(eq(aiAnalysisRunSessions.sessionId, sessionId))
+		.limit(RUNS_PER_WITHDRAWAL);
+	const now = new Date();
+	for (const run of named as Array<{
+		id: string;
+		status: string;
+		leaseToken: string | null;
+		purgedAt: string | null;
+	}>) {
+		if (run.status === "queued") {
+			await endRun(tx, run.id, {
+				status: "cancelled",
+				code: "consent_withdrawn",
+				guard: { from: "queued" },
+				now,
+			});
+		} else if (run.status === "running" && run.leaseToken !== null) {
+			await endRun(tx, run.id, {
+				status: "failed",
+				code: "consent_withdrawn",
+				guard: { from: "running", leaseToken: run.leaseToken },
+				now,
+			});
+		} else if (run.purgedAt === null) {
+			await purgeRunInTx(tx, run.id, "consent_withdrawn", now);
+		}
+	}
+}
+
+/** Removes a finished run's content: report, provenance and coverage go, the scope shrinks to ids. */
+export async function purgeRunInTx(
+	// biome-ignore lint/suspicious/noExplicitAny: dialect-portable transaction handle
+	tx: any,
+	runId: string,
+	reason: AnalysisPurgeReason,
+	now = new Date(),
+): Promise<boolean> {
+	const links = await tx
+		.select({ sessionId: aiAnalysisRunSessions.sessionId, ordinal: aiAnalysisRunSessions.ordinal })
+		.from(aiAnalysisRunSessions)
+		.where(eq(aiAnalysisRunSessions.runId, runId));
+	const idsOnly: AnalysisScopeSession[] = (
+		links as Array<{ sessionId: string; ordinal: number }>
+	).map((l) => ({
+		sessionId: l.sessionId,
+		ordinal: l.ordinal,
+		label: "",
+		agentType: "",
+		machine: null,
+		projectId: null,
+	}));
+	const stamp = now.toISOString();
+	const purged = await tx
+		.update(aiAnalysisRuns)
+		.set({
+			report: null,
+			provenance: null,
+			coverage: null,
+			scopeSessions: idsOnly,
+			excludedSessionIds: null,
+			purgedReason: reason,
+			purgedAt: stamp,
+			updatedAt: stamp,
+		})
+		.where(
+			and(
+				eq(aiAnalysisRuns.id, runId),
+				isNull(aiAnalysisRuns.purgedAt),
+				inArray(aiAnalysisRuns.status, ["succeeded", "failed", "cancelled"]),
+			),
+		)
+		.returning({ id: aiAnalysisRuns.id });
+	return purged.length > 0;
+}
+
+registerConsentWithdrawalHook(onConsentWithdrawn);
+
+// ── reads and the one view builder ──────────────────────────────────────────
+
+/** A run is hidden while any linked session lacks valid consent for it (D6). */
+const hiddenExpression = sql<boolean>`EXISTS (SELECT 1 FROM ${aiAnalysisRunSessions} WHERE ${aiAnalysisRunSessions.runId} = ${aiAnalysisRuns.id} AND NOT ${validConsentCondition(aiAnalysisRunSessions.sessionId, aiAnalysisRuns.createdAt)})`;
+
+export async function getRunRow(runId: string): Promise<RunRow | null> {
+	const [row] = await getDb()
+		.select()
+		.from(aiAnalysisRuns)
+		.where(eq(aiAnalysisRuns.id, runId))
+		.limit(1);
+	return (row as RunRow | undefined) ?? null;
+}
+
+export async function listLinks(runId: string) {
+	return getDb()
+		.select()
+		.from(aiAnalysisRunSessions)
+		.where(eq(aiAnalysisRunSessions.runId, runId))
+		.orderBy(asc(aiAnalysisRunSessions.ordinal));
+}
+
+/** The owners of these sessions (a missing session is absent from the map). */
+async function ownersOf(ids: readonly string[]): Promise<Map<string, string | null>> {
+	const out = new Map<string, string | null>();
+	for (let i = 0; i < ids.length; i += 500) {
+		const rows = await getDb()
+			.select({ sessionId: sessions.sessionId, ownerUserId: sessions.ownerUserId })
+			.from(sessions)
+			.where(inArray(sessions.sessionId, ids.slice(i, i + 500)));
+		for (const row of rows) out.set(row.sessionId, row.ownerUserId ?? null);
+	}
+	return out;
+}
+
+function viewerActor(viewer: RunViewer): Actor {
+	return { userId: viewer.userId, label: "user", role: viewer.role, mode: viewer.mode };
+}
+
+function mayReadAll(viewer: RunViewer, ids: readonly string[], owners: Map<string, string | null>) {
+	const actor = viewerActor(viewer);
+	return ids.every(
+		(id) => owners.has(id) && canReadSession(actor, { ownerUserId: owners.get(id) ?? null }),
+	);
+}
+
+function tombstone(row: RunRow, viewer: RunViewer, state: "hidden" | "purged") {
+	return {
+		kind: "tombstone" as const,
+		id: row.id,
+		status: row.status as AnalysisRunStatus,
+		createdAt: row.createdAt,
+		completedAt: row.completedAt,
+		mine: mineOf(viewer, row),
+		state,
+		purgedReason: (row.purgedReason as AnalysisPurgeReason | null) ?? null,
+	};
+}
+
+/**
+ * The only producer of what a viewer may see of a run. `null` means the viewer doesn't own it (404).
+ * Hidden or purged runs, and runs over sessions the viewer's current role can't read, are tombstones.
+ */
+export async function buildRunView(
+	row: RunRow,
+	viewer: RunViewer,
+	hidden: boolean,
+): Promise<AnalysisRunResponse | null> {
+	if (!ownsRun(viewer, row)) return null;
+	if (row.purgedAt !== null) return tombstone(row, viewer, "purged");
+	if (hidden) return tombstone(row, viewer, "hidden");
+	const scope = (row.scopeSessions ?? []) as AnalysisScopeSession[];
+	const ids = scope.map((s) => s.sessionId);
+	if (!mayReadAll(viewer, ids, await ownersOf(ids))) return tombstone(row, viewer, "hidden");
+	return {
+		kind: "run",
+		id: row.id,
+		status: row.status as AnalysisRunStatus,
+		createdAt: row.createdAt,
+		startedAt: row.startedAt,
+		completedAt: row.completedAt,
+		requestedByUserId: row.requestedByUserId,
+		mine: mineOf(viewer, row),
+		timeFrom: row.timeFrom,
+		timeTo: row.timeTo,
+		attemptCount: row.attemptCount,
+		errorCode: row.lastErrorCode,
+		scope,
+		excludedSessionIds: (row.excludedSessionIds ?? []) as string[],
+		coverage: (row.coverage ?? null) as AnalysisCoverage | null,
+		report: (row.report ?? null) as AnalysisReport | null,
+		provenance: (row.provenance ?? null) as AnalysisProvenance | null,
+	};
+}
+
+async function readHidden(runId: string): Promise<boolean> {
+	const rows = await executeRows<{ hidden: unknown }>(
+		getDb(),
+		sql`SELECT ${hiddenExpression} AS hidden FROM ${aiAnalysisRuns} WHERE ${aiAnalysisRuns.id} = ${runId}`,
+	);
+	const value = rows[0]?.hidden;
+	return value === true || value === 1 || value === "1" || value === "t";
+}
+
+/** One run for a viewer: the view, a tombstone, or null (not theirs, or absent). */
+export async function getRunForViewer(
+	runId: string,
+	viewer: RunViewer,
+): Promise<AnalysisRunResponse | null> {
+	const row = await getRunRow(runId);
+	if (!row || !ownsRun(viewer, row)) return null;
+	return buildRunView(row, viewer, await readHidden(runId));
+}
+
+/** `view=meta`: counts and codes by session id, never text, names or machines (D17). */
+export async function getRunMetaForViewer(
+	runId: string,
+	viewer: RunViewer,
+): Promise<AnalysisRunMeta | { tombstone: true } | null> {
+	const view = await getRunForViewer(runId, viewer);
+	if (!view) return null;
+	if (view.kind === "tombstone") return { tombstone: true };
+	const row = await getRunRow(runId);
+	if (!row) return null;
+	const links = await listLinks(runId);
+	const coverage = (row.coverage ?? null) as AnalysisCoverage | null;
+	const bySession = new Map((coverage?.sessions ?? []).map((s) => [s.sessionId, s] as const));
+	return {
+		kind: "meta",
+		id: row.id,
+		status: row.status as AnalysisRunStatus,
+		createdAt: row.createdAt,
+		startedAt: row.startedAt,
+		completedAt: row.completedAt,
+		timeFrom: row.timeFrom,
+		timeTo: row.timeTo,
+		errorCode: row.lastErrorCode,
+		costCents: row.costCents,
+		sessions: links.map((l) => {
+			const c = bySession.get(l.sessionId);
+			return {
+				sessionId: l.sessionId,
+				included: l.included ?? null,
+				exclusion: (l.exclusion as AnalysisSessionExclusion | null) ?? null,
+				keyEventsUsed: c ? c.keyEventsUsed : null,
+				actionsUsed: c ? c.actionsUsed : null,
+			};
+		}),
+	};
+}
+
+/** The viewer's runs, newest first; small columns only (no report, provenance or coverage). */
+export async function listRunsForViewer(
+	viewer: RunViewer,
+	limit = ANALYSIS_LIST_LIMIT,
+): Promise<AnalysisRunListEntry[]> {
+	const capped = Math.max(1, Math.min(limit, ANALYSIS_LIST_LIMIT));
+	const rows = await executeRows<Record<string, unknown>>(
+		getDb(),
+		sql`SELECT ${aiAnalysisRuns.id} AS id, ${aiAnalysisRuns.status} AS status, ${aiAnalysisRuns.createdAt} AS created_at, ${aiAnalysisRuns.completedAt} AS completed_at, ${aiAnalysisRuns.requestedByUserId} AS requested_by_user_id, ${aiAnalysisRuns.requestedByKeyId} AS requested_by_key_id, ${aiAnalysisRuns.timeFrom} AS time_from, ${aiAnalysisRuns.timeTo} AS time_to, ${aiAnalysisRuns.lastErrorCode} AS last_error_code, ${aiAnalysisRuns.purgedReason} AS purged_reason, ${aiAnalysisRuns.purgedAt} AS purged_at, ${hiddenExpression} AS hidden FROM ${aiAnalysisRuns} WHERE ${ownsRunCondition(viewer)} ORDER BY ${aiAnalysisRuns.createdAt} DESC, ${aiAnalysisRuns.id} DESC LIMIT ${capped}`,
+	);
+	if (rows.length === 0) return [];
+	const ids = rows.map((r) => String(r.id));
+	const links = await getDb()
+		.select({ runId: aiAnalysisRunSessions.runId, sessionId: aiAnalysisRunSessions.sessionId })
+		.from(aiAnalysisRunSessions)
+		.where(inArray(aiAnalysisRunSessions.runId, ids));
+	const sessionsOfRun = new Map<string, string[]>();
+	for (const link of links) {
+		const list = sessionsOfRun.get(link.runId) ?? [];
+		list.push(link.sessionId);
+		sessionsOfRun.set(link.runId, list);
+	}
+	const owners = await ownersOf([...new Set(links.map((l) => l.sessionId))]);
+	return rows.map((r): AnalysisRunListEntry => {
+		const base = {
+			id: String(r.id),
+			status: String(r.status) as AnalysisRunStatus,
+			createdAt: String(r.created_at),
+			completedAt: r.completed_at === null ? null : String(r.completed_at),
+		};
+		const owner = {
+			requestedByUserId: r.requested_by_user_id === null ? null : String(r.requested_by_user_id),
+			requestedByKeyId: r.requested_by_key_id === null ? null : String(r.requested_by_key_id),
+		};
+		const mine = mineOf(viewer, owner);
+		const hidden = r.hidden === true || r.hidden === 1 || r.hidden === "1" || r.hidden === "t";
+		const named = sessionsOfRun.get(base.id) ?? [];
+		if (r.purged_at !== null) {
+			return {
+				kind: "tombstone",
+				...base,
+				mine,
+				state: "purged",
+				purgedReason: (r.purged_reason as AnalysisPurgeReason | null) ?? null,
+			};
+		}
+		if (hidden || !mayReadAll(viewer, named, owners)) {
+			return { kind: "tombstone", ...base, mine, state: "hidden", purgedReason: null };
+		}
+		return {
+			kind: "run",
+			...base,
+			requestedByUserId: owner.requestedByUserId,
+			mine,
+			timeFrom: String(r.time_from),
+			timeTo: String(r.time_to),
+			errorCode: r.last_error_code === null ? null : String(r.last_error_code),
+			sessionCount: named.length,
+		};
+	});
+}
+
+// Re-exported for the executor and routes that name the column helpers.
+export { desc, isNotNull, or };
