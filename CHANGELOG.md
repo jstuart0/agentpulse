@@ -7,6 +7,14 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Upgrade the server before supervisors, as always. One database migration (numbered 0023 on the campaign branch, renumbered at merge): four new tables (`analysis_consents`, `ai_analysis_runs`, `ai_analysis_run_sessions`, `ai_analysis_quota`) and one trigger on `sessions` that drops a session's analysis consent when its owner changes.
+
+### Added
+
+- **Analysis reports (Labs `analysisReports`, default off).** Pick up to 8 consented sessions and a time range of at most 31 days, and AgentPulse writes one report of what was done, what was checked, what is unfinished and which decisions were made, with each statement checked against the recorded events. Each session needs consent from its owner (an admin for an unowned session) given by a signed-in person; any owner change drops it. A report is readable by the signed-in person who asked for it and, in team mode, by an admin; API keys and MCP get metadata only (`list_analysis_runs`, `get_analysis_run`). Reports are removed when consent is withdrawn or a session is deleted, and after 90 days (or the event-retention window when that is shorter). Based on work by ChenLiangzai97 in their fork.
+
 ## [0.13.0] — 2026-12-19
 
 ### Upgrade notes
