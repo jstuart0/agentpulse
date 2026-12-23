@@ -12,6 +12,21 @@ import type { AgentType, LaunchableAgentType, SemanticStatus, SessionStatus } fr
 export const CODEX_FOLLOW_UP_PROMPTS = "codex_follow_up_prompts";
 
 /**
+ * Host features that say what the supervisor's Codex rollout observer reports (AGEN-163, D18). A host
+ * advertises exactly one of the three, fixed at the supervisor's start, plus `codex_native_hooks_seen` when
+ * Codex's own hooks were found on the machine (they are a separate channel and report full content).
+ */
+export const CODEX_OBSERVER_FULL = "codex_observer_full";
+export const CODEX_OBSERVER_STRUCTURAL = "codex_observer_structural";
+export const CODEX_OBSERVER_OFF = "codex_observer_off";
+export const CODEX_NATIVE_HOOKS_SEEN = "codex_native_hooks_seen";
+export const CODEX_OBSERVER_FEATURES = [
+	CODEX_OBSERVER_FULL,
+	CODEX_OBSERVER_STRUCTURAL,
+	CODEX_OBSERVER_OFF,
+] as const;
+
+/**
  * A supervisor feature: this process can stop a launched Claude session (AGEN-110): SIGTERM then SIGKILL to
  * its child and the tool processes under it. The server withholds a Claude stop from a host without it, so
  * the old behaviour (an old host calling the Codex stop for a Claude session) is never queued.

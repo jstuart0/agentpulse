@@ -3839,7 +3839,15 @@ elif [[ "$AGENT_TYPE" == "codex_cli" ]]; then
 
   # D12 (r6, Phase 0 fact 5): Codex 0.145 loads hooks only from
   # $CODEX_HOME/hooks.json — a project-level .codex/hooks.json is never read.
-  CODEX_DIR="${CODEX_HOME:-$HOME/.codex}"
+  # D16: CODEX_HOME counts only when it is an absolute path; a relative one meant a different directory
+  # for every tool that read it.
+  case "${CODEX_HOME:-}" in
+    /*) CODEX_DIR="$CODEX_HOME" ;;
+    *)
+      CODEX_DIR="$HOME/.codex"
+      if [ -n "${CODEX_HOME:-}" ]; then echo "CODEX_HOME is not an absolute path; using ~/.codex" >&2; fi
+      ;;
+  esac
   HOOKS_FILE="$CODEX_DIR/hooks.json"
   mkdir -p "$CODEX_DIR"
 

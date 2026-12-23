@@ -79,4 +79,31 @@ describe("finding calls over their ceiling", () => {
 			[],
 		);
 	});
+
+	test("the shared trust check: a fourth argument and a third argument to the signature are reported", () => {
+		const three = 'readTrustedAgentpulseFile(home, ".agentpulse/x", wording);';
+		expect(findCallOffences("src/x.ts", three)).toEqual([]);
+		const five = 'readTrustedAgentpulseFile(home, ".agentpulse/x", wording, provider, extra);';
+		expect(findCallOffences("src/x.ts", five)).toEqual([
+			"src/x.ts:1: readTrustedAgentpulseFile() called with 5 arguments (max 3 outside a test file)",
+		]);
+		expect(findCallOffences("src/x.ts", "trustedFileSignature(home, path, fs);")).toHaveLength(1);
+		expect(findCallOffences("src/x.ts", "trustedFileSignature(home, path);")).toEqual([]);
+	});
+
+	test("a planted fourth argument is reported in an ordinary file", () => {
+		expect(findCallOffences("src/x.ts", "readTrustedAgentpulseFile(home, p, w, fs);")).toEqual([
+			"src/x.ts:1: readTrustedAgentpulseFile() called with 4 arguments (max 3 outside a test file)",
+		]);
+	});
+
+	test("the same call inside a copy of the relay's generated block is ignored, and outside it is not", () => {
+		const block =
+			"// >>> exclude-rules: x\nreadTrustedAgentpulseFile(home, p, w, fs);\n// <<< exclude-rules";
+		expect(findCallOffences("scripts/relay.ts", `${block}\n`)).toEqual([]);
+		const after = `${block}\nreadTrustedAgentpulseFile(home, p, w, fs);\n`;
+		expect(findCallOffences("scripts/relay.ts", after)).toEqual([
+			"scripts/relay.ts:4: readTrustedAgentpulseFile() called with 4 arguments (max 3 outside a test file)",
+		]);
+	});
 });

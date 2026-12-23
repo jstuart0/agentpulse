@@ -1,11 +1,13 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { requireAuth } from "../auth/middleware.js";
+import type { AuthUser } from "../auth/middleware.js";
 import { OwnerDisabledError, OwnerNotFoundError } from "../auth/owner-state.js";
 import {
 	getRequestActor,
 	getRequestMode,
 	requireOperatorScope,
+	resolveEffectiveRole,
 } from "../auth/route-scope-policy.js";
 import { config } from "../config.js";
 import { logAdminAction } from "../services/audit-log.js";
@@ -21,6 +23,7 @@ import {
 	setMode,
 } from "../services/instance-mode.js";
 import { claimUnassignedSessions } from "../services/session-owner-admin.js";
+import { getTranscriptSyncStatus } from "../services/transcript-sync.js";
 
 const instanceRouter = new Hono();
 instanceRouter.use("*", requireAuth());
@@ -30,11 +33,19 @@ instanceRouter.use("*", requireOperatorScope());
 
 // GET /api/v1/instance - the mode, whether the env fixes it, and what still
 // needs an admin's attention.
-instanceRouter.get("/instance", async (c) => {
+instanceRouter.get("/instance", async (c: Context) => {
+	const mode = await getRequestMode(c);
+	const authUser = c.get("authUser") as AuthUser | undefined;
+	// L1: the server's home path is for an effective admin; a team-mode member never sees it.
+	const isAdmin =
+		config.disableAuth ||
+		(authUser !== undefined && (await resolveEffectiveRole(authUser, mode)) === "admin");
 	return c.json({
-		mode: await getRequestMode(c),
+		mode,
 		modeLockedByEnv: config.modeEnv !== null,
 		counts: await getInstanceCounts(),
+		// AGEN-163: whether the server reads transcript files, and why not. Never on /health.
+		transcriptSync: getTranscriptSyncStatus({ manage: isAdmin }),
 	});
 });
 

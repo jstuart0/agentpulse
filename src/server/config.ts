@@ -13,6 +13,22 @@ function clampedEnvNumber(name: string, fallback: number, min: number, max: numb
 /** Longest time one LLM call may be given; the clamp and `llmFetch` share it. */
 export const MAX_LLM_CALL_TIMEOUT_SECONDS = 1800;
 
+export type TranscriptSyncSetting = "auto" | "on" | "off";
+
+/** D2: values are trimmed and case-insensitive; anything else means off, and is reported. */
+export function parseTranscriptSyncSetting(raw: string | undefined): {
+	setting: TranscriptSyncSetting;
+	invalidValue: string | null;
+} {
+	const value = (raw ?? "").trim().toLowerCase();
+	if (value === "" || value === "auto") return { setting: "auto", invalidValue: null };
+	if (["on", "true", "1", "yes"].includes(value)) return { setting: "on", invalidValue: null };
+	if (["off", "false", "0"].includes(value)) return { setting: "off", invalidValue: null };
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: stripping control characters is the point
+	const cleaned = (raw ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").slice(0, 64);
+	return { setting: "off", invalidValue: cleaned };
+}
+
 export const config = {
 	port: Number(process.env.PORT || 3000),
 	host: process.env.HOST || "127.0.0.1",
@@ -30,6 +46,19 @@ export const config = {
 	insecureCookies: process.env.AGENTPULSE_INSECURE_COOKIES === "true",
 	dataDir: process.env.DATA_DIR || "./data",
 	sqlitePathOverride: process.env.SQLITE_PATH || "",
+
+	/**
+	 * AGEN-163: whether the server reads agents' transcript files (assistant replies). `auto` (also unset or
+	 * empty) is on in solo mode and off in team mode; `on` and `off` are what they say. Anything unrecognised is
+	 * `off`, with the offending value (cleaned, at most 64 characters) in `transcriptSyncInvalidValue` for one
+	 * boot warning. Read from the environment on each access, like the mode, so a test can set it.
+	 */
+	get transcriptSync(): TranscriptSyncSetting {
+		return parseTranscriptSyncSetting(process.env.AGENTPULSE_TRANSCRIPT_SYNC).setting;
+	},
+	get transcriptSyncInvalidValue(): string | null {
+		return parseTranscriptSyncSetting(process.env.AGENTPULSE_TRANSCRIPT_SYNC).invalidValue;
+	},
 
 	/**
 	 * AGEN-24: how often the event-retention pass ticks. The pass itself is

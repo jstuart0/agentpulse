@@ -283,7 +283,15 @@ async function persistEventsOn(
 export async function insertNormalizedEvents(
 	sessionId: string,
 	normalizedEvents: NormalizedEvent[] | StorableEvents,
-	options: { sender?: string } = {},
+	options: {
+		sender?: string;
+		/**
+		 * Runs on the same transaction as the rows, before the commit (a transcript cursor that must
+		 * move with the rows it covers). A throw rolls the rows back. Not run when nothing is inserted
+		 * (an empty batch): the caller handles that case itself.
+		 */
+		afterRows?: (tx: DbHandle) => Promise<void>;
+	} = {},
 ): Promise<SessionEvent[]> {
 	if (normalizedEvents.length === 0) return [];
 
@@ -292,14 +300,22 @@ export async function insertNormalizedEvents(
 	const incoming = isStorableEvents(normalizedEvents)
 		? normalizedEvents
 		: await redactEventsForStorage(options.sender ?? `session:${sessionId}`, normalizedEvents);
-	const plan = planEventInsert({
-		policy: { kind: "content_window" },
-		recent: await loadRecentRows(sessionId),
-		incoming,
-		nowIso: new Date().toISOString(),
-	});
-
-	return persistEvents(sessionId, plan);
+	const plan = async (tx?: DbHandle) =>
+		planEventInsert({
+			policy: { kind: "content_window" },
+			recent: await loadRecentRows(sessionId, tx),
+			incoming,
+			nowIso: new Date().toISOString(),
+		});
+	const afterRows = options.afterRows;
+	if (afterRows) {
+		return withTransaction(async (tx) => {
+			const stored = await persistEvents(sessionId, await plan(tx), tx);
+			await afterRows(tx);
+			return stored;
+		});
+	}
+	return persistEvents(sessionId, await plan());
 }
 
 /**

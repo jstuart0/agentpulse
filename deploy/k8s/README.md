@@ -1280,6 +1280,22 @@ re-run the installers on each machine.
 5. OpenCode 1.x's plugin-SDK wait (about 70 s offline at each start) is what the installers' gate avoids; re-measure it
    (`--measure --only g9b`) when 1.x changes how it fetches the SDK.
 
+## Upgrading to migration 0024 (SQLite and Postgres): transcript sync cursors
+
+Migration `0024_transcript_cursors` (AGEN-163) adds the table `transcript_cursors`: where the server's transcript sync
+stands for each session (`ON DELETE CASCADE` to `sessions`). It is a new table with no data movement, so it is quick on
+both dialects. Upgrade the server first. On Postgres the foreign key to `sessions` briefly takes `SHARE ROW EXCLUSIVE`
+on `sessions` while it is added; on an empty new table that is momentary, but it does wait for open writes to
+`sessions` to finish.
+
+- **Behaviour change.** `AGENTPULSE_TRANSCRIPT_SYNC` defaults to `auto`: the sync runs in solo mode and not in team
+  mode. Set `on` to keep reading transcripts in team mode, `off` to stop everywhere. Settings and `GET /instance` show
+  what it is doing.
+- **In a pod the sync sees only the pod's own home.** It reads `~/.claude`, `~/.codex` and `~/.agentpulse/exclude`
+  there; a mounted transcript directory without the exclude file mounted beside it reports `rules_home_mismatch`.
+- **Rollback.** Rolling the server back below `0024` leaves the table in place and unused; drop it by hand with
+  `DROP TABLE transcript_cursors;`.
+
 ## Upgrading to migration 0022 (SQLite and Postgres): owner-only tool detail for continued sessions
 
 Migration `0022_fork_tool_calls` adds the table `fork_tool_calls` (AGEN-123): what each tool call of a continued
@@ -1354,8 +1370,8 @@ into a half-applied migration or when the ledger claims more than the schema sho
 
 1. Stop the server. Back up the database file with its `-wal` and `-shm` files.
 2. Upgrade to this release (0.11.0 or later) and start it once with the flag unset. Check the log for
-   `verified through 0022_fork_tool_calls`.
-3. Set `AGENTPULSE_LEGACY_INIT=false` and restart. The ledger line should read `verified through 0022_fork_tool_calls; recorded 0`.
+   `verified through 0024_transcript_cursors`.
+3. Set `AGENTPULSE_LEGACY_INIT=false` and restart. The ledger line should read `verified through 0024_transcript_cursors; recorded 0`.
 4. To go back on the same release, unset the flag. To go back to an older release, restore the backup.
 
 **Forced mode always checks the schema.** The legacy path skips the check when the ledger already sits at the

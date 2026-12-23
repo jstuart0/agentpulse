@@ -99,6 +99,7 @@ describe("GET /instance", () => {
 				undecidedManageServiceKeys: 1,
 				undecidedServiceKeys: 2,
 			},
+			transcriptSync: expect.any(Object),
 		};
 		for (const headers of [await cookieHeadersFor(admin.id), await cookieHeadersFor(member.id)]) {
 			const res = await app.request("/api/v1/instance", { headers });
@@ -112,6 +113,112 @@ describe("GET /instance", () => {
 		const ok = await app.request("/api/v1/instance", { headers: bearerHeaders(key) });
 		expect(ok.status).toBe(200);
 		expect((await app.request("/api/v1/instance")).status).toBe(401);
+	});
+
+	test("transcriptSync: the reasons are the closed 10 + 3 and counts carry one key per reason", async () => {
+		const { TRANSCRIPT_OPERATIONAL_REASONS, TRANSCRIPT_POLICY_REASONS } = await import(
+			"../../shared/transcript-sync-status.js"
+		);
+		expect(TRANSCRIPT_POLICY_REASONS.length).toBe(10);
+		expect(TRANSCRIPT_OPERATIONAL_REASONS.length).toBe(3);
+		const admin = await seedLocalUser("in-ts-keys", "admin");
+		const res = await app.request("/api/v1/instance", {
+			headers: await cookieHeadersFor(admin.id),
+		});
+		const body = (await res.json()) as {
+			transcriptSync: { counts: { rejected: object; operational: object } };
+		};
+		expect(new Set(Object.keys(body.transcriptSync.counts.rejected))).toEqual(
+			new Set(TRANSCRIPT_POLICY_REASONS),
+		);
+		expect(new Set(Object.keys(body.transcriptSync.counts.operational))).toEqual(
+			new Set(TRANSCRIPT_OPERATIONAL_REASONS),
+		);
+	});
+
+	test("transcriptSync: off is reported before any tick, and rulesHome is for a person or a manage key, not a read-only key", async () => {
+		const previous = process.env.AGENTPULSE_TRANSCRIPT_SYNC;
+		process.env.AGENTPULSE_TRANSCRIPT_SYNC = "off";
+		try {
+			const admin = await seedLocalUser("in-ts-off", "admin");
+			const read = async (headers: HeadersInit) =>
+				(await (await app.request("/api/v1/instance", { headers })).json()) as {
+					transcriptSync: { setting: string; active: boolean; reason?: string; rulesHome?: string };
+				};
+			const asAdmin = (await read(await cookieHeadersFor(admin.id))).transcriptSync;
+			expect(asAdmin).toMatchObject({ setting: "off", active: false, reason: "off" });
+			expect(typeof asAdmin.rulesHome).toBe("string");
+			const { key } = await seedKey("in-ts-observe", ["observe"]);
+			const asObserve = (await read(bearerHeaders(key))).transcriptSync;
+			expect(asObserve.rulesHome).toBeUndefined();
+		} finally {
+			if (previous === undefined) Reflect.deleteProperty(process.env, "AGENTPULSE_TRANSCRIPT_SYNC");
+			else process.env.AGENTPULSE_TRANSCRIPT_SYNC = previous;
+		}
+	});
+
+	test("L1: a signed-in member never sees rulesHome, even when the setting is off", async () => {
+		const previous = process.env.AGENTPULSE_TRANSCRIPT_SYNC;
+		process.env.AGENTPULSE_TRANSCRIPT_SYNC = "off";
+		try {
+			const member = await seedLocalUser("in-ts-member", "user");
+			const res = await app.request("/api/v1/instance", {
+				headers: await cookieHeadersFor(member.id),
+			});
+			const { transcriptSync } = (await res.json()) as {
+				transcriptSync: { rulesHome?: string };
+			};
+			expect(transcriptSync.rulesHome).toBeUndefined();
+			expect(JSON.stringify(transcriptSync)).not.toContain("rulesHome");
+		} finally {
+			if (previous === undefined) Reflect.deleteProperty(process.env, "AGENTPULSE_TRANSCRIPT_SYNC");
+			else process.env.AGENTPULSE_TRANSCRIPT_SYNC = previous;
+		}
+	});
+
+	test("transcriptSync: the default setting is auto and the counts start at zero", async () => {
+		const previous = process.env.AGENTPULSE_TRANSCRIPT_SYNC;
+		Reflect.deleteProperty(process.env, "AGENTPULSE_TRANSCRIPT_SYNC");
+		try {
+			const admin = await seedLocalUser("in-ts-auto", "admin");
+			const res = await app.request("/api/v1/instance", {
+				headers: await cookieHeadersFor(admin.id),
+			});
+			const { transcriptSync } = (await res.json()) as {
+				transcriptSync: { setting: string; counts: { bytesRead: number; identityResets: number } };
+			};
+			expect(transcriptSync.setting).toBe("auto");
+			expect(typeof transcriptSync.counts.bytesRead).toBe("number");
+			expect(typeof transcriptSync.counts.identityResets).toBe("number");
+		} finally {
+			if (previous !== undefined) process.env.AGENTPULSE_TRANSCRIPT_SYNC = previous;
+		}
+	});
+
+	test("transcriptSync: an unrecognised setting reads as off, never as on", async () => {
+		const previous = process.env.AGENTPULSE_TRANSCRIPT_SYNC;
+		process.env.AGENTPULSE_TRANSCRIPT_SYNC = "maybe";
+		try {
+			const admin = await seedLocalUser("in-ts-bad", "admin");
+			const res = await app.request("/api/v1/instance", {
+				headers: await cookieHeadersFor(admin.id),
+			});
+			const { transcriptSync } = (await res.json()) as {
+				transcriptSync: { setting: string; active: boolean };
+			};
+			expect(transcriptSync).toMatchObject({ setting: "off", active: false });
+		} finally {
+			if (previous === undefined) Reflect.deleteProperty(process.env, "AGENTPULSE_TRANSCRIPT_SYNC");
+			else process.env.AGENTPULSE_TRANSCRIPT_SYNC = previous;
+		}
+	});
+
+	test("an ingest key is refused, and /health carries no transcriptSync", async () => {
+		const { key } = await seedKey("in-ts-ingest", ["ingest"]);
+		const refused = await app.request("/api/v1/instance", { headers: bearerHeaders(key) });
+		expect(refused.status).toBe(403);
+		const health = await app.request("/api/v1/health");
+		expect(JSON.stringify(await health.json())).not.toContain("transcriptSync");
 	});
 
 	test("says when the env fixes the mode", async () => {

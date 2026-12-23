@@ -129,6 +129,12 @@ describe("sqlite migration ledger: the legacy-built database, changed", () => {
 			forced: "gap",
 		},
 		{
+			name: "the last entry's table dropped (0024)",
+			sql: "DROP TABLE transcript_cursors",
+			through: "0023_auth_session_cookie_secure",
+			forced: "none",
+		},
+		{
 			name: "a column re-added with another type (0009)",
 			sql: "ALTER TABLE sessions DROP COLUMN reported_host; ALTER TABLE sessions ADD COLUMN reported_host INTEGER",
 			through: "0008_supervisor_exclude_rules_state",

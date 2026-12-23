@@ -43,6 +43,7 @@ export const codexApprovals = active.codexApprovals as typeof sqliteSchema.codex
 export const codexApprovalAudit =
 	active.codexApprovalAudit as typeof sqliteSchema.codexApprovalAudit;
 export const forkToolCalls = active.forkToolCalls as typeof sqliteSchema.forkToolCalls;
+export const transcriptCursors = active.transcriptCursors as typeof sqliteSchema.transcriptCursors;
 // biome-ignore format: dialect-resolved re-exports keep one line each
 export const users = active.users as typeof sqliteSchema.users;
 // biome-ignore format: dialect-resolved re-exports keep one line each
