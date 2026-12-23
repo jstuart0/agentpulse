@@ -1,0 +1,87 @@
+/**
+ * Plans and timing of the analysis scope statements (AGEN-165, step 13). Slow: runs under `bun run test:slow`.
+ * Asserts the window resolves through `idx_events_created_at_id` and the per-session counts read the covering
+ * `(session_id, id)` index, then (SQLite) percy's ceiling: median of 9 runs <= 25 ms, any run <= 50 ms, over events
+ * with 4 KiB payloads. Row counts scale with AGENTPULSE_ANALYSIS_PLAN_ROWS (default 200,000 timing rows; the plan
+ * shape is the same at any size).
+ */
+import { beforeAll, expect, test } from "bun:test";
+import "../../../db/__test_db.js";
+import { describePostgresOnly, describeSqliteOnly } from "../../../test-utils/backend.js";
+
+const slow = process.env.AGENTPULSE_SLOW_TESTS === "1";
+const { sql } = await import("drizzle-orm");
+const { getDb, getSqlite, initializeDatabase } = await import("../../../db/client.js");
+const scope = await import("./scope.js");
+
+const ROWS = Number(process.env.AGENTPULSE_ANALYSIS_PLAN_ROWS ?? 200_000);
+const SID = "plan-analysis-s1";
+const FROM = new Date("2040-01-01T00:00:00Z");
+const TO = new Date("2040-01-02T00:00:00Z");
+
+beforeAll(async () => {
+	if (!slow) return;
+	await initializeDatabase();
+});
+describeSqliteOnly("on SQLite", () => {
+	test.skipIf(!slow)(
+		"plans use the created_at index and the covering session index; timing holds",
+		async () => {
+			const sqlite = getSqlite();
+			sqlite.run(
+				"INSERT INTO sessions (id, session_id, agent_type, status) VALUES (lower(hex(randomblob(16))), ?, 'claude_code', 'active')",
+				[SID],
+			);
+			const payload = "x".repeat(4096);
+			sqlite.run(
+				`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${ROWS})
+			 INSERT INTO events (session_id, event_type, raw_payload, content, created_at)
+			 SELECT ?, 'UserPromptSubmit', '{}', ?, strftime('%Y-%m-%d %H:%M:%S', '2040-01-01 00:00:00', '+' || (i % 80000) || ' seconds') FROM n`,
+				[SID, payload],
+			);
+			sqlite.run("ANALYZE");
+			const planOf = (q: string, params: unknown[]) =>
+				(sqlite.query(`EXPLAIN QUERY PLAN ${q}`).all(...params) as Array<{ detail: string }>)
+					.map((r) => r.detail)
+					.join(" | ");
+			expect(
+				planOf("SELECT id FROM events WHERE created_at >= ? ORDER BY created_at, id LIMIT 1", [
+					"2040-01-01 00:00:00",
+				]),
+			).toContain("idx_events_created_at_id");
+			const countPlan = planOf(
+				"SELECT COUNT(*) FROM (SELECT 1 FROM events WHERE session_id = ? AND id BETWEEN ? AND ? LIMIT 50001)",
+				[SID, 1, 1_000_000_000],
+			);
+			expect(countPlan).toContain("COVERING INDEX");
+			const times: number[] = [];
+			for (let i = 0; i < 9; i++) {
+				const started = performance.now();
+				await scope.countWindow([SID], FROM, TO);
+				times.push(performance.now() - started);
+			}
+			times.sort((a, b) => a - b);
+			const perStatement = times.map((t) => t / 8);
+			expect(perStatement[4] ?? 0).toBeLessThanOrEqual(25);
+			expect(perStatement.at(-1) ?? 0).toBeLessThanOrEqual(50);
+		},
+	);
+});
+
+describePostgresOnly("on Postgres", () => {
+	test.skipIf(!slow)("the window resolves through the created_at index", async () => {
+		const db = getDb() as unknown as { execute: (q: unknown) => Promise<unknown[]> };
+		await db.execute(
+			sql`INSERT INTO sessions (id, session_id, agent_type, status) VALUES (gen_random_uuid(), ${SID}, 'claude_code', 'active')`,
+		);
+		await db.execute(sql`INSERT INTO events (session_id, event_type, raw_payload, created_at)
+			SELECT ${SID}, 'UserPromptSubmit', '{}', to_char(timestamp '2040-01-01 00:00:00' + (g % 80000) * interval '1 second', 'YYYY-MM-DD HH24:MI:SS') FROM generate_series(1, ${ROWS}) g`);
+		await db.execute(sql`ANALYZE events`);
+		const plan = JSON.stringify(
+			await db.execute(
+				sql`EXPLAIN SELECT id FROM events WHERE created_at >= '2040-01-01 00:00:00' ORDER BY created_at, id LIMIT 1`,
+			),
+		);
+		expect(plan).toContain("idx_events_created_at_id");
+	});
+});

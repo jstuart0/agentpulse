@@ -467,7 +467,11 @@ describe("display only: the reported host decides nothing", () => {
 		// session-tracker answers the list and the counts; index.ts only hands the
 		// stamp to the socket broadcaster (a view of the same name). Neither is an
 		// access, ownership, routing or attribution decision.
-		expect(importers.sort()).toEqual(["index.ts", "services/session-tracker.ts"]);
+		expect(importers.sort()).toEqual([
+			"index.ts",
+			"services/ai/analysis/scope.ts",
+			"services/session-tracker.ts",
+		]);
 	});
 
 	describe("the machine, by every name an access check could reach it through", () => {
@@ -499,6 +503,11 @@ describe("display only: the reported host decides nothing", () => {
 			"services/push/types.ts",
 			"services/push/push-payload.ts",
 			"services/push/hpke-seal.ts",
+			// The analysis preview shows each session's machine as a display label; nothing decides on it.
+			"services/ai/analysis/scope.ts",
+			"services/ai/analysis/prompt.ts", // the session header line the model reads
+			"services/ai/analysis/runs-store.ts", // the stored scope and the views that return it
+			"services/ai/analysis/runs-fixture.ts", // test support: builds a scope
 		]);
 		const readers = (files: Record<string, string>) =>
 			Object.entries(files)
