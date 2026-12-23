@@ -146,10 +146,7 @@
 			"compositePrimaryKeys": {
 				"ai_daily_spend_user_id_date_pk": {
 					"name": "ai_daily_spend_user_id_date_pk",
-					"columns": [
-						"user_id",
-						"date"
-					]
+					"columns": ["user_id", "date"]
 				}
 			},
 			"uniqueConstraints": {},
@@ -462,12 +459,8 @@
 					"name": "ai_hitl_deliveries_session_id_sessions_session_id_fk",
 					"tableFrom": "ai_hitl_deliveries",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -620,12 +613,8 @@
 					"name": "ai_hitl_requests_session_id_sessions_session_id_fk",
 					"tableFrom": "ai_hitl_requests",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -956,12 +945,8 @@
 					"name": "ai_session_summaries_session_id_sessions_session_id_fk",
 					"tableFrom": "ai_session_summaries",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -1161,12 +1146,8 @@
 					"name": "ai_watcher_reports_session_id_sessions_session_id_fk",
 					"tableFrom": "ai_watcher_reports",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -1341,12 +1322,8 @@
 					"name": "ai_watcher_runs_session_id_sessions_session_id_fk",
 					"tableFrom": "ai_watcher_runs",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -1448,9 +1425,7 @@
 				"api_keys_key_hash_unique": {
 					"name": "api_keys_key_hash_unique",
 					"nullsNotDistinct": false,
-					"columns": [
-						"key_hash"
-					]
+					"columns": ["key_hash"]
 				}
 			},
 			"policies": {},
@@ -2173,12 +2148,8 @@
 					"name": "codex_approvals_session_id_sessions_session_id_fk",
 					"tableFrom": "codex_approvals",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -2303,12 +2274,8 @@
 					"name": "control_actions_session_id_sessions_session_id_fk",
 					"tableFrom": "control_actions",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -2498,12 +2465,8 @@
 					"name": "events_session_id_sessions_session_id_fk",
 					"tableFrom": "events",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -2665,12 +2628,8 @@
 					"name": "fork_tool_calls_session_id_sessions_session_id_fk",
 					"tableFrom": "fork_tool_calls",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -2940,16 +2899,12 @@
 				"launch_requests_launch_correlation_id_unique": {
 					"name": "launch_requests_launch_correlation_id_unique",
 					"nullsNotDistinct": false,
-					"columns": [
-						"launch_correlation_id"
-					]
+					"columns": ["launch_correlation_id"]
 				},
 				"launch_requests_idempotency_key_unique": {
 					"name": "launch_requests_idempotency_key_unique",
 					"nullsNotDistinct": false,
-					"columns": [
-						"idempotency_key"
-					]
+					"columns": ["idempotency_key"]
 				}
 			},
 			"policies": {},
@@ -3122,12 +3077,8 @@
 					"name": "managed_delivery_receipts_session_id_sessions_session_id_fk",
 					"tableFrom": "managed_delivery_receipts",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -3273,12 +3224,8 @@
 					"name": "managed_sessions_session_id_sessions_session_id_fk",
 					"tableFrom": "managed_sessions",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -3380,12 +3327,8 @@
 					"name": "mobile_device_activities_device_id_mobile_devices_id_fk",
 					"tableFrom": "mobile_device_activities",
 					"tableTo": "mobile_devices",
-					"columnsFrom": [
-						"device_id"
-					],
-					"columnsTo": [
-						"id"
-					],
+					"columnsFrom": ["device_id"],
+					"columnsTo": ["id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				},
@@ -3393,12 +3336,8 @@
 					"name": "mobile_device_activities_session_id_sessions_session_id_fk",
 					"tableFrom": "mobile_device_activities",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -3765,9 +3704,7 @@
 				"pairing_codes_code_hash_unique": {
 					"name": "pairing_codes_code_hash_unique",
 					"nullsNotDistinct": false,
-					"columns": [
-						"code_hash"
-					]
+					"columns": ["code_hash"]
 				}
 			},
 			"policies": {},
@@ -4028,9 +3965,7 @@
 				"projects_name_unique": {
 					"name": "projects_name_unique",
 					"nullsNotDistinct": false,
-					"columns": [
-						"name"
-					]
+					"columns": ["name"]
 				}
 			},
 			"policies": {},
@@ -4462,9 +4397,7 @@
 				"sessions_session_id_unique": {
 					"name": "sessions_session_id_unique",
 					"nullsNotDistinct": false,
-					"columns": [
-						"session_id"
-					]
+					"columns": ["session_id"]
 				}
 			},
 			"policies": {},
@@ -4571,16 +4504,12 @@
 				"supervisor_credentials_supervisor_id_unique": {
 					"name": "supervisor_credentials_supervisor_id_unique",
 					"nullsNotDistinct": false,
-					"columns": [
-						"supervisor_id"
-					]
+					"columns": ["supervisor_id"]
 				},
 				"supervisor_credentials_token_hash_unique": {
 					"name": "supervisor_credentials_token_hash_unique",
 					"nullsNotDistinct": false,
-					"columns": [
-						"token_hash"
-					]
+					"columns": ["token_hash"]
 				}
 			},
 			"policies": {},
@@ -4667,9 +4596,7 @@
 				"supervisor_enrollment_tokens_token_hash_unique": {
 					"name": "supervisor_enrollment_tokens_token_hash_unique",
 					"nullsNotDistinct": false,
-					"columns": [
-						"token_hash"
-					]
+					"columns": ["token_hash"]
 				}
 			},
 			"policies": {},
@@ -4930,9 +4857,7 @@
 				"users_username_unique": {
 					"name": "users_username_unique",
 					"nullsNotDistinct": false,
-					"columns": [
-						"username"
-					]
+					"columns": ["username"]
 				}
 			},
 			"policies": {},
@@ -5048,12 +4973,8 @@
 					"name": "watcher_configs_session_id_sessions_session_id_fk",
 					"tableFrom": "watcher_configs",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -5225,12 +5146,8 @@
 					"name": "watcher_proposals_session_id_sessions_session_id_fk",
 					"tableFrom": "watcher_proposals",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -5316,12 +5233,8 @@
 					"name": "transcript_cursors_session_id_sessions_session_id_fk",
 					"tableFrom": "transcript_cursors",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}

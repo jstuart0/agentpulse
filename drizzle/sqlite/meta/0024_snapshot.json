@@ -160,10 +160,7 @@
 			"foreignKeys": {},
 			"compositePrimaryKeys": {
 				"ai_daily_spend_user_id_date_pk": {
-					"columns": [
-						"user_id",
-						"date"
-					],
+					"columns": ["user_id", "date"],
 					"name": "ai_daily_spend_user_id_date_pk"
 				}
 			},
@@ -333,18 +330,12 @@
 			"indexes": {
 				"idx_ai_dispatch_audit_session_created": {
 					"name": "idx_ai_dispatch_audit_session_created",
-					"columns": [
-						"session_id",
-						"created_at"
-					],
+					"columns": ["session_id", "created_at"],
 					"isUnique": false
 				},
 				"idx_ai_dispatch_audit_outcome_created": {
 					"name": "idx_ai_dispatch_audit_outcome_created",
-					"columns": [
-						"outcome",
-						"created_at"
-					],
+					"columns": ["outcome", "created_at"],
 					"isUnique": false
 				}
 			},
@@ -445,16 +436,12 @@
 			"indexes": {
 				"ai_hitl_deliveries_proposal_unique": {
 					"name": "ai_hitl_deliveries_proposal_unique",
-					"columns": [
-						"proposal_id"
-					],
+					"columns": ["proposal_id"],
 					"isUnique": true
 				},
 				"idx_ai_hitl_deliveries_session": {
 					"name": "idx_ai_hitl_deliveries_session",
-					"columns": [
-						"session_id"
-					],
+					"columns": ["session_id"],
 					"isUnique": false
 				}
 			},
@@ -463,12 +450,8 @@
 					"name": "ai_hitl_deliveries_session_id_sessions_session_id_fk",
 					"tableFrom": "ai_hitl_deliveries",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -811,10 +794,7 @@
 			"indexes": {
 				"idx_qa_cache_session_question": {
 					"name": "idx_qa_cache_session_question",
-					"columns": [
-						"session_id",
-						"question_hash"
-					],
+					"columns": ["session_id", "question_hash"],
 					"isUnique": true
 				}
 			},
@@ -905,12 +885,8 @@
 					"name": "ai_session_summaries_session_id_sessions_session_id_fk",
 					"tableFrom": "ai_session_summaries",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -1065,25 +1041,17 @@
 			"indexes": {
 				"uq_ai_watcher_reports_session_turn": {
 					"name": "uq_ai_watcher_reports_session_turn",
-					"columns": [
-						"session_id",
-						"turn_key"
-					],
+					"columns": ["session_id", "turn_key"],
 					"isUnique": true
 				},
 				"idx_ai_watcher_reports_session_created": {
 					"name": "idx_ai_watcher_reports_session_created",
-					"columns": [
-						"session_id",
-						"created_at"
-					],
+					"columns": ["session_id", "created_at"],
 					"isUnique": false
 				},
 				"idx_ai_watcher_reports_telegram_sent": {
 					"name": "idx_ai_watcher_reports_telegram_sent",
-					"columns": [
-						"telegram_sent_at"
-					],
+					"columns": ["telegram_sent_at"],
 					"isUnique": false
 				}
 			},
@@ -1092,12 +1060,8 @@
 					"name": "ai_watcher_reports_session_id_sessions_session_id_fk",
 					"tableFrom": "ai_watcher_reports",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -1222,25 +1186,17 @@
 			"indexes": {
 				"idx_ai_watcher_runs_status_lease": {
 					"name": "idx_ai_watcher_runs_status_lease",
-					"columns": [
-						"status",
-						"lease_expires_at"
-					],
+					"columns": ["status", "lease_expires_at"],
 					"isUnique": false
 				},
 				"idx_ai_watcher_runs_session_created": {
 					"name": "idx_ai_watcher_runs_session_created",
-					"columns": [
-						"session_id",
-						"\"created_at\" desc"
-					],
+					"columns": ["session_id", "\"created_at\" desc"],
 					"isUnique": false
 				},
 				"idx_ai_watcher_runs_open_per_session": {
 					"name": "idx_ai_watcher_runs_open_per_session",
-					"columns": [
-						"session_id"
-					],
+					"columns": ["session_id"],
 					"isUnique": true,
 					"where": "\"ai_watcher_runs\".\"status\" IN ('queued', 'claimed', 'running')"
 				}
@@ -1330,16 +1286,12 @@
 			"indexes": {
 				"api_keys_key_hash_unique": {
 					"name": "api_keys_key_hash_unique",
-					"columns": [
-						"key_hash"
-					],
+					"columns": ["key_hash"],
 					"isUnique": true
 				},
 				"idx_api_keys_owner": {
 					"name": "idx_api_keys_owner",
-					"columns": [
-						"owner_user_id"
-					],
+					"columns": ["owner_user_id"],
 					"isUnique": false
 				}
 			},
@@ -1495,19 +1447,13 @@
 			"indexes": {
 				"idx_ask_threads_owner_user": {
 					"name": "idx_ask_threads_owner_user",
-					"columns": [
-						"owner_user_id",
-						"\"updated_at\" desc"
-					],
+					"columns": ["owner_user_id", "\"updated_at\" desc"],
 					"isUnique": false,
 					"where": "\"ask_threads\".\"archived_at\" IS NULL"
 				},
 				"idx_ask_threads_owner_key": {
 					"name": "idx_ask_threads_owner_key",
-					"columns": [
-						"owner_key_id",
-						"\"updated_at\" desc"
-					],
+					"columns": ["owner_key_id", "\"updated_at\" desc"],
 					"isUnique": false,
 					"where": "\"ask_threads\".\"archived_at\" IS NULL AND \"ask_threads\".\"owner_user_id\" IS NULL"
 				}
@@ -1714,17 +1660,12 @@
 			"indexes": {
 				"idx_codex_approval_audit_approval": {
 					"name": "idx_codex_approval_audit_approval",
-					"columns": [
-						"approval_id"
-					],
+					"columns": ["approval_id"],
 					"isUnique": false
 				},
 				"idx_codex_approval_audit_session_created": {
 					"name": "idx_codex_approval_audit_session_created",
-					"columns": [
-						"session_id",
-						"created_at"
-					],
+					"columns": ["session_id", "created_at"],
 					"isUnique": false
 				}
 			},
@@ -1951,35 +1892,22 @@
 			"indexes": {
 				"uq_codex_approvals_session_epoch_rpc": {
 					"name": "uq_codex_approvals_session_epoch_rpc",
-					"columns": [
-						"session_id",
-						"runtime_epoch",
-						"rpc_id"
-					],
+					"columns": ["session_id", "runtime_epoch", "rpc_id"],
 					"isUnique": true
 				},
 				"idx_codex_approvals_session_status": {
 					"name": "idx_codex_approvals_session_status",
-					"columns": [
-						"session_id",
-						"status"
-					],
+					"columns": ["session_id", "status"],
 					"isUnique": false
 				},
 				"idx_codex_approvals_session_created": {
 					"name": "idx_codex_approvals_session_created",
-					"columns": [
-						"session_id",
-						"created_at"
-					],
+					"columns": ["session_id", "created_at"],
 					"isUnique": false
 				},
 				"idx_codex_approvals_status_expires": {
 					"name": "idx_codex_approvals_status_expires",
-					"columns": [
-						"status",
-						"expires_at"
-					],
+					"columns": ["status", "expires_at"],
 					"isUnique": false
 				}
 			},
@@ -1988,12 +1916,8 @@
 					"name": "codex_approvals_session_id_sessions_session_id_fk",
 					"tableFrom": "codex_approvals",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -2110,9 +2034,7 @@
 			"indexes": {
 				"idx_control_actions_session": {
 					"name": "idx_control_actions_session",
-					"columns": [
-						"session_id"
-					],
+					"columns": ["session_id"],
 					"isUnique": false
 				}
 			},
@@ -2164,11 +2086,7 @@
 			"indexes": {
 				"idx_event_embeddings_model_dim_event": {
 					"name": "idx_event_embeddings_model_dim_event",
-					"columns": [
-						"model",
-						"dim",
-						"event_id"
-					],
+					"columns": ["model", "dim", "event_id"],
 					"isUnique": false
 				}
 			},
@@ -2292,26 +2210,17 @@
 			"indexes": {
 				"idx_events_session_id_id": {
 					"name": "idx_events_session_id_id",
-					"columns": [
-						"session_id",
-						"id"
-					],
+					"columns": ["session_id", "id"],
 					"isUnique": false
 				},
 				"uq_events_session_dedup_key": {
 					"name": "uq_events_session_dedup_key",
-					"columns": [
-						"session_id",
-						"dedup_key"
-					],
+					"columns": ["session_id", "dedup_key"],
 					"isUnique": true
 				},
 				"idx_events_created_at_id": {
 					"name": "idx_events_created_at_id",
-					"columns": [
-						"created_at",
-						"id"
-					],
+					"columns": ["created_at", "id"],
 					"isUnique": false
 				}
 			},
@@ -2320,12 +2229,8 @@
 					"name": "events_session_id_sessions_session_id_fk",
 					"tableFrom": "events",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "no action",
 					"onUpdate": "no action"
 				}
@@ -2436,25 +2341,17 @@
 			"indexes": {
 				"uq_fork_tool_calls_session_tool_use": {
 					"name": "uq_fork_tool_calls_session_tool_use",
-					"columns": [
-						"session_id",
-						"tool_use_id"
-					],
+					"columns": ["session_id", "tool_use_id"],
 					"isUnique": true
 				},
 				"idx_fork_tool_calls_created_at": {
 					"name": "idx_fork_tool_calls_created_at",
-					"columns": [
-						"created_at"
-					],
+					"columns": ["created_at"],
 					"isUnique": false
 				},
 				"idx_fork_tool_calls_session_created": {
 					"name": "idx_fork_tool_calls_session_created",
-					"columns": [
-						"session_id",
-						"created_at"
-					],
+					"columns": ["session_id", "created_at"],
 					"isUnique": false
 				}
 			},
@@ -2463,12 +2360,8 @@
 					"name": "fork_tool_calls_session_id_sessions_session_id_fk",
 					"tableFrom": "fork_tool_calls",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -2752,23 +2645,17 @@
 			"indexes": {
 				"launch_requests_launch_correlation_id_unique": {
 					"name": "launch_requests_launch_correlation_id_unique",
-					"columns": [
-						"launch_correlation_id"
-					],
+					"columns": ["launch_correlation_id"],
 					"isUnique": true
 				},
 				"launch_requests_idempotency_key_unique": {
 					"name": "launch_requests_idempotency_key_unique",
-					"columns": [
-						"idempotency_key"
-					],
+					"columns": ["idempotency_key"],
 					"isUnique": true
 				},
 				"idx_launch_requests_created_at": {
 					"name": "idx_launch_requests_created_at",
-					"columns": [
-						"created_at"
-					],
+					"columns": ["created_at"],
 					"isUnique": false
 				}
 			},
@@ -2903,17 +2790,12 @@
 			"indexes": {
 				"uq_managed_delivery_receipts_session_key": {
 					"name": "uq_managed_delivery_receipts_session_key",
-					"columns": [
-						"session_id",
-						"receipt_key"
-					],
+					"columns": ["session_id", "receipt_key"],
 					"isUnique": true
 				},
 				"idx_managed_delivery_receipts_created_at": {
 					"name": "idx_managed_delivery_receipts_created_at",
-					"columns": [
-						"created_at"
-					],
+					"columns": ["created_at"],
 					"isUnique": false
 				}
 			},
@@ -2922,12 +2804,8 @@
 					"name": "managed_delivery_receipts_session_id_sessions_session_id_fk",
 					"tableFrom": "managed_delivery_receipts",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -3147,17 +3025,12 @@
 			"indexes": {
 				"mobile_device_activities_device_session_unique": {
 					"name": "mobile_device_activities_device_session_unique",
-					"columns": [
-						"device_id",
-						"session_id"
-					],
+					"columns": ["device_id", "session_id"],
 					"isUnique": true
 				},
 				"idx_mobile_device_activities_session": {
 					"name": "idx_mobile_device_activities_session",
-					"columns": [
-						"session_id"
-					],
+					"columns": ["session_id"],
 					"isUnique": false
 				}
 			},
@@ -3166,12 +3039,8 @@
 					"name": "mobile_device_activities_device_id_mobile_devices_id_fk",
 					"tableFrom": "mobile_device_activities",
 					"tableTo": "mobile_devices",
-					"columnsFrom": [
-						"device_id"
-					],
-					"columnsTo": [
-						"id"
-					],
+					"columnsFrom": ["device_id"],
+					"columnsTo": ["id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				},
@@ -3179,12 +3048,8 @@
 					"name": "mobile_device_activities_session_id_sessions_session_id_fk",
 					"tableFrom": "mobile_device_activities",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
@@ -3340,24 +3205,17 @@
 			"indexes": {
 				"mobile_devices_platform_relay_device_unique": {
 					"name": "mobile_devices_platform_relay_device_unique",
-					"columns": [
-						"platform",
-						"relay_device_id"
-					],
+					"columns": ["platform", "relay_device_id"],
 					"isUnique": true
 				},
 				"idx_mobile_devices_api_key": {
 					"name": "idx_mobile_devices_api_key",
-					"columns": [
-						"api_key_id"
-					],
+					"columns": ["api_key_id"],
 					"isUnique": false
 				},
 				"idx_mobile_devices_user": {
 					"name": "idx_mobile_devices_user",
-					"columns": [
-						"user_id"
-					],
+					"columns": ["user_id"],
 					"isUnique": false
 				}
 			},
@@ -3534,16 +3392,12 @@
 			"indexes": {
 				"pairing_codes_code_hash_unique": {
 					"name": "pairing_codes_code_hash_unique",
-					"columns": [
-						"code_hash"
-					],
+					"columns": ["code_hash"],
 					"isUnique": true
 				},
 				"idx_pairing_codes_redeemed_key": {
 					"name": "idx_pairing_codes_redeemed_key",
-					"columns": [
-						"redeemed_key_id"
-					],
+					"columns": ["redeemed_key_id"],
 					"isUnique": false
 				}
 			},
@@ -3588,10 +3442,7 @@
 			"indexes": {
 				"idx_alert_rule_fires_rule_session": {
 					"name": "idx_alert_rule_fires_rule_session",
-					"columns": [
-						"rule_id",
-						"session_id"
-					],
+					"columns": ["rule_id", "session_id"],
 					"isUnique": true
 				}
 			},
@@ -3793,9 +3644,7 @@
 			"indexes": {
 				"projects_name_unique": {
 					"name": "projects_name_unique",
-					"columns": [
-						"name"
-					],
+					"columns": ["name"],
 					"isUnique": true
 				}
 			},
@@ -4215,25 +4064,17 @@
 			"indexes": {
 				"sessions_session_id_unique": {
 					"name": "sessions_session_id_unique",
-					"columns": [
-						"session_id"
-					],
+					"columns": ["session_id"],
 					"isUnique": true
 				},
 				"idx_sessions_agent_type_last_activity": {
 					"name": "idx_sessions_agent_type_last_activity",
-					"columns": [
-						"agent_type",
-						"last_activity_at"
-					],
+					"columns": ["agent_type", "last_activity_at"],
 					"isUnique": false
 				},
 				"idx_sessions_owner_last_activity": {
 					"name": "idx_sessions_owner_last_activity",
-					"columns": [
-						"owner_user_id",
-						"last_activity_at"
-					],
+					"columns": ["owner_user_id", "last_activity_at"],
 					"isUnique": false
 				}
 			},
@@ -4346,16 +4187,12 @@
 			"indexes": {
 				"supervisor_credentials_supervisor_id_unique": {
 					"name": "supervisor_credentials_supervisor_id_unique",
-					"columns": [
-						"supervisor_id"
-					],
+					"columns": ["supervisor_id"],
 					"isUnique": true
 				},
 				"supervisor_credentials_token_hash_unique": {
 					"name": "supervisor_credentials_token_hash_unique",
-					"columns": [
-						"token_hash"
-					],
+					"columns": ["token_hash"],
 					"isUnique": true
 				}
 			},
@@ -4450,9 +4287,7 @@
 			"indexes": {
 				"supervisor_enrollment_tokens_token_hash_unique": {
 					"name": "supervisor_enrollment_tokens_token_hash_unique",
-					"columns": [
-						"token_hash"
-					],
+					"columns": ["token_hash"],
 					"isUnique": true
 				}
 			},
@@ -4717,17 +4552,12 @@
 			"indexes": {
 				"users_username_unique": {
 					"name": "users_username_unique",
-					"columns": [
-						"username"
-					],
+					"columns": ["username"],
 					"isUnique": true
 				},
 				"idx_users_provider_subject": {
 					"name": "idx_users_provider_subject",
-					"columns": [
-						"provider",
-						"subject"
-					],
+					"columns": ["provider", "subject"],
 					"isUnique": true
 				}
 			},
@@ -5013,10 +4843,7 @@
 			"indexes": {
 				"uq_watcher_proposals_session_turn": {
 					"name": "uq_watcher_proposals_session_turn",
-					"columns": [
-						"session_id",
-						"turn_key"
-					],
+					"columns": ["session_id", "turn_key"],
 					"isUnique": true,
 					"where": "\"watcher_proposals\".\"turn_key\" IS NOT NULL"
 				}
@@ -5110,12 +4937,8 @@
 					"name": "transcript_cursors_session_id_sessions_session_id_fk",
 					"tableFrom": "transcript_cursors",
 					"tableTo": "sessions",
-					"columnsFrom": [
-						"session_id"
-					],
-					"columnsTo": [
-						"session_id"
-					],
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				}
