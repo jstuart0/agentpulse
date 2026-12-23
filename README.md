@@ -999,6 +999,18 @@ When a Codex session that AgentPulse launched asks to run a command or change fi
 - **What hasn't been measured.** All of this was exercised against Codex 0.163.0 on macOS. Linux and Windows hosts, a Codex with its own `config.toml` approval settings, Codex's streamed patch updates (never seen in the recorded runs), answering from a phone (no phone client can answer yet; a phone gets the notification and sees the session waiting), and a screen reader (the card was driven in an emulated browser only) have not been tested, so don't rely on them.
 - **Using MCP.** `list_pending_approvals` and `decline_approval` are available to `manage` keys, deliberately without an accept. See [`docs/MCP.md`](docs/MCP.md).
 
+## Structural Codex observer
+
+The supervisor's Codex observer reads the rollout files Codex writes and posts what it finds to the server. In its default `full` mode that includes prompts and directories. With `AGENTPULSE_CODEX_OBSERVER=structural` it reports structure only, and only for threads you name:
+
+- **Enrollment.** List thread ids, one per line, in `~/.agentpulse/codex-observer-enroll` (mode `0600`, not a link, in a directory only you can write). An id is 8 to 80 letters, digits and hyphens. `#` starts a comment; blank lines, CRLF line ends, one leading BOM, no final newline and repeated ids are fine. At most 1,000 distinct ids and 64 KiB; anything else makes the whole file invalid, and an invalid or missing file enrolls nothing. The file is read again when it changes, and removing an id stops that thread from the next scan.
+- **What is sent.** The thread id, the event name, the turn id and tool-use id, the tool name (from a fixed list of Codex's own tools, else `other`) and, on session start, the model (from a fixed list of model families, else `other`). No prompt or reply text, no tool input or output, no directory, no transcript path.
+- **Exclusion wins.** A thread whose directory an exclude rule covers is not reported even when it is enrolled.
+- **Native hooks are separate.** If you also installed Codex's own hooks, they keep reporting full content; structural mode doesn't limit them. The supervisor logs one line when it sees both, and the Hosts page says so.
+- **What it turns off.** With no text and no directory the server can't summarise those sessions, run the watcher on them or read their transcripts.
+- **Limit.** The enrollment file is trusted the way the exclude file is: another process running as you can edit it (and the file's change time is part of what the supervisor checks, so a same-size edit with the old modification time is still noticed), but a different user can't.
+- **Other values.** `full` (also `on`, `true`, `1`, `yes`) and `off` (also `false`, `0`), case-insensitively. **Any other value turns the observer off.** The mode is read when the supervisor starts. `CODEX_HOME` counts only as an absolute path.
+
 ## Taking over a Codex session you started by hand
 
 A Codex session you ran yourself (in a terminal, or `codex exec`) shows up as observed: you can read it, but not send it prompts. Once it has ended, open it and choose **Take over**, then the machine it ran on. That machine's supervisor resumes the same conversation, and from then on prompts, Stop and approvals work from the dashboard. It runs under `untrusted` / `workspace-write` (commands and file changes ask you first), and those limits stay with the session.

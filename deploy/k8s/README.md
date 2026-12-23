@@ -1284,7 +1284,9 @@ re-run the installers on each machine.
 
 Migration `0023_transcript_cursors` (AGEN-163) adds the table `transcript_cursors`: where the server's transcript sync
 stands for each session (`ON DELETE CASCADE` to `sessions`). It is a new table with no data movement, so it is quick on
-both dialects. Upgrade the server first.
+both dialects. Upgrade the server first. On Postgres the foreign key to `sessions` briefly takes `SHARE ROW EXCLUSIVE`
+on `sessions` while it is added; on an empty new table that is momentary, but it does wait for open writes to
+`sessions` to finish.
 
 - **Behaviour change.** `AGENTPULSE_TRANSCRIPT_SYNC` defaults to `auto`: the sync runs in solo mode and not in team
   mode. Set `on` to keep reading transcripts in team mode, `off` to stop everywhere. Settings and `GET /instance` show

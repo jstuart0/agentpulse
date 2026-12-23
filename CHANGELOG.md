@@ -7,11 +7,20 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ## [Unreleased]
 
+### Security (AGEN-163)
+- **The server no longer reads whatever file a session's `transcript_path` names.** The path is judged first: absolute, under the agent's own transcript directory, named for the session, a regular file you own, opened without following a link, and checked again after the open. A hostile hook can no longer point the sync at another file on the server.
+- **Transcript sync honours this machine's exclude rules**, read-only. It stays off by itself (`rules_unverifiable`) when the server runs in a container that can't see the exclude file; `AGENTPULSE_TRANSCRIPT_SYNC=on` overrides that.
+- Reads are bounded (1 MiB a pass), the position is kept per file identity in `transcript_cursors`, and `GET /instance` reports the sync's state (the server's home path only to an admin).
+
+### Added
+- **Structural Codex observer** (`AGENTPULSE_CODEX_OBSERVER=structural`): only threads listed in `~/.agentpulse/codex-observer-enroll` are reported, and only their ids, event names, a fixed set of tool and model names (anything else is `other`) and turn ids. No text, directories or transcript paths leave the machine. Exclusion rules still win over enrollment. Codex's own native hooks are a separate channel and are not limited by it.
+- Hosts advertise `codex_observer_full|structural|off` (and `codex_native_hooks_seen`); the Hosts page shows what the observer reports, as of the supervisor's start.
+- Idea from the khdvkv fork (hudi-dlp-observer).
+
 ### Changed (AGEN-163, Codex observer)
 - `AGENTPULSE_CODEX_OBSERVER` now accepts `full`, `structural` and `off` (and `on`/`true`/`1`/`yes`, `false`/`0`), trimmed and case-insensitively. **An unrecognised value now turns the observer off** (before, only the exact `off` did); the supervisor logs the value once.
-- New `structural` mode: only threads listed in `~/.agentpulse/codex-observer-enroll` are reported, and only their ids, event names, tool names and turn ids. No text, directories or transcript paths leave the machine.
-- `CODEX_HOME` is used only when it is an absolute path, in every installer, `agentpulse setup`, the relay and the supervisor. A relative value is ignored with a warning and `~/.codex` is used.
-- Hosts advertise `codex_observer_full|structural|off` (and `codex_native_hooks_seen`); the Hosts page shows what the observer reports, as of the supervisor's start.
+- `CODEX_HOME` is used only when it is an absolute path, in every installer, `agentpulse setup`, the relay and the supervisor. A relative or drive-relative value is ignored with a warning and `~/.codex` is used. The relay's protected-directory check follows it.
+- Excluded transcript rows are judged again when the rules change (removing a rule re-enables sync), and rejected rows expire after 24 hours.
 
 ### Upgrade notes
 
@@ -21,7 +30,7 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 ### Changed
 
 - **The server reads a transcript only from the agent's own directory.** A session's `transcript_path` is text the sender chose, so the sync judges it first: absolute, no `.` or `..` segments, no UNC form, a regular file under the Claude or Codex transcript directory on this machine, named for the session, opened without following a link. Anything else is skipped and counted (Settings shows what the sync is doing).
-- **Transcript sync honours this machine's `~/.agentpulse/exclude`.** A session whose working directory a rule covers is never read, and it stays excluded. An invalid rules file stops the sync and says so.
+- **Transcript sync honours this machine's `~/.agentpulse/exclude`.** A session whose working directory a rule covers is never read while the rule stands (removing the rule resumes it). An invalid rules file stops the sync and says so.
 - The read position is kept in `transcript_cursors` (not in session metadata), reset when the file is replaced or shortened, and a pass reads at most 1 MiB or 500 lines. Sessions are served fairly: the 400 most recently active first, plus a sweep of the rest.
 
 ## [0.13.0] — 2026-12-19
