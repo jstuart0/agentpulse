@@ -159,6 +159,12 @@ export const CAPABILITY_FEATURES: readonly CapabilityFeature[] = [
 		value: true,
 	},
 	{
+		// Cross-session analysis reports (AGEN-165); the Labs flag and the AI state are judged per request.
+		name: "analysisReports",
+		proof: { kind: "route", method: "POST", path: "/ai/analysis/runs" },
+		value: true,
+	},
+	{
 		// `stuck` and `risky` pushes from the health job; it runs only while AI is active, beside push.
 		name: "healthPush",
 		proof: { kind: "route", method: "GET", path: "/ai/inbox" },

@@ -59,6 +59,8 @@ Usage: bun scripts/session-summary-live-test.ts [--stub | --real] [options]
   --stub          scripted provider on this machine (default when ANTHROPIC_API_KEY is unset)
   --real          one real Anthropic call through a local recording proxy; needs ANTHROPIC_API_KEY
   --model <id>    model for --real (default ${DEFAULT_REAL_MODEL})
+  --scenario <name>  summary (default) or analysis: two consented sessions, one cross-session report, and
+                  its coverage and citations checked; the last line is "[live] scenario analysis: all checks passed"
   --plant <name>  self-test of the checks (stub only): the scripted answer carries a planted fault
                   (${PLANTS.join(", ")}). handoff-injection and bad-json must exit 1; handoff-secret
                   must still exit 0, because the server masks a secret in the model's own answer
@@ -438,6 +440,7 @@ interface Options {
 	real: boolean;
 	model: string;
 	plant: Plant | null;
+	scenario: "summary" | "analysis";
 	port: number | null;
 	keep: boolean;
 	allowRemote: boolean;
@@ -455,6 +458,12 @@ function parseArgs(argv: string[]): Options | "help" {
 	if (plant !== null && !(PLANTS as readonly string[]).includes(plant)) {
 		throw new Error(`--plant must be one of ${PLANTS.join(", ")}`);
 	}
+	const scenario = opt("--scenario") ?? "summary";
+	if (scenario !== "summary" && scenario !== "analysis") {
+		throw new Error("--scenario must be summary or analysis");
+	}
+	if (scenario === "analysis" && plant)
+		throw new Error("--plant works with the summary scenario only");
 	if (has("--stub") && has("--real")) throw new Error("--stub and --real are exclusive");
 	const real = has("--real") || (!has("--stub") && Boolean(process.env.ANTHROPIC_API_KEY));
 	if (real && !process.env.ANTHROPIC_API_KEY) throw new Error("--real needs ANTHROPIC_API_KEY");
@@ -463,6 +472,7 @@ function parseArgs(argv: string[]): Options | "help" {
 		real,
 		model: opt("--model") ?? DEFAULT_REAL_MODEL,
 		plant: plant as Plant | null,
+		scenario,
 		port: opt("--port") ? Number(opt("--port")) : null,
 		keep: has("--keep"),
 		allowRemote: has("--allow-remote"),
@@ -567,15 +577,136 @@ export function evaluate(input: {
 	return checks;
 }
 
+const ANALYSIS_SCENARIO_LINE = "[live] scenario analysis: all checks passed";
+
+/** Two consented sessions, one cross-session report, then coverage, citations and the outbound text. */
+async function runAnalysisScenario(
+	api: Api,
+	opts: Options,
+	recorder: Recorder & { script?: () => void },
+	setAnswer: (text: string) => void,
+): Promise<number> {
+	const seeds = [makeSeed(), makeSeed()];
+	const cites: Citable[] = [];
+	for (const seed of seeds) {
+		await seedSession(api, seed);
+		cites.push(await citableEvents(api, seed.sessionId));
+	}
+	await api.json(
+		"/api/v1/labs/flags/analysisReports",
+		{ method: "PUT", body: JSON.stringify({ enabled: true }) },
+		"turn the flag on",
+	);
+	for (const seed of seeds) {
+		await api.json(
+			`/api/v1/sessions/${encodeURIComponent(seed.sessionId)}/analysis-consent`,
+			{ method: "PUT", body: JSON.stringify({ consented: true }) },
+			"grant consent",
+		);
+	}
+	setAnswer(
+		JSON.stringify({
+			overview: "Two sessions worked on the uploader's retry.",
+			accomplishments: cites.map((c, i) => ({
+				summary: `Session ${i + 1} edited the uploader`,
+				evidence: [`S${i + 1}E${c.edit}`],
+				verification: "record_verified",
+			})),
+			validations: [],
+			unfinished: [],
+			decisions: [],
+		}),
+	);
+	recorder.script?.();
+	console.log(`[live] mode ${opts.real ? `real (${opts.model})` : "stub"}, scenario analysis`);
+
+	const now = Date.now();
+	const created = (await api.json(
+		"/api/v1/ai/analysis/runs",
+		{
+			method: "POST",
+			body: JSON.stringify({
+				sessionIds: seeds.map((s) => s.sessionId),
+				from: new Date(now - 3_600_000).toISOString(),
+				to: new Date(now + 3_600_000).toISOString(),
+			}),
+		},
+		"start the run",
+	)) as { id: string };
+	type RunBody = {
+		kind: string;
+		status: string;
+		errorCode: string | null;
+		coverage: { sessions: Array<{ included: boolean }> } | null;
+		report: { accomplishments: Array<{ evidence: string[] }> } | null;
+		provenance: { calls: number } | null;
+	};
+	const deadline = Date.now() + GENERATION_TIMEOUT_MS;
+	let run: RunBody | null = null;
+	while (Date.now() < deadline) {
+		run = (await api.json(
+			`/api/v1/ai/analysis/runs/${created.id}`,
+			undefined,
+			"read the run",
+		)) as RunBody;
+		if (run.kind === "run" && ["succeeded", "failed", "cancelled"].includes(run.status)) break;
+		await Bun.sleep(POLL_INTERVAL_MS);
+	}
+	const known = new Set(cites.flatMap((c, i) => [...c.allIds].map((id) => `S${i + 1}E${id}`)));
+	const cited = (run?.report?.accomplishments ?? []).flatMap((a) => a.evidence);
+	const sent = recorder.bodies().join("\n");
+	const checks: Check[] = [
+		{
+			name: "the run succeeded",
+			ok: run?.status === "succeeded",
+			detail: `status ${run?.status}, code ${run?.errorCode}`,
+		},
+		{
+			name: "both sessions are in the coverage",
+			ok: run?.coverage?.sessions.length === 2 && run.coverage.sessions.every((s) => s.included),
+			detail: JSON.stringify(run?.coverage?.sessions.map((s) => s.included)),
+		},
+		{
+			name: "every citation is a composite id of a stored event",
+			ok: cited.length > 0 && cited.every((id) => known.has(id)),
+			detail: cited.join(","),
+		},
+		{
+			name: "at most one call and one repair",
+			ok: (run?.provenance?.calls ?? 99) <= 2,
+			detail: `calls ${run?.provenance?.calls}`,
+		},
+		{
+			name: "the provider was never sent a secret",
+			ok: !seeds.some((s) => sent.includes(s.secretCore)),
+			detail: "",
+		},
+	];
+	for (const c of checks) {
+		console.log(`[live] ${c.ok ? "PASS" : "FAIL"}  ${c.name}${c.detail ? `  (${c.detail})` : ""}`);
+	}
+	const failed = checks.filter((c) => !c.ok);
+	console.log(
+		failed.length === 0
+			? ANALYSIS_SCENARIO_LINE
+			: `[live] scenario analysis: ${failed.length} check(s) FAILED`,
+	);
+	return failed.length === 0 ? 0 : 1;
+}
+
 async function run(opts: Options): Promise<number> {
 	const cleanups: Array<() => void | Promise<void>> = [];
 	try {
 		const seedValues = makeSeed();
 		let cite: Citable | null = null;
+		let analysisText = "";
 		const recorder: Recorder & { script?: () => void } = opts.real
 			? startRecordingProxy()
 			: startStubRecorder(
-					() => scriptedAnswer(cite as Citable, seedValues, opts.plant),
+					() =>
+						opts.scenario === "analysis"
+							? analysisText
+							: scriptedAnswer(cite as Citable, seedValues, opts.plant),
 					opts.plant === "bad-json" ? 2 : 1,
 				);
 		cleanups.push(() => recorder.stop());
@@ -665,6 +796,11 @@ async function run(opts: Options): Promise<number> {
 			},
 			"add the provider",
 		);
+		if (opts.scenario === "analysis") {
+			return await runAnalysisScenario(api, opts, recorder, (text) => {
+				analysisText = text;
+			});
+		}
 		await api.json(
 			"/api/v1/labs/flags/sessionSummary",
 			{ method: "PUT", body: JSON.stringify({ enabled: true }) },

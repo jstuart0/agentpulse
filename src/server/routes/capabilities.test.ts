@@ -163,6 +163,7 @@ describe("GET /capabilities", () => {
 				claudeApprovals: true,
 				claudeTakeover: true,
 				claudeStopTurn: true,
+				analysisReports: true,
 				forkToolDetail: true,
 				claudeForkMcp: true,
 				claudeForkSubagents: true,

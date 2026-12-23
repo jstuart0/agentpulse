@@ -1199,6 +1199,10 @@ describe("coverage", () => {
 			file: "routes/analysis-consent.test.ts",
 			marker: "analysis-consent",
 		},
+		"POST /ai/analysis/runs/:id/cancel": {
+			file: "routes/ai-analysis.test.ts",
+			marker: "foreign origin refused on preview, create and cancel",
+		},
 		"POST /sessions/:sessionId/interrupt": {
 			file: "routes/sessions-interrupt.test.ts",
 			marker: "not_owner",

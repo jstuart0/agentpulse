@@ -245,6 +245,7 @@ export const ANALYSIS_REFUSAL_CODES = [
 	"owner_changed",
 	"not_owner",
 	"run_not_found",
+	"not_queued",
 	"run_in_progress",
 	"daily_run_limit",
 	"not_authorized",

@@ -153,6 +153,11 @@ export const INTENTIONALLY_MANAGE_ONLY: ReadonlySet<string> = new Set([
 	"/ai/sessions/:sessionId/summary",
 	// AGEN-165: whether a session's owner agreed to analysis; read-checked in the handler.
 	"/sessions/:sessionId/analysis-consent",
+	// AGEN-165: analysis reports. The sessions list names sessions, the run reads carry (or point at) report text;
+	// each is scoped to its requester in the handler, and the report body is human-only for keys (D17).
+	"/ai/analysis/sessions",
+	"/ai/analysis/runs",
+	"/ai/analysis/runs/:id",
 ]);
 
 /**
@@ -414,6 +419,8 @@ export const OWNER_CHECKED_ROUTES: ReadonlySet<string> = new Set([
 	// signed-in person; a withdrawal is owner-or-admin. Judged in the handler and again in the grant's lock.
 	"GET /sessions/:sessionId/analysis-consent",
 	"PUT /sessions/:sessionId/analysis-consent",
+	// AGEN-165: a run is cancelled by its requester (or a team admin); judged in the handler by `ownsRun`.
+	"POST /ai/analysis/runs/:id/cancel",
 	// Ask threads belong to whoever asked: the list shows a member only their own, and a read or an archive
 	// of someone else's answers 404 (ask-service.ts threadAccessCondition).
 	"GET /ai/ask/threads",

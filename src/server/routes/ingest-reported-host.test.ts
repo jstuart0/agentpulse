@@ -505,6 +505,7 @@ describe("display only: the reported host decides nothing", () => {
 			"services/push/hpke-seal.ts",
 			// The analysis preview shows each session's machine as a display label; nothing decides on it.
 			"services/ai/analysis/scope.ts",
+			"routes/ai-analysis.ts", // the candidate list and the frozen scope carry the machine as a display label
 			"services/ai/analysis/executor.ts", // copies the scope's display label into the stored coverage
 			"services/ai/analysis/prompt.ts", // the session header line the model reads
 			"services/ai/analysis/runs-store.ts", // the stored scope and the views that return it
