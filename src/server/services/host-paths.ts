@@ -68,12 +68,27 @@ function rootPrefix(family: HostPathFamily, path: string): string {
 	return family === "win32" ? prefix.replaceAll("/", "\\").toLowerCase() : prefix;
 }
 
+/** Path components after the drive or UNC share, which stay case-sensitive when roots are compared. */
+function componentsAfterPrefix(path: string, mod: typeof win32 | typeof posix): string[] {
+	return path.slice(mod.parse(path).root.length).split(/[\\/]/).filter(Boolean);
+}
+
 /**
  * Is `cwd` inside (or equal to) one of the roots, by the host's rules? Needs a full `cwd`; a root that isn't
  * a full path is skipped; any `..` segment is refused (the operating system follows a symlink before it
  * folds `..`, so a lexical fold proves nothing). A refused platform is never within a root.
+ *
+ * On Windows the drive letter and the UNC server and share match without regard to case, but every folder
+ * name after them must match exactly: a case-sensitive folder or share can hold `proj` and `PROJ` as
+ * different directories, and a fold would let one pass for the other. `foldCase` (only for asking "is this
+ * just a capitalisation difference?") relaxes that.
  */
-export function isWithinRoots(platform: string, cwd: string, roots: readonly string[]): boolean {
+export function isWithinRoots(
+	platform: string,
+	cwd: string,
+	roots: readonly string[],
+	foldCase = false,
+): boolean {
 	const family = hostPathFamily(platform);
 	if (typeof family === "object") return false;
 	if (!isFullHostPath(family, cwd)) return false;
@@ -84,8 +99,28 @@ export function isWithinRoots(platform: string, cwd: string, roots: readonly str
 		if (!isFullHostPath(family, root)) continue;
 		const resolvedRoot = mod.resolve(root);
 		if (rootPrefix(family, resolvedRoot) !== rootPrefix(family, resolvedCwd)) continue;
+		if (family === "win32" && !foldCase) {
+			const rootParts = componentsAfterPrefix(resolvedRoot, win32);
+			const cwdParts = componentsAfterPrefix(resolvedCwd, win32);
+			if (
+				rootParts.length <= cwdParts.length &&
+				rootParts.every((part, i) => part === cwdParts[i])
+			) {
+				return true;
+			}
+			continue;
+		}
 		const rel = mod.relative(resolvedRoot, resolvedCwd);
 		if (!rel || (!rel.startsWith("..") && !mod.isAbsolute(rel))) return true;
 	}
 	return false;
+}
+
+/** Inside a root only if capitalisation is ignored (Windows): worth saying so, since the fix is to retype it. */
+export function differsFromRootOnlyByCase(
+	platform: string,
+	cwd: string,
+	roots: readonly string[],
+): boolean {
+	return !isWithinRoots(platform, cwd, roots) && isWithinRoots(platform, cwd, roots, true);
 }

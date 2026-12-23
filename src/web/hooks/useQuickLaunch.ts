@@ -50,6 +50,9 @@ export const CHANGED_REQUEST_MESSAGE =
 export const MAYBE_STORED_MESSAGE =
 	"We didn't hear back, so it may have started. Press Start again: it sends the same request and won't start a second one. Your recent launches are listed below if you want to check.";
 
+export const MAYBE_STORED_UNSAVED_MESSAGE =
+	"We didn't hear back, so it may have started. Press Start again: it sends the same request and won't start a second one, as long as you stay on this page. This browser couldn't save the request, so starting again after a reload may start a second session. Check your recent launches first.";
+
 export const HOST_CANT_RUN_REASON = "This host can't run it. See the errors above.";
 
 const ID_WORDS: Record<string, string> = {
@@ -79,8 +82,9 @@ export function friendlyHostError(
 	if (error.includes(OLD_HOST_MARKER)) {
 		return `${hostName} is running an older supervisor that can't apply these settings. Update it, or choose "${defaultOption}".`;
 	}
-	if (error === OUTSIDE_ROOTS) {
-		return `${cwd} isn't inside a directory ${hostName} allows (${trustedRoots.join(", ") || "none set"}).`;
+	if (error.startsWith(OUTSIDE_ROOTS)) {
+		const hint = error.slice(OUTSIDE_ROOTS.length).trim();
+		return `${cwd} isn't inside a directory ${hostName} allows (${trustedRoots.join(", ") || "none set"}).${hint ? ` ${hint}` : ""}`;
 	}
 	return error.replace(
 		/\b(claude_code|codex_cli|headless|interactive_terminal|managed_codex)\b/g,
@@ -157,6 +161,8 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 	const [created, setCreated] = useState<LaunchRequest | null>(null);
 	const [recent, setRecent] = useState<LaunchRequest[] | null>(null);
 	const [recentError, setRecentError] = useState(false);
+	// False when the browser refused to keep the pending request, so a reload can't be promised safe.
+	const [savedDurably, setSavedDurably] = useState(true);
 
 	const attempt = useRef<PendingAttempt | null>(null);
 	const keyRef = useRef<{ content: string; id: string } | null>(null);
@@ -489,10 +495,13 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 				setPhase("idle");
 				return null;
 			}
-			if (storage) writePending(storage, viewer, entry);
+			const saved = storage !== null && writePending(storage, viewer, entry);
+			setSavedDurably(saved);
+			// The page shows the request exactly as it was sent, so a retry in place can't look different from it.
+			setForm(formFromBody(entry.body));
 			setPending(entry);
 			setPhase("maybe_stored");
-			setSubmitError(MAYBE_STORED_MESSAGE);
+			setSubmitError(saved ? MAYBE_STORED_MESSAGE : MAYBE_STORED_UNSAVED_MESSAGE);
 			return null;
 		} finally {
 			submitting.current = false;
@@ -545,6 +554,6 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 		retryRecentLaunches: loadRecent,
 		created,
 		emptyPromptHelp: EMPTY_PROMPT_HELP,
-		pendingNotice: MAYBE_STORED_MESSAGE,
+		pendingNotice: savedDurably ? MAYBE_STORED_MESSAGE : MAYBE_STORED_UNSAVED_MESSAGE,
 	};
 }

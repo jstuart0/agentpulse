@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	POSIX_PLATFORMS,
+	differsFromRootOnlyByCase,
 	hostPathFamily,
 	isFullHostPath,
 	isWithinRoots,
@@ -86,11 +87,27 @@ describe("isWithinRoots", () => {
 		expect(isWithinRoots("linux", "/x", ["relative/root"])).toBe(false);
 	});
 	test("windows: drive letters compare case-insensitively and a different drive is outside", () => {
-		expect(isWithinRoots("win32", "c:\\work\\x", ["C:\\Work"])).toBe(true);
+		expect(isWithinRoots("win32", "c:\\Work\\x", ["C:\\Work"])).toBe(true);
 		expect(isWithinRoots("win32", "C:\\Work\\x", ["C:\\Work"])).toBe(true);
 		expect(isWithinRoots("win32", "D:\\x", ["C:\\Work"])).toBe(false);
 		expect(isWithinRoots("win32", "C:\\Work\\..\\x", ["C:\\Work"])).toBe(false);
 		expect(isWithinRoots("win32", "C:/Work/x", ["C:\\Work"])).toBe(true);
+	});
+	test("windows: folder names match exactly, only the drive or share may differ in case", () => {
+		expect(isWithinRoots("win32", "C:\\work\\x", ["C:\\Work"])).toBe(false);
+		expect(isWithinRoots("win32", "C:\\Work\\X", ["C:\\Work"])).toBe(true);
+		expect(isWithinRoots("win32", "C:\\Work\\x", ["C:\\Work\\X"])).toBe(false);
+		expect(isWithinRoots("win32", "\\\\srv\\share\\proj\\secret", ["\\\\srv\\share\\PROJ"])).toBe(
+			false,
+		);
+		expect(isWithinRoots("win32", "\\\\SRV\\SHARE\\PROJ\\secret", ["\\\\srv\\share\\PROJ"])).toBe(
+			true,
+		);
+		expect(isWithinRoots("win32", "C:\\work\\x", ["C:\\Work"], true)).toBe(true);
+		expect(differsFromRootOnlyByCase("win32", "C:\\work\\x", ["C:\\Work"])).toBe(true);
+		expect(differsFromRootOnlyByCase("win32", "C:\\Work\\x", ["C:\\Work"])).toBe(false);
+		expect(differsFromRootOnlyByCase("win32", "D:\\x", ["C:\\Work"])).toBe(false);
+		expect(differsFromRootOnlyByCase("linux", "/a/B", ["/a/b"])).toBe(false);
 	});
 	test("windows: UNC prefixes", () => {
 		const root = ["\\\\srv\\share\\proj"];

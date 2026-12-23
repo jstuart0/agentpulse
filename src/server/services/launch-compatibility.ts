@@ -9,7 +9,13 @@ import type {
 	SupervisorRecord,
 	TemplateHostCompatibility,
 } from "../../shared/types.js";
-import { hostPathFamily, isFullHostPath, isWithinRoots, notFullPathMessage } from "./host-paths.js";
+import {
+	differsFromRootOnlyByCase,
+	hostPathFamily,
+	isFullHostPath,
+	isWithinRoots,
+	notFullPathMessage,
+} from "./host-paths.js";
 
 /** The supervisor feature that says it applies approvalPolicy / sandboxMode. */
 export const ENFORCES_LAUNCH_PRIVILEGES = "enforces_launch_privileges";
@@ -20,6 +26,9 @@ export const PROVIDER_COMMAND: Record<LaunchableAgentType, string> = {
 	claude_code: "claude",
 	codex_cli: "codex",
 };
+
+export const OUTSIDE_TRUSTED_ROOTS = "Working directory is outside the supervisor's trusted roots.";
+export const MATCH_CAPITALISATION = "Match the trusted folder's capitalisation exactly.";
 
 /** Is `cwd` under one of `roots`, judged by the rules of the machine they're on. The platform is never defaulted to this server's own. */
 export function isWithinTrustedRoot(cwd: string, roots: string[], platform: string) {
@@ -85,7 +94,11 @@ export function validateAgainstSupervisor(
 	} else if (!isFullHostPath(pathFamily, template.cwd)) {
 		errors.push(notFullPathMessage(pathFamily, supervisor.hostName, template.cwd));
 	} else if (!isWithinTrustedRoot(template.cwd, supervisor.trustedRoots, supervisor.platform)) {
-		errors.push("Working directory is outside the supervisor's trusted roots.");
+		errors.push(
+			differsFromRootOnlyByCase(supervisor.platform, template.cwd, supervisor.trustedRoots)
+				? `${OUTSIDE_TRUSTED_ROOTS} ${MATCH_CAPITALISATION}`
+				: OUTSIDE_TRUSTED_ROOTS,
+		);
 	}
 	if (!template.model) {
 		warnings.push("No explicit model selected. The provider default will be used.");

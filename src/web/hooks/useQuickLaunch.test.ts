@@ -12,6 +12,8 @@ import {
 } from "../test-utils/render-hook.js";
 import {
 	CHECKING_DELAY_MS,
+	MAYBE_STORED_MESSAGE,
+	MAYBE_STORED_UNSAVED_MESSAGE,
 	PREVIEW_DEBOUNCE_MS,
 	forgetQuickLaunchMemory,
 	hasPendingQuickLaunch,
@@ -633,6 +635,95 @@ describe("useQuickLaunch", () => {
 		expect(hasPendingQuickLaunch("me", storage)).toBe(true);
 		expect(hasPendingQuickLaunch("someone-else", storage)).toBe(false);
 		expect(hasPendingQuickLaunch("me", null)).toBe(false);
+	});
+
+	test("a setItem that throws still ends in the pending state, with the not-saved wording and the same id on retry", async () => {
+		let fail = true;
+		stubApi({
+			createLaunch: (body: never) => {
+				creates.push({ body });
+				return fail
+					? Promise.reject(new Error("lost"))
+					: Promise.resolve({ launchRequest: LAUNCH });
+			},
+		});
+		storage.setItem = () => {
+			throw new Error("QuotaExceededError");
+		};
+		const h = await mounted();
+		await fillCwd(h);
+		await h.current.value?.submit();
+		await h.render(undefined);
+		const q = h.current.value;
+		expect(q?.phase).toBe("maybe_stored");
+		expect(q?.submitting).toBe(false);
+		expect(q?.locked).toBe(true);
+		expect(q?.submitError).toBe(MAYBE_STORED_UNSAVED_MESSAGE);
+		expect(q?.pendingNotice).toBe(MAYBE_STORED_UNSAVED_MESSAGE);
+		expect(storage.data.size).toBe(0);
+		fail = false;
+		await h.current.value?.submit();
+		expect(creates).toHaveLength(2);
+		expect(creates[1]?.body.metadata.clientRequestId).toBe(
+			creates[0]?.body.metadata.clientRequestId,
+		);
+		await h.unmount();
+	});
+
+	test("with no storage at all the same page keeps the id and says the request wasn't saved", async () => {
+		stubApi({
+			createLaunch: (body: never) => {
+				creates.push({ body });
+				return Promise.reject(new Error("lost"));
+			},
+		});
+		const h = await mounted({ storage: null });
+		await fillCwd(h);
+		await h.current.value?.submit();
+		await h.render(undefined);
+		expect(h.current.value?.submitError).toBe(MAYBE_STORED_UNSAVED_MESSAGE);
+		await h.current.value?.submit();
+		expect(creates[1]?.body.metadata.clientRequestId).toBe(
+			creates[0]?.body.metadata.clientRequestId,
+		);
+		await h.unmount();
+	});
+
+	test("a saved request keeps the ordinary wording; a storage that throws on read holds nothing", async () => {
+		stubApi({ createLaunch: () => Promise.reject(new Error("lost")) });
+		const h = await mounted();
+		await fillCwd(h);
+		await h.current.value?.submit();
+		await h.render(undefined);
+		expect(h.current.value?.submitError).toBe(MAYBE_STORED_MESSAGE);
+		await h.unmount();
+		const broken = {
+			...storage,
+			get length(): number {
+				throw new Error("denied");
+			},
+			getItem: () => {
+				throw new Error("denied");
+			},
+		} as unknown as PendingStorage;
+		expect(hasPendingQuickLaunch("me", broken)).toBe(false);
+	});
+
+	test("entering the pending state shows the request as sent, not the untrimmed fields", async () => {
+		stubApi({ createLaunch: () => Promise.reject(new Error("lost")) });
+		const h = await mounted();
+		await h.render(undefined);
+		h.current.value?.update({ cwd: "  /work/app  ", prompt: "  go  ", sessionName: "  named  " });
+		await h.render(undefined);
+		await wait(PREVIEW_DEBOUNCE_MS);
+		await h.current.value?.submit();
+		await h.render(undefined);
+		expect(h.current.value?.form).toMatchObject({
+			cwd: "/work/app",
+			prompt: "go",
+			sessionName: "named",
+		});
+		await h.unmount();
 	});
 
 	test("discarding the pending attempt unlocks and the next submit uses a new id", async () => {

@@ -354,6 +354,19 @@ export function readPending(
 	viewer: string,
 	now: number,
 ): PendingAttempt | null {
+	// Browser storage can throw (private mode, a full quota, a policy): an unreadable store holds nothing.
+	try {
+		return readPendingUnchecked(storage, viewer, now);
+	} catch {
+		return null;
+	}
+}
+
+function readPendingUnchecked(
+	storage: PendingStorage,
+	viewer: string,
+	now: number,
+): PendingAttempt | null {
 	const own = quickLaunchKey(viewer);
 	const keys: string[] = [];
 	for (let i = 0; i < storage.length; i++) {
@@ -374,26 +387,40 @@ export function readPending(
 	return found;
 }
 
+/** Keeps the attempt for a reload. False when the browser wouldn't take it (the caller then says so). */
 export function writePending(
 	storage: PendingStorage,
 	viewer: string,
 	attempt: PendingAttempt,
-): void {
-	storage.setItem(quickLaunchKey(viewer), JSON.stringify(attempt));
+): boolean {
+	try {
+		storage.setItem(quickLaunchKey(viewer), JSON.stringify(attempt));
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 export function clearPending(storage: PendingStorage, viewer: string): void {
-	storage.removeItem(quickLaunchKey(viewer));
+	try {
+		storage.removeItem(quickLaunchKey(viewer));
+	} catch {
+		// nothing was stored that we could remove
+	}
 }
 
 /** Sign-out: every viewer's pending attempt. */
 export function purgeAllPending(storage: PendingStorage): void {
-	const keys: string[] = [];
-	for (let i = 0; i < storage.length; i++) {
-		const key = storage.key(i);
-		if (key?.startsWith(PENDING_KEY_PREFIX)) keys.push(key);
+	try {
+		const keys: string[] = [];
+		for (let i = 0; i < storage.length; i++) {
+			const key = storage.key(i);
+			if (key?.startsWith(PENDING_KEY_PREFIX)) keys.push(key);
+		}
+		for (const key of keys) storage.removeItem(key);
+	} catch {
+		// an unusable store holds nothing to purge
 	}
-	for (const key of keys) storage.removeItem(key);
 }
 
 // ---------------------------------------------------------------------------------------------------

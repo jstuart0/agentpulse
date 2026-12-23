@@ -68,9 +68,14 @@ describe("a darwin host", () => {
 
 describe("a win32 host", () => {
 	const roots = ["C:\\Work"];
-	test("accepts a path under its root, any case", () => {
-		expect(errorsFor("win32", roots, "c:\\work\\x")).toEqual([]);
+	test("accepts a path under its root with any drive-letter case", () => {
+		expect(errorsFor("win32", roots, "c:\\Work\\x")).toEqual([]);
 		expect(errorsFor("win32", roots, "C:\\Work\\x")).toEqual([]);
+	});
+	test("a folder that differs from the root only by case is refused, saying how to fix it", () => {
+		const errors = errorsFor("win32", roots, "C:\\work\\x");
+		expect(errors).toEqual([`${OUTSIDE} Match the trusted folder's capitalisation exactly.`]);
+		expect(errorsFor("win32", roots, "D:\\x")).toEqual([OUTSIDE]);
 	});
 	test("refuses other drives, .., UNC, device paths and rooted-on-current-drive paths", () => {
 		expect(errorsFor("win32", roots, "D:\\x")).toContain(OUTSIDE);
