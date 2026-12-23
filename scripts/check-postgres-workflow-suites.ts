@@ -54,6 +54,13 @@ export const EXPECTED_SUITES: readonly string[] = [
 	"src/server/services/ai/analysis/executor-spend.test.ts",
 	"src/server/routes/ai-analysis.test.ts",
 	"src/server/services/retention-analysis.test.ts",
+	// AGEN-166: the daily work log (migration, candidates and day view, scheduler, manual quota, routes, retention).
+	"src/server/db/analysis-worklog-migration.test.ts",
+	"src/server/services/ai/analysis/worklog.test.ts",
+	"src/server/services/ai/analysis/worklog-scheduler.test.ts",
+	"src/server/services/ai/analysis/worklog-quota.concurrency.test.ts",
+	"src/server/routes/ai-worklog.test.ts",
+	"src/server/services/retention-worklog.test.ts",
 ];
 
 /** Every path-like token of every `run:` block (folded `>-`, literal `|` or one line). */

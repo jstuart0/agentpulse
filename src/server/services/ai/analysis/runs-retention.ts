@@ -6,7 +6,13 @@
  */
 import { and, asc, eq, inArray, lt, sql } from "drizzle-orm";
 import { getDb } from "../../../db/client.js";
-import { aiAnalysisQuota, aiAnalysisRuns } from "../../../db/schema/index.js";
+import {
+	aiAnalysisQuota,
+	aiAnalysisRuns,
+	analysisWorklogSettings,
+	analysisWorklogZones,
+	users,
+} from "../../../db/schema/index.js";
 import { withTransaction } from "../../../db/with-transaction.js";
 import { derivedDataCutoffMs } from "../../retention-cutoff.js";
 import { endRunAlone, hiddenExpression, purgeRunInTx } from "./runs-store.js";
@@ -121,4 +127,40 @@ export async function pruneAnalysisQuota(now: Date = new Date()): Promise<number
 		)
 		.returning({ subject: aiAnalysisQuota.subject });
 	return removed.length;
+}
+
+/**
+ * The work log's small tables (AGEN-166): settings rows whose person was deleted go, zone rows of a subject with no
+ * settings row go, and zone history older than the newest row at or before the retention cutoff goes (that newest row
+ * still says which zone was in force on the cutoff date, so an old log's day window can be worked out).
+ */
+export async function pruneWorklogRows(now: Date, eventRetentionDays: number): Promise<number> {
+	const cutoffDate = new Date(
+		derivedDataCutoffMs(now, ANALYSIS_RETENTION_DAYS * DAY_MS, eventRetentionDays),
+	)
+		.toISOString()
+		.slice(0, 10);
+	const db = getDb();
+	const orphanSettings = await db
+		.delete(analysisWorklogSettings)
+		.where(
+			and(
+				sql`${analysisWorklogSettings.userId} IS NOT NULL`,
+				sql`NOT EXISTS (SELECT 1 FROM ${users} WHERE ${users.id} = ${analysisWorklogSettings.userId})`,
+			),
+		)
+		.returning({ subject: analysisWorklogSettings.subject });
+	const orphanZones = await db
+		.delete(analysisWorklogZones)
+		.where(
+			sql`NOT EXISTS (SELECT 1 FROM ${analysisWorklogSettings} WHERE ${analysisWorklogSettings.subject} = ${analysisWorklogZones.subject})`,
+		)
+		.returning({ subject: analysisWorklogZones.subject });
+	const oldZones = await db
+		.delete(analysisWorklogZones)
+		.where(
+			sql`${analysisWorklogZones.effectiveFrom} < (SELECT MAX(z2.effective_from) FROM analysis_worklog_zones z2 WHERE z2.subject = ${analysisWorklogZones.subject} AND z2.effective_from <= ${cutoffDate})`,
+		)
+		.returning({ subject: analysisWorklogZones.subject });
+	return orphanSettings.length + orphanZones.length + oldZones.length;
 }

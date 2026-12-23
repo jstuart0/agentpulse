@@ -65,6 +65,8 @@ on:
       - "src/server/routes/ai-analysis*"
       - "src/server/routes/analysis-consent*"
       - "src/server/db/analysis-*"
+      - "src/server/services/retention-worklog*"
+      - "src/server/routes/ai-worklog*"
       - "src/server/services/session-owner-admin.ts"
       - ".github/workflows/codex-approvals-postgres.yml"
 
@@ -192,8 +194,23 @@ jobs:
             src/server/services/ai/analysis/executor.test.ts \
             src/server/services/ai/analysis/executor-spend.test.ts \
             src/server/routes/ai-analysis.test.ts \
-            src/server/services/retention-analysis.test.ts
+            src/server/services/retention-analysis.test.ts \
+            src/server/db/analysis-worklog-migration.test.ts \
+            src/server/services/ai/analysis/worklog.test.ts \
+            src/server/services/ai/analysis/worklog-scheduler.test.ts \
+            src/server/services/ai/analysis/worklog-quota.concurrency.test.ts \
+            src/server/routes/ai-worklog.test.ts \
+            src/server/services/retention-worklog.test.ts
           bun scripts/check-junit-cases.ts analysis-junit.xml \
+            "two concurrent manual generations at count 4 make one run" \
+            "a second manual conflict below 5 answers busy" \
+            "manual generation while a report runs is run_in_progress" \
+            "report and work-log runs keep the slot invariant" \
+            "schedule_key conflict loser does nothing" \
+            "manual runs are claimed first" \
+            "2000 consents and no window events cost at most 3 statements" \
+            "day view shows the tombstone when that run is hidden, never an older run" \
+            "orphan settings and zone history older than the cutoff are pruned" \
             "concurrent grant and owner change never leave a valid consent behind" \
             "two claimers take one run" \
             "cancel versus claim: exactly one wins" \

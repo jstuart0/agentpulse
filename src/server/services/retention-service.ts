@@ -91,6 +91,7 @@ import { withTransaction } from "../db/with-transaction.js";
 import {
 	pruneAnalysisQuota,
 	pruneAnalysisRuns,
+	pruneWorklogRows,
 	purgeHiddenRuns,
 } from "./ai/analysis/runs-retention.js";
 import { summaryLeaseSeconds } from "./ai/session-summary/service-limits.js";
@@ -537,6 +538,10 @@ export async function runRetentionPass(now: Date = new Date()): Promise<Retentio
 		});
 		const analysisQuotaRowsDeleted = await pruneAnalysisQuota(now).catch((err) => {
 			console.error("[retention] analysis quota prune failed:", err);
+			return 0;
+		});
+		await pruneWorklogRows(now, days).catch((err) => {
+			console.error("[retention] work log settings prune failed:", err);
 			return 0;
 		});
 		if (days <= 0) {
