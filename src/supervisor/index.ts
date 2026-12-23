@@ -42,6 +42,7 @@ import { createClaimLoops } from "./services/claim-loops.js";
 import { createClaudeForkRecord } from "./services/claude-fork-record.js";
 import { createClaudeTakeover } from "./services/claude-takeover.js";
 import { executeCleanupWorkArea } from "./services/cleanup-workarea.js";
+import { structuralNativeHooksWarning } from "./services/codex-observer-mode.js";
 import { observerOptionsFromEnv, startCodexObserver } from "./services/codex-observer.js";
 import {
 	createRulesWatch,
@@ -248,6 +249,8 @@ async function main() {
 	if (codexHomeIgnored(process.env)) {
 		console.warn("[codex-observer] CODEX_HOME is not an absolute path; using ~/.codex");
 	}
+	const nativeWarning = structuralNativeHooksWarning(observer, process.env);
+	if (nativeWarning) console.warn(nativeWarning);
 	if (observer.mode !== "off") {
 		void startCodexObserver({
 			serverUrl: config.serverUrl,

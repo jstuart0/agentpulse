@@ -1,26 +1,50 @@
 import { describe, expect, test } from "bun:test";
 import { codexObserverLabel } from "./codex-observer-label.js";
 
-describe("codexObserverLabel", () => {
-	test("each mode has its own words and says when it was fixed", () => {
-		const labels = ["full", "structural", "off"].map((m) =>
-			codexObserverLabel([`codex_observer_${m}`]),
+const SUFFIX = "(as of this supervisor's start)";
+
+describe("codexObserverLabel (D18)", () => {
+	test("the five inputs give exactly these five labels, as a set", () => {
+		const got = new Set(
+			[
+				["codex_observer_full"],
+				["codex_observer_structural"],
+				["codex_observer_structural", "codex_native_hooks_seen"],
+				["codex_observer_off"],
+				["managed_codex"],
+			].map(codexObserverLabel),
 		);
-		expect(new Set(labels).size).toBe(3);
-		for (const label of labels) expect(label).toContain("(as of this supervisor's start)");
-		expect(labels[1]).toContain("only enrolled threads");
+		expect(got).toEqual(
+			new Set([
+				"Codex observer: full content (as of this supervisor's start)",
+				"Codex observer: event names and ids only, for enrolled threads. Native Codex hooks are a separate channel. (as of this supervisor's start)",
+				"Codex observer: event names and ids only, for enrolled threads. Native Codex hooks are a separate channel. Native Codex hooks are installed on this machine and report full content. (as of this supervisor's start)",
+				"Codex observer: off (as of this supervisor's start)",
+				null,
+			]),
+		);
 	});
 
-	test("native hooks seen adds one sentence", () => {
-		const label = codexObserverLabel(["codex_observer_off", "codex_native_hooks_seen"]);
-		expect(label).toContain("Codex's own hooks were also found");
+	test("every label ends with the suffix", () => {
+		for (const features of [
+			["codex_observer_full"],
+			["codex_observer_structural"],
+			["codex_observer_structural", "codex_native_hooks_seen"],
+			["codex_observer_off"],
+			["codex_observer_off", "codex_native_hooks_seen"],
+		]) {
+			expect(codexObserverLabel(features)?.endsWith(SUFFIX)).toBe(true);
+		}
 	});
 
 	test("an older supervisor with no feature has no label", () => {
 		expect(codexObserverLabel(["managed_codex"])).toBeNull();
+		expect(codexObserverLabel([])).toBeNull();
 	});
 
-	test("an unrelated feature list does not mention the native hooks", () => {
-		expect(codexObserverLabel(["codex_observer_full"])).not.toContain("own hooks");
+	test("the native-hooks sentence belongs to the structural label only", () => {
+		expect(codexObserverLabel(["codex_observer_full", "codex_native_hooks_seen"])).not.toContain(
+			"installed on this machine",
+		);
 	});
 });

@@ -113,6 +113,22 @@ export function codexNativeHooksSeen(
 	return false;
 }
 
+/**
+ * One log line for a structural host where Codex's own hooks are installed too (D16): the observer reports
+ * structure only, but the hooks are a separate channel that reports full content. Null otherwise.
+ */
+export function structuralNativeHooksWarning(
+	observer: Pick<ObserverOptions, "mode" | "home" | "codexHome">,
+	env: Readonly<Record<string, string | undefined>>,
+	now: number = Date.now(),
+): string | null {
+	if (observer.mode !== "structural") return null;
+	if (!codexNativeHooksSeen(observer.home, observer.codexHome, now, nativeMarkerMaxAgeMs(env))) {
+		return null;
+	}
+	return "[codex-observer] structural mode is on, but Codex's own hooks are installed on this machine and report full content; they are a separate channel and are not limited by structural mode";
+}
+
 /** D18: exactly one `codex_observer_*` string, plus `codex_native_hooks_seen` when they were found. */
 export function codexObserverFeatures(
 	env: Readonly<Record<string, string | undefined>>,

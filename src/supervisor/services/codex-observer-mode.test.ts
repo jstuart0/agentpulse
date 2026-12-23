@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CODEX_NATIVE_MARKER_DIR } from "../../shared/hook-headers.js";
@@ -8,6 +16,7 @@ import {
 	codexObserverFeatures,
 	codexObserverMode,
 	observerOptionsFromEnv,
+	structuralNativeHooksWarning,
 } from "./codex-observer-mode.js";
 
 describe("codexObserverMode (D15)", () => {
@@ -122,5 +131,48 @@ describe("codexObserverFeatures (D18)", () => {
 		utimesSync(marker, old, old);
 		expect(codexNativeHooksSeen(home, join(home, ".codex"), now, 60_000)).toBe(false);
 		rmSync(home, { recursive: true, force: true });
+	});
+});
+
+describe("structuralNativeHooksWarning", () => {
+	function hookedHome() {
+		const home = realpathSync(mkdtempSync(join(tmpdir(), "ap-obs-warn-")));
+		mkdirSync(join(home, ".codex"));
+		writeFileSync(join(home, ".codex", "hooks.json"), '{"command":"~/.agentpulse/bin/hook"}');
+		return home;
+	}
+
+	test("a structural host with Codex's own hooks gets one line that names the separate channel", () => {
+		const home = hookedHome();
+		const observer = observerOptionsFromEnv(
+			{ AGENTPULSE_CODEX_OBSERVER: "structural" },
+			home,
+			() => {},
+		);
+		const line = structuralNativeHooksWarning(observer, {});
+		expect(line).toContain("separate channel");
+		expect(line).toContain("report full content");
+		rmSync(home, { recursive: true, force: true });
+	});
+
+	test("no line for full or off, or for a structural host without the hooks", () => {
+		const home = hookedHome();
+		for (const mode of ["full", "off"]) {
+			const o = observerOptionsFromEnv({ AGENTPULSE_CODEX_OBSERVER: mode }, home, () => {});
+			expect(structuralNativeHooksWarning(o, {})).toBeNull();
+		}
+		const bare = realpathSync(mkdtempSync(join(tmpdir(), "ap-obs-warn2-")));
+		const o = observerOptionsFromEnv({ AGENTPULSE_CODEX_OBSERVER: "structural" }, bare, () => {});
+		expect(structuralNativeHooksWarning(o, {})).toBeNull();
+		rmSync(home, { recursive: true, force: true });
+		rmSync(bare, { recursive: true, force: true });
+	});
+
+	test("supervisor/index.ts logs it before starting the observer", () => {
+		const src = readFileSync(join(import.meta.dir, "..", "index.ts"), "utf8");
+		expect(src).toMatch(/structuralNativeHooksWarning\(observer, process\.env\)/);
+		expect(src.indexOf("structuralNativeHooksWarning(observer")).toBeLessThan(
+			src.indexOf("startCodexObserver({"),
+		);
 	});
 });
