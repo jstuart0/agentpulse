@@ -12,6 +12,14 @@ describe("insecureCookiesNoticeText", () => {
 		expect(insecureCookiesNoticeText({ auth: { insecureCookies: true } })).toBe(text);
 	});
 
+	test("renders for a member: the capabilities a member receives carry the flag, and the text has no viewer input", () => {
+		const memberCaps = {
+			auth: { required: true, insecureCookies: true },
+			caller: { role: "user" },
+		};
+		expect(insecureCookiesNoticeText(memberCaps)).toContain("AGENTPULSE_INSECURE_COOKIES");
+	});
+
 	test("is null for false, for no auth block and before capabilities load", () => {
 		expect(insecureCookiesNoticeText({ auth: { insecureCookies: false } })).toBeNull();
 		expect(insecureCookiesNoticeText({})).toBeNull();

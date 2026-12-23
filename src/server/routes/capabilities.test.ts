@@ -122,16 +122,23 @@ describe("the feature registry is backed by mounted routes", () => {
 });
 
 describe("GET /capabilities", () => {
-	test("an observe key's capabilities carry no insecureCookies, even while it is in effect", async () => {
+	test("a member's cookie session sees insecureCookies, true while it is in effect", async () => {
+		const { issueSession, SESSION_COOKIE_NAME } = await import("../services/local-auth-service.js");
+		const member = await seedLocalUser("cap-member", "user");
+		const { token } = await issueSession({ userId: member.id });
 		const mutable = config as Record<string, unknown>;
 		const prior = { isProduction: config.isProduction, insecureCookies: config.insecureCookies };
 		try {
 			Object.assign(mutable, { isProduction: true, insecureCookies: true });
-			const observed = (await (await get(observeKey)).json()) as any;
-			expect("insecureCookies" in observed.auth).toBe(false);
-			const managed = (await (await get(manageKey)).json()) as any;
-			expect(Object.keys(managed.auth).sort()).toEqual(["insecureCookies", "required", "scopes"]);
-			expect(managed.auth.insecureCookies).toBe(true);
+			// A session issued while Secure is off is acceptable here only if Secure is off for the read too.
+			const res = await app.request("/api/v1/capabilities", {
+				headers: { Cookie: `${SESSION_COOKIE_NAME}=${token}` },
+			});
+			expect(res.status).toBe(200);
+			const body = (await res.json()) as any;
+			expect(body.caller.role).toBe("user");
+			expect(Object.keys(body.auth).sort()).toEqual(["insecureCookies", "required", "scopes"]);
+			expect(body.auth.insecureCookies).toBe(true);
 		} finally {
 			Object.assign(mutable, prior);
 		}
@@ -141,7 +148,7 @@ describe("GET /capabilities", () => {
 		const mutable = config as Record<string, unknown>;
 		const prior = { isProduction: config.isProduction, insecureCookies: config.insecureCookies };
 		try {
-			const read = async () => ((await (await get(manageKey)).json()) as any).auth.insecureCookies;
+			const read = async () => ((await (await get(respondKey)).json()) as any).auth.insecureCookies;
 			Object.assign(mutable, { isProduction: true, insecureCookies: true });
 			expect(await read()).toBe(true);
 			Object.assign(mutable, { isProduction: false, insecureCookies: true });
@@ -199,8 +206,8 @@ describe("GET /capabilities", () => {
 				claudeForkSubagents: true,
 				updateStatus: true,
 			});
-			// A respond key is not an operator: no cookie posture.
-			expect(Object.keys(body.auth).sort()).toEqual(["required", "scopes"]);
+			expect(Object.keys(body.auth).sort()).toEqual(["insecureCookies", "required", "scopes"]);
+			expect(body.auth.insecureCookies).toBe(false);
 			expect(body.pushEvents).toEqual(["ask_reply"]);
 			expect(Object.keys(body.ai).sort()).toEqual(["active", "build", "provider", "vectorSearch"]);
 			expect("labs" in body).toBe(false);

@@ -18,7 +18,7 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ### Added
 
-- **`AGENTPULSE_INSECURE_COOKIES=true`** sends the sign-in cookie without Secure on a solo production server reached over plain HTTP. Boot and the team-mode switch refuse it (they also refuse team mode on a non-production build outside the test runner, whose cookies are never Secure); Settings shows a notice while it's on. A development server listening beyond loopback with auth on now warns that its cookies aren't Secure. Thanks to Narwalrus (fork).
+- **`AGENTPULSE_INSECURE_COOKIES=true`** sends the sign-in cookie without Secure on a solo production server reached over plain HTTP. Boot and the team-mode switch refuse it; Settings shows a notice while it's on. A development server listening beyond loopback with auth on now warns that its cookies aren't Secure, and a server in team mode whose cookies aren't Secure warns at boot that sessions are sent over plain HTTP. Thanks to Narwalrus (fork).
 
 ### Fixed
 

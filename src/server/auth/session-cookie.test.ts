@@ -99,6 +99,26 @@ describe("sessionCookieBootWarnings", () => {
 		expect(sessionCookieBootWarnings()).toEqual([]);
 	});
 
+	test("team mode with cookies that aren't Secure warns, whatever the bind address", () => {
+		const TEAM_LINE =
+			"Team mode is on, but session cookies are not Secure, so sessions are sent over plain HTTP and anyone on the network path can take one. Serve AgentPulse over HTTPS from a production build.";
+		mutable.isProduction = false;
+		mutable.host = "127.0.0.1";
+		expect(sessionCookieBootWarnings("team")).toEqual([TEAM_LINE]);
+		mutable.host = "0.0.0.0";
+		expect(sessionCookieBootWarnings("team")).toContain(TEAM_LINE);
+		mutable.isProduction = true;
+		mutable.insecureCookies = true;
+		expect(sessionCookieBootWarnings("team")).toContain(TEAM_LINE);
+	});
+
+	test("team mode with Secure cookies, and solo mode, do not get the team line", () => {
+		expect(sessionCookieBootWarnings("team")).toEqual([]);
+		mutable.isProduction = false;
+		mutable.host = "127.0.0.1";
+		expect(sessionCookieBootWarnings("solo")).toEqual([]);
+	});
+
 	test("DISABLE_AUTH silences the non-production listen warning", () => {
 		mutable.isProduction = false;
 		mutable.host = "0.0.0.0";

@@ -261,8 +261,7 @@ capabilitiesRouter.get("/capabilities", async (c) => {
 		auth: {
 			required: !config.disableAuth,
 			scopes: [SCOPE_INGEST, SCOPE_MANAGE, SCOPE_OBSERVE, SCOPE_RESPOND],
-			// Admin or manage only, like `update`: a read-only key learns nothing about cookie posture.
-			...(mayOperate ? { insecureCookies: insecureCookiesInEffect() } : {}),
+			insecureCookies: insecureCookiesInEffect(),
 		},
 		caller: authUser
 			? {

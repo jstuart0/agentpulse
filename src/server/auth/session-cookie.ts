@@ -20,23 +20,13 @@ export function insecureCookiesInEffect(): boolean {
 	return config.isProduction && config.insecureCookies;
 }
 
-/**
- * Does the cookie setup rule out team mode? True whenever cookies aren't Secure, so a development server
- * refuses it too. The one exemption is the test runner (`NODE_ENV=test`) with a non-production config, so
- * suites that switch to team mode keep working; a test of the refusal sets `NODE_ENV` to something else.
- */
-export function cookiesBlockTeamMode(): boolean {
-	if (sessionCookieSecure()) return false;
-	return !(process.env.NODE_ENV === "test" && !config.isProduction);
-}
-
 /** A row is accepted unless this server issues Secure cookies and the row wasn't issued Secure. */
 export function sessionRowAcceptable(row: { cookieSecure: boolean }): boolean {
 	return !sessionCookieSecure() || row.cookieSecure;
 }
 
 /** Lines to print at boot, each as a warning. Empty when nothing needs saying. */
-export function sessionCookieBootWarnings(): string[] {
+export function sessionCookieBootWarnings(mode: "solo" | "team" = "solo"): string[] {
 	const lines: string[] = [];
 	if (config.insecureCookies) {
 		if (config.disableAuth) {
@@ -55,6 +45,11 @@ export function sessionCookieBootWarnings(): string[] {
 	if (!config.disableAuth && !config.isProduction && !isLoopbackHostHeader(config.host)) {
 		lines.push(
 			`NODE_ENV is not production, so session cookies are sent without Secure, and this server listens on ${config.host}. Run a production build to get Secure cookies.`,
+		);
+	}
+	if (mode === "team" && !sessionCookieSecure()) {
+		lines.push(
+			"Team mode is on, but session cookies are not Secure, so sessions are sent over plain HTTP and anyone on the network path can take one. Serve AgentPulse over HTTPS from a production build.",
 		);
 	}
 	return lines;
