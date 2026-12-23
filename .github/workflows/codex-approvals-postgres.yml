@@ -64,6 +64,8 @@ on:
       - "src/server/routes/supervisors-usage*"
       - "src/server/routes/ingest.ts"
       - "src/server/routes/ingest-usage*"
+      - "src/server/routes/sessions-usage*"
+      - "src/server/db/session-usage*"
       - ".github/workflows/codex-approvals-postgres.yml"
 
 concurrency:
@@ -144,6 +146,12 @@ jobs:
           src/server/routes/supervisors-usage.test.ts
           src/server/routes/ingest-usage.test.ts
           src/server/db/session-usage-migration.test.ts
+          src/server/routes/ingest-usage-latency.test.ts
+          src/server/routes/ingest-usage-e2e.test.ts
+          src/server/services/session-usage-access.test.ts
+          src/server/services/session-usage-aggregate.test.ts
+          src/server/routes/sessions-usage.test.ts
+          src/server/routes/supervisors-usage-e2e.test.ts
           src/server/services/codex-approvals-sweep-hold.test.ts
           src/server/services/codex-approvals-plans.test.ts
 

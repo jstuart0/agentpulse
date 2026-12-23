@@ -195,6 +195,19 @@ describe("refusals and exclusion", () => {
 		await h.run();
 		expect(h.usageCalls().length).toBe(2);
 	});
+	test("an older server answering 404 backs the session off and leaves the saved state byte-equal", async () => {
+		const ok = harness();
+		await ok.run();
+		const older = harness({ respond: () => new Response("Not Found", { status: 404 }) });
+		await older.run();
+		expect(older.usageCalls().length).toBe(1);
+		const strip = (st: unknown) =>
+			JSON.stringify(st).replaceAll(/ap-obs-usage-[A-Za-z0-9]+/g, "DIR");
+		expect(strip(older.observerState)).toBe(strip(ok.observerState));
+		older.clock.advance(1000);
+		await older.run();
+		expect(older.usageCalls().length).toBe(1);
+	});
 	test("a 429 waits its Retry-After", async () => {
 		const h = harness({
 			respond: () => new Response("{}", { status: 429, headers: { "Retry-After": "120" } }),

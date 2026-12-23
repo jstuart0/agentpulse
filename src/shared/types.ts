@@ -719,8 +719,8 @@ export interface UsageAggregateSession {
 
 /** `GET /sessions/usage`: lifetime totals of the sessions with usage updated in the window (Decision 19). */
 export interface UsageAggregate {
-	ownerScope: { kind: string; userId?: string };
-	hostFilter: { kind: "all" | "unknown" | "host"; host?: string };
+	ownerScope: OwnerScopeEcho;
+	hostFilter: HostFilterEcho;
 	since: string;
 	totals: {
 		sessions: number;

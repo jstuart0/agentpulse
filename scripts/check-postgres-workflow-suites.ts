@@ -37,6 +37,12 @@ export const EXPECTED_SUITES: readonly string[] = [
 	"src/server/routes/supervisors-usage.test.ts",
 	"src/server/routes/ingest-usage.test.ts",
 	"src/server/db/session-usage-migration.test.ts",
+	"src/server/routes/ingest-usage-latency.test.ts",
+	"src/server/routes/ingest-usage-e2e.test.ts",
+	"src/server/services/session-usage-access.test.ts",
+	"src/server/services/session-usage-aggregate.test.ts",
+	"src/server/routes/sessions-usage.test.ts",
+	"src/server/routes/supervisors-usage-e2e.test.ts",
 	// AGEN-121: an MCP tool call's report, card and answer end to end.
 	"src/server/services/claude-mcp-approval-e2e.test.ts",
 	// AGEN-120

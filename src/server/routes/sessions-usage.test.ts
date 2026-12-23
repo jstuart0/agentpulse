@@ -1,5 +1,14 @@
 /** The read side of usage over the real app (AGEN-164): enrichment, the read rule, route order, the aggregate. */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	spyOn,
+	test,
+} from "bun:test";
 import "../db/__test_db.js";
 import { resetIdentityState } from "../test-utils/identity-reset.js";
 import {
@@ -162,6 +171,65 @@ describe("team mode read rule", () => {
 		expect((await del(w.adminKey.key)).status).toBe(200);
 		expect((await getDb().select().from(sessionUsage)).length).toBe(0);
 	});
+	test("DELETE writes exactly one session_usage_reset audit line, for the admin, and none for a refusal", async () => {
+		const w = await team();
+		await seed("mine", w.me.id, [["claude-sonnet-5", 10, 1]]);
+		const lines: string[] = [];
+		const spy = spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+			lines.push(args.map(String).join(" "));
+		});
+		try {
+			const del = (key: string) =>
+				app.request("/api/v1/sessions/mine/usage", {
+					method: "DELETE",
+					headers: bearerHeaders(key),
+				});
+			await del(w.meKey.key);
+			expect(lines.filter((l) => l.includes("session_usage_reset")).length).toBe(0);
+			expect((await del(w.adminKey.key)).status).toBe(200);
+			const resets = lines.filter((l) => l.includes("session_usage_reset"));
+			expect(resets.length).toBe(1);
+			expect(JSON.parse(resets[0] as string)).toMatchObject({
+				kind: "session_usage_reset",
+				sessionId: "mine",
+			});
+		} finally {
+			spy.mockRestore();
+		}
+	});
+	test("an ownerless observe key sees no usage in team mode and gets 404 on the detail", async () => {
+		const w = await team();
+		await seed("mine", w.me.id, [["claude-sonnet-5", 10, 1]]);
+		await seed("unowned", null, [["claude-sonnet-5", 20, 1]]);
+		const ownerless = await seedKey("usage-ownerless-observe", ["observe"]);
+		const list = (await (await get("/sessions", ownerless.key)).json()) as {
+			sessions: Array<{ sessionId: string; usage?: unknown }>;
+		};
+		expect(list.sessions.filter((s) => s.usage !== undefined)).toEqual([]);
+		expect((await get("/sessions/mine/usage", ownerless.key)).status).toBe(404);
+		expect((await get("/sessions/unowned/usage", ownerless.key)).status).toBe(404);
+		const detail = (await (await get("/sessions/mine", ownerless.key)).json()) as {
+			session: Record<string, unknown>;
+		};
+		expect(detail.session.usage).toBeUndefined();
+		const agg = (await (await get("/sessions/usage", ownerless.key)).json()) as {
+			totals: { totalTokens: number };
+		};
+		expect(agg.totals.totalTokens).toBe(0);
+	});
+	test("a member-owned respond key sees only its owner's sessions", async () => {
+		const w = await team();
+		await seed("mine", w.me.id, [["claude-sonnet-5", 10, 1]]);
+		await seed("theirs", w.other.id, [["claude-sonnet-5", 30, 1]]);
+		const respond = await seedKey("usage-respond", ["respond"], w.me.id);
+		const list = (await (await get("/sessions", respond.key)).json()) as {
+			sessions: Array<{ sessionId: string; usage?: unknown }>;
+		};
+		const withUsage = list.sessions.filter((s) => s.usage !== undefined).map((s) => s.sessionId);
+		expect(withUsage).not.toContain("theirs");
+		expect((await get("/sessions/theirs/usage", respond.key)).status).toBe(404);
+		expect((await get("/sessions/mine/usage", respond.key)).status).toBe(200);
+	});
 	test("an observe key reads usage", async () => {
 		const w = await team();
 		await seed("mine", w.me.id, [["claude-sonnet-5", 10, 1]]);
@@ -196,6 +264,30 @@ describe("aggregate", () => {
 		});
 		// A cached answer costs what authenticating costs, and the actor's mode and role lookups.
 		expect(cached - authOnly).toBeLessThanOrEqual(2);
+	});
+	test("the real answer carries no key the MCP wire fixture lacks", async () => {
+		const key = await seedKey("usage-wire", ["manage"]);
+		await seed("w1", null, [["claude-sonnet-5", 100, 10]]);
+		const { readFileSync } = await import("node:fs");
+		const { join } = await import("node:path");
+		const fixture = JSON.parse(
+			readFileSync(
+				join(import.meta.dir, "../../../packages/agentpulse-mcp/src/__fixtures__/usage-wire.json"),
+				"utf8",
+			),
+		) as { aggregate: unknown };
+		const collect = (v: unknown, out = new Set<string>()): Set<string> => {
+			if (Array.isArray(v)) for (const x of v) collect(x, out);
+			else if (v && typeof v === "object")
+				for (const [k, x] of Object.entries(v)) {
+					out.add(k);
+					collect(x, out);
+				}
+			return out;
+		};
+		const real = (await (await get("/sessions/usage", key.key)).json()) as unknown;
+		const known = collect(fixture.aggregate);
+		expect([...collect(real)].filter((k) => !known.has(k))).toEqual([]);
 	});
 	test("a bad days or group_by is a 400, and the owner echo is present", async () => {
 		const key = await seedKey("usage-solo", ["observe"]);
