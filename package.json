@@ -17,6 +17,7 @@
 		"build:server": "bun build src/server/index.ts --outdir dist/server --target bun",
 		"build:mcp": "bun run --cwd packages/agentpulse-mcp build",
 		"supervisor": "bun src/supervisor/index.ts",
+		"diagnose": "bun scripts/diagnose.ts",
 		"start": "NODE_ENV=production bun dist/server/index.js",
 		"db:generate": "scripts/db-generate.sh",
 		"db:generate:sqlite": "node --require ./scripts/drizzle-hook.cjs ./node_modules/drizzle-kit/bin.cjs generate --config drizzle.config.sqlite.ts",
