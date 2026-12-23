@@ -1,5 +1,5 @@
 /**
- * The legacy SQLite init's statements for transcript_cursors (migration 0023, AGEN-163). The table is born
+ * The legacy SQLite init's statements for transcript_cursors (migration 0024, AGEN-163). The table is born
  * with its cascade FK, so it is not in rebuildSessionChildFks. Same columns, constraint name and column
  * order as the Drizzle schema and the migration; legacy-init-parity.test.ts fails when they drift.
  */

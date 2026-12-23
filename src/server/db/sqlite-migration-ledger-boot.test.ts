@@ -44,6 +44,11 @@ const ROOT = resolve(import.meta.dir, "../../..");
 const CHILD = resolve(import.meta.dir, "../test-utils/ledger-boot-child.ts");
 const TMP = mkdtempSync(join(tmpdir(), "ap-ledger-boot-"));
 const TAGS = journalOf().entries.map((e) => e.tag);
+const NEWEST = TAGS.at(-1) as string;
+/** A tag one past the journal's newest, so these tests never collide with a migration that ships later. */
+const nextTag = (name: string) => `${String(journalOf().entries.length).padStart(4, "0")}_${name}`;
+const PROBE = nextTag("ledger_probe");
+const FUTURE = nextTag("future");
 const LEGACY_LINE = "using legacy init path";
 const FORCED_LINE = "forcing Drizzle migrate on existing install";
 
@@ -198,7 +203,7 @@ describe("migration ledger boot: the rest", () => {
 			const r = await boot(file, { forced: true, vector: true });
 			expectHealthy(file, r, "forced");
 			// Reconcile recorded nothing (the ledger stood at 0008) and drizzle applied 0009 onward.
-			expect(r.out).toContain("verified through 0008_supervisor_exclude_rules_state; recorded 0");
+			expect(r.out).toContain(`verified through ${TAGS[8]}; recorded 0`);
 			expect(ledgerOf(file)).toEqual(fullLedger);
 			inspect(file, (db) => {
 				// Only the legacy path creates the vector delete trigger and backfills a HITL request.
@@ -226,7 +231,7 @@ describe("migration ledger boot: the rest", () => {
 			const ledger = ledgerOf(file);
 			const again = await boot(file, { forced: true });
 			expectHealthy(file, again, "forced");
-			expect(again.out).toContain("verified through 0023_transcript_cursors; recorded 0");
+			expect(again.out).toContain(`verified through ${NEWEST}; recorded 0`);
 			expect(schemaOf(file)).toEqual(schema);
 			expect(ledgerOf(file)).toEqual(ledger);
 		},
@@ -273,7 +278,8 @@ describe("migration ledger boot: the rest", () => {
 			const refused = await boot(file, { forced: true });
 			expect(refused.code).toBe(1);
 			expect(refused.err).toContain("[boot]");
-			expect(refused.err).toContain("0022_fork_tool_calls");
+			// The migration after the dropped index (the first one the ledger can't cover) is the one named.
+			expect(refused.err).toContain(TAGS[22] as string);
 			expect(refused.err).toContain("0.11.0");
 			expect(refused.err).not.toContain("    at ");
 			// It wrote nothing.
@@ -304,12 +310,12 @@ describe("migration ledger boot: the rest", () => {
 				idx: tail.idx + 1,
 				version: "6",
 				when: tail.when + 1000,
-				tag: "0024_ledger_probe",
+				tag: PROBE,
 				breakpoints: true,
 			});
 			writeFileSync(journalPath, JSON.stringify(journal));
 			writeFileSync(
-				join(migrations, "0024_ledger_probe.sql"),
+				join(migrations, `${PROBE}.sql`),
 				"ALTER TABLE `sessions` ADD `ledger_probe` text;--> statement-breakpoint\nCREATE TABLE `ledger_probe_t` (`id` integer PRIMARY KEY NOT NULL);",
 			);
 
@@ -324,7 +330,7 @@ describe("migration ledger boot: the rest", () => {
 			const legacyBoot = await boot(file, { cwd: folder });
 			expectHealthy(file, legacyBoot, "legacy");
 			expect(legacyBoot.out).toContain(
-				"verified through 0023_transcript_cursors; recorded 0; first unverified 0024_ledger_probe",
+				`verified through ${NEWEST}; recorded 0; first unverified ${PROBE}`,
 			);
 			expect(ledgerOf(file).length).toBe(TAGS.length);
 
@@ -345,7 +351,7 @@ describe("migration ledger boot: the rest", () => {
 			partial.close();
 			const refused = await boot(withPartial, { cwd: folder, forced: true });
 			expect(refused.code).toBe(1);
-			expect(refused.err).toContain("0024_ledger_probe");
+			expect(refused.err).toContain(PROBE);
 			expect(ledgerOf(withPartial).length).toBe(TAGS.length);
 		},
 		90_000,
@@ -419,11 +425,11 @@ function folderWithFutureEntry(sql: string): string {
 		idx: tail.idx + 1,
 		version: "6",
 		when: tail.when + 1000,
-		tag: "0024_future",
+		tag: FUTURE,
 		breakpoints: true,
 	});
 	writeFileSync(journalPath, JSON.stringify(journal));
-	writeFileSync(join(migrations, "0024_future.sql"), sql);
+	writeFileSync(join(migrations, `${FUTURE}.sql`), sql);
 	return folder;
 }
 

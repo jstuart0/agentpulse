@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router-dom";
 import { toast } from "sonner";
 import type { LaunchRequest, SupervisorRecord } from "../../shared/types.js";
 import { HostUpdateNotice } from "../components/HostUpdateNotice.js";
+import { InsecureCookiesNotice } from "../components/InsecureCookiesNotice.js";
 import { LabsBadge } from "../components/LabsBadge.js";
 import { AccountPanel } from "../components/settings/AccountPanel.js";
 import { AdminSettingsGroup } from "../components/settings/AdminSettingsGroup.js";
@@ -653,6 +654,7 @@ export function SettingsPage() {
 			<p className="text-sm text-muted-foreground mb-6">
 				Manage API keys, appearance, and dashboard configuration.
 			</p>
+			<InsecureCookiesNotice />
 
 			{settingsSectionOrder(ui.showTeamCopy).map((id) => (
 				<Fragment key={id}>{sections[id]}</Fragment>

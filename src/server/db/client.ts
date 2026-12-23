@@ -1130,7 +1130,7 @@ async function runLegacySqliteInit(sqlite: Database): Promise<void> {
 		"CREATE INDEX IF NOT EXISTS idx_managed_delivery_receipts_created_at ON managed_delivery_receipts(created_at)",
 		// Migration 0022 (AGEN-123): the owner-only record of what each fork tool call ran.
 		...FORK_TOOL_CALLS_DDL_SQLITE,
-		// Migration 0023 (AGEN-163): where the transcript sync stands in each session's file.
+		// Migration 0024 (AGEN-163): where the transcript sync stands in each session's file.
 		...TRANSCRIPT_CURSORS_DDL_SQLITE,
 		// Migration 0020 (AGEN-87): Codex approvals and their append-only audit. The
 		// approvals table is born with its cascade FK, so it is not in
@@ -1370,6 +1370,8 @@ async function runLegacySqliteInit(sqlite: Database): Promise<void> {
 		"ALTER TABLE auth_sessions ADD COLUMN sso_subject TEXT",
 		"ALTER TABLE auth_sessions ADD COLUMN sso_username TEXT",
 		"ALTER TABLE auth_sessions ADD COLUMN provider TEXT",
+		// A row's cookie was issued with the Secure attribute. Pre-existing rows get 0.
+		"ALTER TABLE auth_sessions ADD COLUMN cookie_secure INTEGER NOT NULL DEFAULT 0",
 		// AGEN-9: API key scopes. DEFAULT '["ingest"]' backfills all existing rows
 		// to ingest-only, closing the supervisor-management escalation hole.
 		"ALTER TABLE api_keys ADD COLUMN scopes TEXT NOT NULL DEFAULT '[\"ingest\"]'",

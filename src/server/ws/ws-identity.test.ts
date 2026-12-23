@@ -237,6 +237,28 @@ describe("the upgrade refuses a user who may not hold a socket", () => {
 	});
 });
 
+describe("the upgrade refuses a session that wasn't issued Secure while the server issues Secure cookies", () => {
+	const mutableConfig = config as Record<string, unknown>;
+	const original = { isProduction: config.isProduction, insecureCookies: config.insecureCookies };
+	afterEach(() => {
+		mutableConfig.isProduction = original.isProduction;
+		mutableConfig.insecureCookies = original.insecureCookies;
+	});
+
+	test("a row seeded cookie_secure=false (the pre-upgrade shape) gets 401 under a secure config and upgrades under a non-production one", async () => {
+		// localUserWithCookie issues under the test (non-production) config, so the row is not Secure.
+		const a = await localUserWithCookie("ws-loose");
+		const socket = await connect(a.cookie);
+		expect(socket.ws.readyState).toBe(WebSocket.OPEN);
+		socket.ws.close();
+
+		// The same row, once the server issues Secure cookies.
+		mutableConfig.isProduction = true;
+		mutableConfig.insecureCookies = false;
+		expect((await upgradeStatus(a.cookie)).status).toBe(401);
+	});
+});
+
 describe("the heartbeat re-check closes sockets without any local call", () => {
 	test("a user disabled directly in the database loses their socket on the next sweep; others keep theirs", async () => {
 		const a = await localUserWithCookie("hb-a");

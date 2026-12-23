@@ -31,6 +31,7 @@ const {
 	ModeLockedByEnvError,
 	ServiceKeysUndecidedError,
 	TeamRequiresAuthError,
+	TeamRequiresSecureCookiesError,
 	HumanAdminRequiredError,
 	InvalidServiceKeyDecisionError,
 	warnAboutUnlistedAdminServiceKeysAtBoot,
@@ -45,6 +46,10 @@ const LIST_KEY = "instance.adminServiceKeyIds";
 const PASSWORD = "a-very-long-password-123";
 
 const originalDisableAuth = config.disableAuth;
+const originalCookieConfig = {
+	isProduction: config.isProduction,
+	insecureCookies: config.insecureCookies,
+};
 const originalBootstrapUser = config.localAdminUsername;
 const originalBootstrapPassword = config.localAdminPassword;
 const originalModeEnv = process.env[MODE_ENV];
@@ -56,6 +61,7 @@ function restoreProcessState() {
 	if (originalSubjectsEnv === undefined) delete process.env[SUBJECTS_ENV];
 	else process.env[SUBJECTS_ENV] = originalSubjectsEnv;
 	(config as Record<string, unknown>).disableAuth = originalDisableAuth;
+	Object.assign(config as Record<string, unknown>, originalCookieConfig);
 	(config as Record<string, unknown>).localAdminUsername = originalBootstrapUser;
 	(config as Record<string, unknown>).localAdminPassword = originalBootstrapPassword;
 	_setModeSwitchStepHookForTest(null);
@@ -202,6 +208,30 @@ describe("assertBootable — what refuses to start", () => {
 		await expect(assertBootable()).rejects.toThrow(/AGENTPULSE_MODE=solo/);
 	});
 
+	test("team with insecure cookies in effect is refused, and the message leads with HTTPS before AGENTPULSE_MODE=solo", async () => {
+		process.env[MODE_ENV] = "team";
+		Object.assign(config as Record<string, unknown>, { isProduction: true, insecureCookies: true });
+		let message = "";
+		try {
+			await assertBootable();
+		} catch (err) {
+			message = (err as Error).message;
+		}
+		expect(message).toMatch(/HTTPS/);
+		expect(message).toMatch(/AGENTPULSE_MODE=solo/);
+		expect(message.indexOf("HTTPS")).toBeLessThan(message.indexOf("AGENTPULSE_MODE=solo"));
+	});
+
+	test("the flag outside production has no effect: team boots", async () => {
+		process.env[MODE_ENV] = "team";
+		bootstrapEnv("boot-admin", PASSWORD);
+		Object.assign(config as Record<string, unknown>, {
+			isProduction: false,
+			insecureCookies: true,
+		});
+		await expect(assertBootable()).resolves.toBeUndefined();
+	});
+
 	test("a stored team mode under DISABLE_AUTH is refused too", async () => {
 		await storeMode("team");
 		(config as Record<string, unknown>).disableAuth = true;
@@ -330,6 +360,20 @@ describe("setMode — who may switch, and when", () => {
 			setMode({ mode: "team", serviceKeyDecisions: [] }, humanActor(admin.id)),
 		).rejects.toBeInstanceOf(TeamRequiresAuthError);
 		expect(await settingValue(MODE_KEY)).toBeUndefined();
+	});
+
+	test("refuses team while insecure cookies are in effect, and writes nothing; solo and a non-production flag are unaffected", async () => {
+		const admin = await seedAdmin();
+		Object.assign(config as Record<string, unknown>, { isProduction: true, insecureCookies: true });
+		await expect(
+			setMode({ mode: "team", serviceKeyDecisions: [] }, humanActor(admin.id)),
+		).rejects.toBeInstanceOf(TeamRequiresSecureCookiesError);
+		expect(await settingValue(MODE_KEY)).toBeUndefined();
+
+		Object.assign(config as Record<string, unknown>, { isProduction: false });
+		await expect(
+			setMode({ mode: "team", serviceKeyDecisions: [] }, humanActor(admin.id)),
+		).resolves.toMatchObject({ mode: "team" });
 	});
 
 	test("refuses an actor that isn't a human admin, and writes nothing", async () => {

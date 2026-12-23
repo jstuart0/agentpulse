@@ -41,6 +41,9 @@ export const config = {
 	initialApiKey: process.env.AGENTPULSE_INITIAL_API_KEY || "",
 	disableAuth: process.env.DISABLE_AUTH === "true",
 	isProduction: process.env.NODE_ENV === "production",
+	// Exact "true" only. Opts a solo production server out of the Secure
+	// session-cookie attribute (plain-http LAN). See auth/session-cookie.ts.
+	insecureCookies: process.env.AGENTPULSE_INSECURE_COOKIES === "true",
 	dataDir: process.env.DATA_DIR || "./data",
 	sqlitePathOverride: process.env.SQLITE_PATH || "",
 

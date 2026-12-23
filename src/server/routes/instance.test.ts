@@ -26,6 +26,10 @@ const { apiKeys, sessions, settings } = await import("../db/schema/index.js");
 const { app } = await import("../app.js");
 
 const originalDisableAuth = config.disableAuth;
+const originalCookieConfig = {
+	isProduction: config.isProduction,
+	insecureCookies: config.insecureCookies,
+};
 const MODE_ENV = "AGENTPULSE_MODE";
 const originalModeEnv = process.env[MODE_ENV];
 
@@ -35,6 +39,7 @@ beforeAll(async () => {
 
 async function reset() {
 	(config as Record<string, unknown>).disableAuth = originalDisableAuth;
+	Object.assign(config as Record<string, unknown>, originalCookieConfig);
 	if (originalModeEnv === undefined) delete process.env[MODE_ENV];
 	else process.env[MODE_ENV] = originalModeEnv;
 	await resetIdentityState();
@@ -384,6 +389,22 @@ describe("PUT /instance/mode: switching to team", () => {
 		const res = await app.request(MODE, jsonRequest("PUT", { mode: "team" }, headers));
 		expect(res.status).toBe(401);
 		expect(other.id).not.toBe(admin.id);
+	});
+});
+
+describe("PUT /instance/mode: with insecure cookies in effect", () => {
+	test("team is refused with 400 team_requires_secure_cookies and nothing is stored", async () => {
+		const admin = await seedLocalUser("in-insecure-admin", "admin");
+		Object.assign(config as Record<string, unknown>, { isProduction: true, insecureCookies: true });
+		// Issued under the flag, so the row is accepted while the flag is in effect.
+		const headers = await cookieHeadersFor(admin.id);
+		const res = await app.request(
+			MODE,
+			jsonRequest("PUT", { mode: "team", serviceKeyDecisions: [] }, headers),
+		);
+		expect(res.status).toBe(400);
+		expect(((await res.json()) as { error: string }).error).toBe("team_requires_secure_cookies");
+		expect(await storedMode()).toBeNull();
 	});
 });
 

@@ -18,6 +18,7 @@ import {
 	type ServiceKeyDecision,
 	ServiceKeysUndecidedError,
 	TeamRequiresAuthError,
+	TeamRequiresSecureCookiesError,
 	getInstanceCounts,
 	setMode,
 } from "../services/instance-mode.js";
@@ -92,6 +93,9 @@ instanceRouter.put("/instance/mode", async (c: Context) => {
 	} catch (err) {
 		if (err instanceof ModeLockedByEnvError) return c.json({ error: "mode_locked_by_env" }, 409);
 		if (err instanceof TeamRequiresAuthError) return c.json({ error: "team_requires_auth" }, 400);
+		if (err instanceof TeamRequiresSecureCookiesError) {
+			return c.json({ error: "team_requires_secure_cookies" }, 400);
+		}
 		if (err instanceof HumanAdminRequiredError) {
 			return c.json({ error: "human_admin_required" }, 403);
 		}

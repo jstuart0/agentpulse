@@ -44,6 +44,9 @@ export const EXPECTED_SUITES: readonly string[] = [
 	"src/server/services/transcript-sync-cursor.test.ts",
 	"src/server/services/transcript-sync-path.test.ts",
 	"src/server/db/transcript-cursors-migration.test.ts",
+	// AGEN-161: auth_sessions.cookie_secure (migration 0023); migrations.test.ts is covered by the src/server/db token.
+	"src/server/services/local-auth-session-secure.test.ts",
+	"src/server/db/migrations.test.ts",
 ];
 
 /** Every path-like token of every `run:` block (folded `>-`, literal `|` or one line). */

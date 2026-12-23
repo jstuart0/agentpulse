@@ -67,8 +67,8 @@ describe("sqlite migration ledger: fidelity", () => {
 		"records every journal entry, with the hash and created_at drizzle's own migrate() writes",
 		async () => {
 			const db = track(await legacyBuiltDb());
-			// Population floor: the journal this test is about has at least the 23 entries shipped today.
-			expect(TAGS.length).toBeGreaterThanOrEqual(23);
+			// Population floor: the journal this test is about has at least the 24 entries shipped today.
+			expect(TAGS.length).toBeGreaterThanOrEqual(24);
 			const report = legacy(db);
 			expect(report.recorded).toEqual(TAGS);
 			expect(report.verifiedThrough).toBe(TAGS.at(-1) as string);
@@ -123,15 +123,15 @@ describe("sqlite migration ledger: the legacy-built database, changed", () => {
 			forced: "gap",
 		},
 		{
-			name: "an earlier entry's table dropped (0022)",
+			name: "an entry's table dropped while a later entry is intact (0022)",
 			sql: "DROP TABLE fork_tool_calls",
 			through: "0021_control_actions_session_index",
 			forced: "gap",
 		},
 		{
-			name: "the last entry's table dropped (0023)",
+			name: "the last entry's table dropped (0024)",
 			sql: "DROP TABLE transcript_cursors",
-			through: "0022_fork_tool_calls",
+			through: "0023_auth_session_cookie_secure",
 			forced: "none",
 		},
 		{
@@ -173,7 +173,7 @@ describe("sqlite migration ledger: the legacy-built database, changed", () => {
 		{
 			name: "the FTS table dropped (not a migration's object)",
 			sql: "DROP TABLE search_events_fts",
-			through: "0023_transcript_cursors",
+			through: TAGS.at(-1) as string,
 			forced: "none",
 		},
 		{

@@ -80,6 +80,9 @@ jobs:
       - name: Build server
         run: bun run build:server
 
+      - name: Server bundle is a production build
+        run: bun run check:server-bundle-production
+
       - name: Bundled server serves the embedded installers
         run: bun run check:bundled-installers
 

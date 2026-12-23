@@ -61,6 +61,10 @@ on:
       - "src/server/services/retention-service.ts"
       # AGEN-163: the transcript cursor table and the worker over it
       - "src/server/services/transcript-*"
+      # AGEN-161: auth_sessions.cookie_secure (migration 0023) and the session acceptance rule
+      - "src/server/auth/session-cookie*"
+      - "src/server/services/local-auth-service*"
+      - "src/server/services/pairing-service.ts"
       - ".github/workflows/codex-approvals-postgres.yml"
 
 concurrency:
@@ -141,6 +145,7 @@ jobs:
           src/server/services/transcript-sync-cursor.test.ts
           src/server/services/transcript-sync-path.test.ts
           src/server/db/transcript-cursors-migration.test.ts
+          src/server/services/local-auth-session-secure.test.ts
 
       - name: Claude turn guard and Stop (Postgres backend; a skipped test fails the job)
         env:

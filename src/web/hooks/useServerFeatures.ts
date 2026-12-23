@@ -1,26 +1,42 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api.js";
 
-/** The server's advertised features, read once per page load and shared by whoever asks. */
-let pending: Promise<ReadonlySet<string> | null> | null = null;
+type Capabilities = Awaited<ReturnType<typeof api.getCapabilities>>;
 
-function loadServerFeatures(): Promise<ReadonlySet<string> | null> {
-	pending ??= api
-		.getCapabilities()
-		.then(
-			(answer) =>
-				new Set(
-					Object.entries(answer.features ?? {})
-						.filter(([, on]) => on === true)
-						.map(([name]) => name),
-				),
-		)
-		.catch(() => {
-			// A failed read is not remembered: the next dialog asks again.
-			pending = null;
-			return null;
-		});
+/** The server's capabilities, read once per page load and shared by whoever asks. */
+let pending: Promise<Capabilities | null> | null = null;
+
+function loadCapabilities(): Promise<Capabilities | null> {
+	pending ??= api.getCapabilities().catch(() => {
+		// A failed read is not remembered: the next reader asks again.
+		pending = null;
+		return null;
+	});
 	return pending;
+}
+
+function featuresOf(answer: Capabilities | null): ReadonlySet<string> | null {
+	if (answer === null) return null;
+	return new Set(
+		Object.entries(answer.features ?? {})
+			.filter(([, on]) => on === true)
+			.map(([name]) => name),
+	);
+}
+
+/** The server's `/capabilities` answer, or null until it is known (or if it can't be read). */
+export function useCapabilities(): Capabilities | null {
+	const [caps, setCaps] = useState<Capabilities | null>(null);
+	useEffect(() => {
+		let live = true;
+		void loadCapabilities().then((next) => {
+			if (live) setCaps(next);
+		});
+		return () => {
+			live = false;
+		};
+	}, []);
+	return caps;
 }
 
 /**
@@ -29,15 +45,5 @@ function loadServerFeatures(): Promise<ReadonlySet<string> | null> {
  * would refuse.
  */
 export function useServerFeatures(): ReadonlySet<string> | null {
-	const [features, setFeatures] = useState<ReadonlySet<string> | null>(null);
-	useEffect(() => {
-		let live = true;
-		void loadServerFeatures().then((next) => {
-			if (live) setFeatures(next);
-		});
-		return () => {
-			live = false;
-		};
-	}, []);
-	return features;
+	return featuresOf(useCapabilities());
 }

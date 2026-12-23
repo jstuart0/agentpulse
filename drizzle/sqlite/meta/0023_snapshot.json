@@ -1,7 +1,7 @@
 {
 	"version": "6",
 	"dialect": "sqlite",
-	"id": "e1780ba2-4ac4-4386-8d15-ebed8a2684b5",
+	"id": "de61794f-e623-492c-b48b-417718fce64c",
 	"prevId": "31f8fe55-0aec-462f-bd3f-5c186d5be9cb",
 	"tables": {
 		"ai_action_requests": {
@@ -1538,6 +1538,14 @@
 					"primaryKey": false,
 					"notNull": false,
 					"autoincrement": false
+				},
+				"cookie_secure": {
+					"name": "cookie_secure",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false,
+					"default": false
 				}
 			},
 			"indexes": {},
@@ -4433,105 +4441,6 @@
 			"compositePrimaryKeys": {},
 			"uniqueConstraints": {},
 			"checkConstraints": {}
-		},
-		"transcript_cursors": {
-			"name": "transcript_cursors",
-			"columns": {
-				"session_id": {
-					"name": "session_id",
-					"type": "text",
-					"primaryKey": true,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"byte_offset": {
-					"name": "byte_offset",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false,
-					"default": 0
-				},
-				"file_dev": {
-					"name": "file_dev",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"file_ino": {
-					"name": "file_ino",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"head_hash": {
-					"name": "head_hash",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"head_len": {
-					"name": "head_len",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false,
-					"default": 0
-				},
-				"skipping": {
-					"name": "skipping",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false,
-					"default": false
-				},
-				"state": {
-					"name": "state",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false,
-					"default": "'ok'"
-				},
-				"reject_reason": {
-					"name": "reject_reason",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"updated_at": {
-					"name": "updated_at",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				}
-			},
-			"indexes": {},
-			"foreignKeys": {
-				"transcript_cursors_session_id_sessions_session_id_fk": {
-					"name": "transcript_cursors_session_id_sessions_session_id_fk",
-					"tableFrom": "transcript_cursors",
-					"tableTo": "sessions",
-					"columnsFrom": ["session_id"],
-					"columnsTo": ["session_id"],
-					"onDelete": "cascade",
-					"onUpdate": "no action"
-				}
-			},
-			"compositePrimaryKeys": {},
-			"uniqueConstraints": {},
-			"checkConstraints": {
-				"ck_transcript_cursors_state": {
-					"name": "ck_transcript_cursors_state",
-					"value": "\"transcript_cursors\".\"state\" IN ('ok','excluded','rejected')"
-				}
-			}
 		},
 		"users": {
 			"name": "users",
