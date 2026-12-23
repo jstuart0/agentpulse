@@ -394,6 +394,8 @@ describe("authority fixes (review batch)", () => {
 		const viewer = { userId: null, keyId: null, role: "admin" as const, mode: "solo" as const };
 		const view = await store.getRunForViewer(id, viewer);
 		expect(view?.mine).toBe(true);
+		const { summaryLeaseSeconds } = await import("../session-summary/service-limits.js");
+		expect(view?.kind === "run" && view.stopsAfterSeconds).toBe(summaryLeaseSeconds());
 		const list = await store.listRunsForViewer(viewer);
 		expect(list.find((r) => r.id === id)?.mine).toBe(true);
 	});

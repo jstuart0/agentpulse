@@ -178,3 +178,19 @@ describe("review fixes", () => {
 		expect(isKnownZone("  ")).toBe(false);
 	});
 });
+
+describe("generate button while busy", () => {
+	test("stays offered, reading Generating, while a request or the newest run is going", () => {
+		const busy = generateState("2033-03-09", settings(), view(), NOW, true);
+		expect(busy).toEqual({ ok: false, reason: null, generating: true });
+		const running = generateState(
+			"2033-03-09",
+			settings(),
+			view({ latest: { status: "running", errorCode: null } }),
+			NOW,
+			false,
+		);
+		expect(running).toEqual({ ok: false, reason: null, generating: true });
+		expect(generateState("2033-03-09", settings(), view(), NOW, false).generating).toBeUndefined();
+	});
+});

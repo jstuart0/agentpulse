@@ -143,3 +143,39 @@ export function consentOffer(
 	if (!flagOn && !consented) return { visible: false, mayTurnOn: false };
 	return { visible: true, mayTurnOn: flagOn && control === "toggle" };
 }
+
+export type ConsentAction = "grant" | "withdraw" | "confirm_withdraw";
+
+/**
+ * What a press on the consent switch does. Turning it off deletes the finished reports that include the session
+ * and turning it back on doesn't restore them, so a withdrawal that would delete any asks first; with none to
+ * delete it goes straight through.
+ */
+export function consentAction(consented: boolean, affectedReports: number): ConsentAction {
+	if (!consented) return "grant";
+	return affectedReports > 0 ? "confirm_withdraw" : "withdraw";
+}
+
+/** Whole minutes (rounded up, at least one) for a limit in seconds. */
+export function limitMinutes(seconds: number): number {
+	return Math.max(1, Math.ceil(seconds / 60));
+}
+
+/** The lines a queued or running report shows: when it started and when it stops by itself. */
+export function progressLines(run: {
+	status: string;
+	startedAt: string | null;
+	createdAt: string;
+	stopsAfterSeconds?: number;
+}): string[] {
+	if (run.status !== "queued" && run.status !== "running") return [];
+	const lines: string[] = [];
+	const when = run.startedAt ?? run.createdAt;
+	const t = Date.parse(when);
+	const shown = Number.isNaN(t) ? when : new Date(t).toLocaleTimeString();
+	lines.push(run.startedAt ? PAGE.startedAt(shown) : PAGE.waitingToStart);
+	if (run.status === "running" && run.stopsAfterSeconds) {
+		lines.push(PAGE.stopsBy(limitMinutes(run.stopsAfterSeconds)));
+	}
+	return lines;
+}

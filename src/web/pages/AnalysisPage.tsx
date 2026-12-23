@@ -31,6 +31,7 @@ import {
 	entryStatusText,
 	entryTitle,
 	previewNotes,
+	progressLines,
 	rangeFor,
 	reportHeading,
 	shouldPoll,
@@ -60,6 +61,7 @@ export function AnalysisPage() {
 	const [preview, setPreview] = useState<AnalysisPreview | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const [cancelError, setCancelError] = useState<string | null>(null);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [runs, setRuns] = useState<AnalysisRunListEntry[] | null>(null);
 	const [selected, setSelected] = useState<string | null>(null);
@@ -186,16 +188,18 @@ export function AnalysisPage() {
 	}
 
 	async function cancel(id: string) {
+		setCancelError(null);
 		try {
 			await api.cancelAnalysisRun(id);
 			await loadRuns();
 			await loadDetail(id);
 		} catch (err) {
-			setError(refusalText(err));
+			setCancelError(refusalText(err));
 		}
 	}
 
 	function choose(id: string) {
+		setCancelError(null);
 		setSelected(id);
 		setFocusDetail(true);
 	}
@@ -416,6 +420,7 @@ export function AnalysisPage() {
 							<RunDetail
 								run={detail}
 								headingRef={headingRef}
+								cancelError={cancelError}
 								onCancel={() => void cancel(detail.id)}
 							/>
 						)}
@@ -432,10 +437,12 @@ function RunDetail({
 	run,
 	headingRef,
 	onCancel,
+	cancelError,
 }: {
 	run: AnalysisRunResponse;
 	headingRef: HeadingRef;
 	onCancel: () => void;
+	cancelError: string | null;
 }) {
 	if (run.kind === "tombstone") {
 		return (
@@ -458,17 +465,21 @@ function RunDetail({
 			</section>
 		);
 	}
-	return <ViewDetail run={run} headingRef={headingRef} onCancel={onCancel} />;
+	return (
+		<ViewDetail run={run} headingRef={headingRef} onCancel={onCancel} cancelError={cancelError} />
+	);
 }
 
 function ViewDetail({
 	run,
 	headingRef,
 	onCancel,
+	cancelError,
 }: {
 	run: AnalysisRunView;
 	headingRef: HeadingRef;
 	onCancel: () => void;
+	cancelError: string | null;
 }) {
 	const reason = errorText(run.errorCode);
 	return (
@@ -485,17 +496,28 @@ function ViewDetail({
 				{reportHeading(run.scope.length, run.timeFrom, run.timeTo)}
 			</h2>
 			<div className="flex items-center justify-between gap-2">
-				<output className="text-xs font-medium">{RUN_STATUS_LABEL[run.status]}</output>
+				<p className="text-xs font-medium">{RUN_STATUS_LABEL[run.status]}</p>
 				{run.status === "queued" && run.mine && (
 					<button
 						type="button"
 						onClick={onCancel}
+						aria-describedby={cancelError ? "an-cancel-error" : undefined}
 						className="text-xs px-3 py-1 min-h-[44px] md:min-h-0 rounded border border-border hover:bg-muted"
 					>
 						{PAGE.cancelButton}
 					</button>
 				)}
 			</div>
+			{progressLines(run).map((line) => (
+				<p key={line} className="text-[11px] text-muted-foreground">
+					{line}
+				</p>
+			))}
+			{cancelError && (
+				<p id="an-cancel-error" className="text-xs text-red-800 dark:text-red-300">
+					{cancelError}
+				</p>
+			)}
 			{reason && <p className="text-xs text-red-800 dark:text-red-300">{reason}</p>}
 			<ReportBody report={run.report} coverage={run.coverage} />
 		</section>

@@ -1,19 +1,21 @@
 import { Info } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Session } from "../../../shared/types.js";
 import { useOwnershipUi } from "../../hooks/useOwnershipUi.js";
 import { CONSENT } from "../../lib/analysis-copy.js";
 import { api } from "../../lib/api.js";
-import { consentControl, consentOffer } from "../../pages/analysis-view-state.js";
+import { consentAction, consentControl, consentOffer } from "../../pages/analysis-view-state.js";
 import { useLabsStore } from "../../stores/labs-store.js";
 import { useUserStore } from "../../stores/user-store.js";
+import { ConfirmDialog } from "../ConfirmDialog.js";
 
 export type ConsentToggleVariant = "header" | "menu";
 
 /**
  * "Include in analysis reports" (AGEN-165). The Labs flag gates only turning it on: a session that is included
- * stays visible so it can always be removed. The server decides every change, this mirrors it. Consent covers
- * everything the session recorded.
+ * stays visible so it can always be removed. The server decides every change, this mirrors it. Turning it off
+ * deletes the finished reports that include the session, so it asks first when there are any.
  */
 export function AnalysisConsentToggle({
 	session,
@@ -27,58 +29,128 @@ export function AnalysisConsentToggle({
 	const userId = useUserStore((s) => s.userId);
 	const effectiveRole = useUserStore((s) => s.effectiveRole);
 	const [consented, setConsented] = useState<boolean | null>(null);
+	const [affected, setAffected] = useState(0);
 	const [pending, setPending] = useState(false);
 	const [message, setMessage] = useState<string | null>(null);
 	const [failedChange, setFailedChange] = useState<boolean | null>(null);
 	const [helpOpen, setHelpOpen] = useState(false);
+	const [confirming, setConfirming] = useState<number | null>(null);
+	const [confirmError, setConfirmError] = useState<string | null>(null);
+	const [removed, setRemoved] = useState(false);
 	const helpId = useId();
 	const alive = useRef(true);
+	const rootRef = useRef<HTMLDivElement>(null);
+	const infoRef = useRef<HTMLButtonElement>(null);
+	const removedRef = useRef<HTMLElement>(null);
 	const sessionId = session.sessionId;
+	const sessionName = session.displayName ?? sessionId;
 
 	useEffect(() => {
 		alive.current = true;
 		setConsented(null);
 		setFailedChange(null);
 		setMessage(null);
+		setRemoved(false);
 		api
 			.getAnalysisConsent(sessionId)
-			.then((s) => alive.current && setConsented(s.consented && s.valid))
+			.then((s) => {
+				if (!alive.current) return;
+				setConsented(s.consented && s.valid);
+				setAffected(s.affectedReports ?? 0);
+			})
 			.catch(() => alive.current && setConsented(null));
 		return () => {
 			alive.current = false;
 		};
 	}, [sessionId]);
 
+	// The help popover closes on Escape (focus back on its button) and on a press outside it.
+	useEffect(() => {
+		if (!helpOpen || variant !== "header") return;
+		function onKey(e: KeyboardEvent) {
+			if (e.key !== "Escape") return;
+			setHelpOpen(false);
+			infoRef.current?.focus();
+		}
+		function onPointer(e: MouseEvent) {
+			if (!rootRef.current?.contains(e.target as Node)) setHelpOpen(false);
+		}
+		document.addEventListener("keydown", onKey);
+		document.addEventListener("mousedown", onPointer);
+		return () => {
+			document.removeEventListener("keydown", onKey);
+			document.removeEventListener("mousedown", onPointer);
+		};
+	}, [helpOpen, variant]);
+
+	// With the Labs flag off the switch has nothing left to offer once consent is removed: say so, and focus it.
+	useEffect(() => {
+		if (removed) removedRef.current?.focus();
+	}, [removed]);
+
 	const control = consentControl(ownership.ownerGatesSessionActions, session, {
 		userId,
 		effectiveRole,
 	});
-	if (consented === null) return null;
-	const { visible, mayTurnOn } = consentOffer(flagOn, consented, control);
-	if (!visible) return null;
-	const blocked = !consented && !mayTurnOn;
-	const disabled = pending || blocked;
+	if (consented === null && !removed) return null;
+	const offer = consentOffer(flagOn, consented === true, control);
+	if (!offer.visible && !removed) return null;
+	const mayTurnOn = offer.mayTurnOn;
 
-	async function change(next: boolean) {
+	async function change(next: boolean): Promise<boolean> {
 		setPending(true);
 		setMessage(null);
 		setFailedChange(null);
 		try {
 			const s = await api.setAnalysisConsent(sessionId, next);
-			if (alive.current) {
-				setConsented(s.consented && s.valid);
-				setMessage(next ? CONSENT.grantedLive : CONSENT.withdrawnLive);
-			}
+			if (!alive.current) return true;
+			const now = s.consented && s.valid;
+			setConsented(now);
+			setAffected(s.affectedReports ?? 0);
+			setMessage(next ? CONSENT.grantedLive : CONSENT.withdrawnLive);
+			if (!next && !flagOn) setRemoved(true);
+			return true;
 		} catch {
 			if (alive.current) {
 				setMessage(CONSENT.failed);
 				setFailedChange(next);
 			}
+			return false;
 		} finally {
 			if (alive.current) setPending(false);
 		}
 	}
 
+	async function press() {
+		if (pending || consented === null) return;
+		const current = consented;
+		let count = affected;
+		if (current) {
+			// A report finished since this page loaded still counts: ask the server now.
+			try {
+				count = (await api.getAnalysisConsent(sessionId)).affectedReports ?? affected;
+			} catch {
+				count = affected;
+			}
+		}
+		const action = consentAction(current, count);
+		if (action === "confirm_withdraw") {
+			setConfirmError(null);
+			setConfirming(count);
+			return;
+		}
+		await change(action === "grant");
+	}
+
+	async function confirmWithdraw() {
+		setConfirmError(null);
+		const ok = await change(false);
+		if (ok) setConfirming(null);
+		else setConfirmError(CONSENT.failed);
+	}
+
+	const blocked = consented === false && !mayTurnOn;
+	const disabled = pending || blocked;
 	const help = !flagOn ? CONSENT.flagOff : blocked ? CONSENT.notAllowedGrant : CONSENT.help;
 	const status = pending ? CONSENT.pending : message;
 	const retry =
@@ -92,54 +164,122 @@ export function AnalysisConsentToggle({
 			</button>
 		) : null;
 
+	const dialog =
+		confirming !== null ? (
+			<ConfirmDialog
+				title={CONSENT.confirmTitle(sessionName)}
+				destructive
+				confirmLabel={CONSENT.confirmButton}
+				busyLabel={CONSENT.confirmBusy}
+				busy={pending}
+				error={confirmError}
+				fallbackFocusId="session-more-actions"
+				onConfirm={() => void confirmWithdraw()}
+				onCancel={() => setConfirming(null)}
+			>
+				<p>{CONSENT.confirmBody(confirming)}</p>
+			</ConfirmDialog>
+		) : null;
+
 	if (variant === "menu") {
 		return (
-			<div className="px-3 py-1.5 text-xs space-y-1">
-				<button
-					type="button"
-					role="menuitemcheckbox"
-					aria-checked={consented}
-					aria-disabled={disabled}
-					aria-describedby={helpId}
-					onClick={() => {
-						if (!disabled) void change(!consented);
-					}}
-					className="flex w-full items-center gap-2 min-h-[44px] text-left aria-disabled:opacity-60"
-				>
-					<span
-						aria-hidden="true"
-						className={`inline-block h-4 w-4 rounded border border-border text-center leading-4 ${
-							consented ? "bg-primary text-primary-foreground" : ""
-						}`}
+			<>
+				{removed && !consented ? (
+					<button
+						type="button"
+						role="menuitem"
+						aria-disabled="true"
+						ref={removedRef as React.RefObject<HTMLButtonElement>}
+						className="block w-full px-3 py-1.5 min-h-[44px] text-left text-xs text-muted-foreground"
 					>
-						{consented ? "✓" : ""}
-					</span>
-					<span>{CONSENT.label}</span>
-				</button>
-				<p id={helpId} className="text-[11px] text-muted-foreground max-w-[18rem]">
-					{help}
-				</p>
-				<output className="text-[11px]">
-					{status}
-					{retry}
-				</output>
-			</div>
+						{CONSENT.removedHere}
+					</button>
+				) : (
+					<>
+						<button
+							type="button"
+							role="menuitemcheckbox"
+							aria-checked={consented === true}
+							aria-disabled={disabled}
+							onClick={() => void press()}
+							className="block w-full px-3 py-1.5 min-h-[44px] text-left text-xs hover:bg-muted aria-disabled:opacity-60"
+						>
+							<span className="flex items-center gap-2">
+								<span
+									aria-hidden="true"
+									className={`inline-block h-4 w-4 rounded border border-border text-center leading-4 ${
+										consented ? "bg-primary text-primary-foreground" : ""
+									}`}
+								>
+									{consented ? "✓" : ""}
+								</span>
+								{CONSENT.label}
+								{pending ? ` (${CONSENT.pending})` : ""}
+							</span>
+							<span className="block pl-6 text-[11px] text-muted-foreground">
+								{blocked ? CONSENT.notAllowedGrant : CONSENT.menuShort}
+							</span>
+						</button>
+						<button
+							type="button"
+							role="menuitem"
+							aria-expanded={helpOpen}
+							onClick={() => setHelpOpen((v) => !v)}
+							className="block w-full px-3 py-1.5 min-h-[44px] text-left text-xs hover:bg-muted"
+						>
+							{CONSENT.menuMore}
+							{helpOpen && (
+								<span className="mt-1 block max-w-[18rem] text-[11px] text-muted-foreground">
+									{help}
+								</span>
+							)}
+						</button>
+						{failedChange !== null && (
+							<button
+								type="button"
+								role="menuitem"
+								onClick={() => void change(failedChange)}
+								className="block w-full px-3 py-1.5 min-h-[44px] text-left text-xs text-red-800 dark:text-red-300 hover:bg-muted"
+							>
+								{CONSENT.failed} {CONSENT.retry}
+							</button>
+						)}
+					</>
+				)}
+				{dialog}
+				{createPortal(
+					<output className="sr-only" aria-live="polite">
+						{status}
+					</output>,
+					document.body,
+				)}
+			</>
+		);
+	}
+
+	if (removed && !consented) {
+		return (
+			<output
+				ref={removedRef as React.RefObject<HTMLOutputElement>}
+				tabIndex={-1}
+				className="inline-flex min-h-[44px] md:min-h-0 items-center rounded-md border border-border px-2.5 py-1 text-[11px] text-muted-foreground outline-none"
+			>
+				{CONSENT.removedHere}
+			</output>
 		);
 	}
 
 	return (
-		<div className="relative flex items-center gap-1">
+		<div ref={rootRef} className="relative flex items-center gap-1">
 			<button
 				type="button"
 				role="switch"
-				aria-checked={consented}
+				aria-checked={consented === true}
 				aria-label={CONSENT.label}
 				aria-disabled={disabled}
 				aria-busy={pending}
 				aria-describedby={helpId}
-				onClick={() => {
-					if (!disabled) void change(!consented);
-				}}
+				onClick={() => void press()}
 				className="inline-flex min-h-[44px] md:min-h-0 items-center gap-2 rounded-md border border-border px-2.5 py-1 text-[11px] font-medium hover:bg-accent transition-colors aria-disabled:opacity-60"
 			>
 				<span
@@ -158,6 +298,7 @@ export function AnalysisConsentToggle({
 			</button>
 			<button
 				type="button"
+				ref={infoRef}
 				aria-label={CONSENT.infoLabel}
 				aria-expanded={helpOpen}
 				onClick={() => setHelpOpen((v) => !v)}
@@ -181,6 +322,7 @@ export function AnalysisConsentToggle({
 					{retry}
 				</output>
 			)}
+			{dialog}
 		</div>
 	);
 }

@@ -174,7 +174,7 @@ export function WorklogTab() {
 	}
 
 	async function generate(date: string) {
-		if (busy) return;
+		if (busy || !generation?.ok) return;
 		setBusy(true);
 		setError(null);
 		try {
@@ -372,27 +372,32 @@ export function WorklogTab() {
 						>
 							{WORKLOG.dayHeading(selected)}
 						</h2>
-						{generation && (generation.ok || generation.reason !== null) && (
-							<button
-								type="button"
-								onClick={() => void generate(selected)}
-								aria-disabled={!generation.ok}
-								aria-describedby={generation.reason ? "wl-generate-reason" : undefined}
-								className="text-xs px-3 py-1 min-h-[44px] md:min-h-0 rounded border border-border hover:bg-muted aria-disabled:opacity-50"
-							>
-								{view?.state === "none" ? WORKLOG.generateFirst : WORKLOG.generateButton}
-							</button>
-						)}
+						{generation &&
+							(generation.ok || generation.reason !== null || generation.generating) && (
+								<button
+									type="button"
+									onClick={() => void generate(selected)}
+									aria-disabled={!generation.ok}
+									aria-describedby={generation.reason ? "wl-generate-reason" : undefined}
+									className="text-xs px-3 py-1 min-h-[44px] md:min-h-0 rounded border border-border hover:bg-muted aria-disabled:opacity-50"
+								>
+									{generation.generating
+										? WORKLOG.generating
+										: view?.state === "none"
+											? WORKLOG.generateFirst
+											: WORKLOG.generateButton}
+								</button>
+							)}
 					</div>
 					{generation?.reason && (
-						<output id="wl-generate-reason" className="text-[11px] text-muted-foreground">
+						<p id="wl-generate-reason" className="text-[11px] text-muted-foreground">
 							{generation.reason}
-						</output>
+						</p>
 					)}
 					{view && (
-						<output className="text-xs">
+						<p className="text-xs">
 							{view.state === "log" ? WORKLOG_DAY_STATE_LABEL.log : WORKLOG_DAY_BODY[view.state]}
-						</output>
+						</p>
 					)}
 					{attemptNote && <p className="text-xs text-red-800 dark:text-red-300">{attemptNote}</p>}
 					{view?.timezone && (

@@ -85,6 +85,28 @@ async function team() {
 }
 
 describe("analysis-consent routes", () => {
+	test("the consent read counts the finished reports a withdrawal would delete", async () => {
+		const user = await seedLocalUser("ac-count");
+		const id = await seedSession(null);
+		const headers = await browser(user.id);
+		await put(id, headers, { consented: true });
+		const read = async () =>
+			((await (await get(id, await browser(user.id))).json()) as { affectedReports: number })
+				.affectedReports;
+		expect(await read()).toBe(0);
+		const H = await import("../test-utils/analysis-harness.js");
+		const queued = await H.queueRun([id]);
+		expect(await read()).toBe(0); // a queued run is not a finished report
+		const { aiAnalysisRuns } = await import("../db/schema/index.js");
+		await getDb()
+			.update(aiAnalysisRuns)
+			.set({ status: "succeeded" })
+			.where(eq(aiAnalysisRuns.id, queued));
+		expect(await read()).toBe(1);
+		const gone = await put(id, await browser(user.id), { consented: false });
+		expect(((await gone.json()) as { affectedReports: number }).affectedReports).toBe(0);
+	});
+
 	test("duplicate grant keeps granted_at", async () => {
 		const user = await seedLocalUser("ac-solo");
 		const id = await seedSession(null);

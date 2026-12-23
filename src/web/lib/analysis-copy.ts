@@ -116,6 +116,14 @@ export const CONSENT = {
 	retry: "Retry",
 	pending: "Saving…",
 	short: "Analysis reports",
+	menuShort: "Reports read this session's recorded activity.",
+	menuMore: "What this includes",
+	removedHere: "Removed from analysis reports.",
+	confirmTitle: (name: string) => `Remove ${name} from analysis reports?`,
+	confirmBody: (count: number) =>
+		`This deletes ${count} finished ${count === 1 ? "report" : "reports"} that include it. Turning it back on won't restore ${count === 1 ? "it" : "them"}.`,
+	confirmButton: "Remove and delete",
+	confirmBusy: "Removing…",
 	flagOff:
 		"Analysis reports are switched off in Labs. This session is still included; you can remove it.",
 	infoLabel: "About including this session in analysis reports",
@@ -171,6 +179,11 @@ export const PAGE = {
 		`${keyEvents} key ${keyEvents === 1 ? "event" : "events"}, ${actions} ${actions === 1 ? "action" : "actions"} read`,
 	coverageTruncated:
 		"Older activity in the range wasn't read: this session had more than a report reads.",
+	startedAt: (when: string) => `Started ${when}.`,
+	waitingToStart: "Waiting for its turn.",
+	stopsBy: (minutes: number) =>
+		`It stops by itself after about ${minutes} ${minutes === 1 ? "minute" : "minutes"} if the provider doesn't answer.`,
+	cancelRefused: "Couldn't cancel this report.",
 	removedLabel: "Removed",
 	hiddenLabel: "Hidden",
 } as const;

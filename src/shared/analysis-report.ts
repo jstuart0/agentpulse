@@ -167,6 +167,8 @@ export interface AnalysisRunView {
 	timeFrom: string;
 	timeTo: string;
 	attemptCount: number;
+	/** The configured limit after which a run the provider never answers ends by itself; absent from an older server. */
+	stopsAfterSeconds?: number;
 	errorCode: AnalysisErrorCode | string | null;
 	scope: AnalysisScopeSession[];
 	excludedSessionIds: string[];
@@ -302,6 +304,8 @@ export interface AnalysisCandidateSession {
 
 /** GET /sessions/:id/analysis-consent. */
 export interface AnalysisConsentState {
+	/** Finished reports that include the session; turning consent off deletes them. 0 when not consented. */
+	affectedReports: number;
 	consented: boolean;
 	valid: boolean;
 	grantedAt: string | null;

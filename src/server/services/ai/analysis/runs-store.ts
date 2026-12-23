@@ -37,6 +37,7 @@ import {
 import { executeRows } from "../../../db/sql-helpers.js";
 import { withTransaction } from "../../../db/with-transaction.js";
 import { canReadSession } from "../../authorization.js";
+import { summaryLeaseSeconds } from "../session-summary/service-limits.js";
 import { registerConsentWithdrawalHook, validConsentCondition } from "./consent.js";
 import { type ZoneRow, todayAndYesterday } from "./day-window.js";
 
@@ -116,6 +117,21 @@ export function ownsRunCondition(viewer: RunViewer) {
 		? sql`(${aiAnalysisRuns.requestedByUserId} IS NULL AND ${aiAnalysisRuns.requestedByKeyId} = ${viewer.keyId})`
 		: sql`1 = 0`;
 	return sql`(${byUser} OR ${byKey})`;
+}
+
+/** Finished reports a withdrawal for this session would delete: succeeded, not yet purged, linking the session. */
+export async function countFinishedReportsFor(sessionId: string): Promise<number> {
+	const [row] = await getDb()
+		.select({ n: sql<number>`COUNT(*)` })
+		.from(aiAnalysisRuns)
+		.where(
+			and(
+				eq(aiAnalysisRuns.status, "succeeded"),
+				isNull(aiAnalysisRuns.purgedAt),
+				sql`EXISTS (SELECT 1 FROM ${aiAnalysisRunSessions} WHERE ${aiAnalysisRunSessions.runId} = ${aiAnalysisRuns.id} AND ${aiAnalysisRunSessions.sessionId} = ${sessionId})`,
+			),
+		);
+	return Number(row?.n ?? 0);
 }
 
 /** Whether the run is the viewer's own: the run's subject is the viewer's subject (auth off is `local` on both sides). */
@@ -954,6 +970,7 @@ export async function buildRunView(
 		timeFrom: row.timeFrom,
 		timeTo: row.timeTo,
 		attemptCount: row.attemptCount,
+		stopsAfterSeconds: summaryLeaseSeconds(),
 		errorCode: row.lastErrorCode,
 		scope,
 		excludedSessionIds: (row.excludedSessionIds ?? []) as string[],

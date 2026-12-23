@@ -6,11 +6,14 @@ import type {
 } from "../../shared/analysis-report.js";
 import {
 	MAX_PICK,
+	consentAction,
 	consentControl,
 	consentOffer,
 	entryStatusText,
 	entryTitle,
+	limitMinutes,
 	previewNotes,
+	progressLines,
 	rangeFor,
 	reportHeading,
 	shouldPoll,
@@ -164,5 +167,50 @@ describe("consent offer with the Labs flag off", () => {
 		expect(consentOffer(true, false, "toggle")).toEqual({ visible: true, mayTurnOn: true });
 		expect(consentOffer(true, false, "withdraw_only")).toEqual({ visible: true, mayTurnOn: false });
 		expect(consentOffer(true, true, "hidden")).toEqual({ visible: false, mayTurnOn: false });
+	});
+});
+
+describe("withdrawing consent", () => {
+	test("one press no longer withdraws a session that has reports; with none it goes straight through", () => {
+		expect(consentAction(true, 3)).toBe("confirm_withdraw");
+		expect(consentAction(true, 1)).toBe("confirm_withdraw");
+		expect(consentAction(true, 0)).toBe("withdraw");
+		expect(consentAction(false, 5)).toBe("grant");
+	});
+});
+
+describe("a run that is waiting or running", () => {
+	test("says when it started and when it stops by itself, from the configured limit", () => {
+		const running = progressLines({
+			status: "running",
+			startedAt: "2033-03-09T10:00:00.000Z",
+			createdAt: "2033-03-09T09:59:00.000Z",
+			stopsAfterSeconds: 780,
+		});
+		expect(running).toHaveLength(2);
+		expect(running[0]).toMatch(/^Started .+\.$/);
+		expect(running[1]).toBe(
+			"It stops by itself after about 13 minutes if the provider doesn't answer.",
+		);
+		// A different configured limit gives a different number: nothing is hard-coded.
+		expect(
+			progressLines({
+				status: "running",
+				startedAt: "x",
+				createdAt: "x",
+				stopsAfterSeconds: 60,
+			})[1],
+		).toContain("about 1 minute ");
+		expect(limitMinutes(61)).toBe(2);
+	});
+
+	test("queued waits, finished says nothing, an older server omits the limit line", () => {
+		expect(
+			progressLines({ status: "queued", startedAt: null, createdAt: "2033-03-09T10:00:00.000Z" }),
+		).toEqual(["Waiting for its turn."]);
+		expect(
+			progressLines({ status: "succeeded", startedAt: "x", createdAt: "x", stopsAfterSeconds: 60 }),
+		).toEqual([]);
+		expect(progressLines({ status: "running", startedAt: "x", createdAt: "x" })).toHaveLength(1);
 	});
 });

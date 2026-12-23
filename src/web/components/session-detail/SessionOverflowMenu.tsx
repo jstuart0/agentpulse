@@ -55,6 +55,8 @@ export function SessionOverflowMenu({
 	useEffect(() => {
 		if (!open) return;
 		function handlePointer(e: MouseEvent) {
+			// A confirmation opened from a menu item lives in a portal: pressing in it isn't an outside press.
+			if ((e.target as Element).closest?.('[role="dialog"],[role="alertdialog"]')) return;
 			if (!containerRef.current?.contains(e.target as Node)) {
 				setOpen(false);
 			}
@@ -79,6 +81,7 @@ export function SessionOverflowMenu({
 		<div className="relative" ref={containerRef}>
 			<button
 				type="button"
+				id="session-more-actions"
 				onClick={() => setOpen((v) => !v)}
 				aria-label="More actions"
 				aria-haspopup="menu"

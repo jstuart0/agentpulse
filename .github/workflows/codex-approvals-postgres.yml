@@ -244,4 +244,5 @@ jobs:
             "team mode with no user id reads no one's sessions" \
             "a key revoked while the call is in flight aborts it, and nothing is stored" \
             "an owner change while the call is in flight aborts it, and nothing is stored" \
-            "an answer that arrives after consent was lost is dropped, keeping only metadata"
+            "an answer that arrives after consent was lost is dropped, keeping only metadata" \
+            "the consent read counts the finished reports a withdrawal would delete"

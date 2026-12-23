@@ -32,6 +32,7 @@ import {
 	grantConsent,
 	withdrawConsent,
 } from "../services/ai/analysis/consent.js";
+import { countFinishedReportsFor } from "../services/ai/analysis/runs-store.js";
 import {
 	consentRetryAfterSeconds,
 	tryConsumeAnalysisConsentWrite,
@@ -71,8 +72,12 @@ async function sessionOwner(sessionId: string): Promise<{ ownerUserId: string | 
 	return row ? { ownerUserId: row.ownerUserId ?? null } : null;
 }
 
-function wireState(state: Awaited<ReturnType<typeof getConsentState>>): AnalysisConsentState {
+async function wireState(
+	sessionId: string,
+	state: Awaited<ReturnType<typeof getConsentState>>,
+): Promise<AnalysisConsentState> {
 	return {
+		affectedReports: state.consented ? await countFinishedReportsFor(sessionId) : 0,
 		consented: state.consented,
 		valid: state.valid,
 		grantedAt: state.grantedAt,
@@ -85,7 +90,7 @@ analysisConsentRouter.get("/sessions/:sessionId/analysis-consent", async (c) => 
 	const actor = await getRequestActor(c);
 	const session = await sessionOwner(sessionId);
 	if (!session || !canReadSession(actor, session)) return c.json(SESSION_NOT_FOUND, 404);
-	return c.json(wireState(await getConsentState(sessionId)));
+	return c.json(await wireState(sessionId, await getConsentState(sessionId)));
 });
 
 const limitBody = bodyLimit({
@@ -177,7 +182,7 @@ analysisConsentRouter.put("/sessions/:sessionId/analysis-consent", limitBody, as
 		consented: wanted,
 		keyId: authUser?.keyId ?? null,
 	});
-	return c.json(wireState(await getConsentState(sessionId)));
+	return c.json(await wireState(sessionId, await getConsentState(sessionId)));
 });
 
 export { analysisConsentRouter };

@@ -46,11 +46,14 @@ export function yesterdayFor(settings: WorklogSettings | null, now: Date): strin
 export interface GenerateState {
 	ok: boolean;
 	reason: string | null;
+	/** A generation is going (this page's request or the newest run): the button stays, reading "Generating…". */
+	generating?: boolean;
 }
 
 /**
  * The days list with the person's yesterday on it when the server has no entry for it, so the first manual
- * Generate is reachable the day the log is turned on. Only on or after the day the log started.
+ * Generate is reachable. Only for a yesterday on or after the day the log was turned on: on the day it is turned
+ * on, yesterday is before the start and can't be generated; the day after, it can.
  */
 export function daysWithYesterday(
 	days: readonly WorklogDayEntry[],
@@ -78,14 +81,14 @@ export function generateState(
 	now: Date,
 	busy: boolean,
 ): GenerateState {
-	if (busy) return { ok: false, reason: null };
+	if (busy) return { ok: false, reason: null, generating: true };
 	if (!settings?.enabled) return { ok: false, reason: WORKLOG.disabledReason };
 	if (date !== yesterdayFor(settings, now)) return { ok: false, reason: WORKLOG.onlyYesterday };
 	if (settings.enabledOn && date < settings.enabledOn) {
 		return { ok: false, reason: WORKLOG.beforeStart };
 	}
 	if (view?.latest && (view.latest.status === "queued" || view.latest.status === "running")) {
-		return { ok: false, reason: WORKLOG.generating };
+		return { ok: false, reason: null, generating: true };
 	}
 	if (view && view.manualUsed >= view.manualLimit) {
 		return { ok: false, reason: WORKLOG.attemptsLeft(view.manualUsed, view.manualLimit) };
