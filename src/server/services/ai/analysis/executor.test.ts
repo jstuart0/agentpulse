@@ -455,6 +455,69 @@ describe("authority fixes (review batch)", () => {
 		expect(row?.report).toBeNull();
 	});
 
+	async function inFlightTeamRun() {
+		const a = await T.seedLocalUser("flight-a");
+		const b = await T.seedLocalUser("flight-b");
+		await T.setStoredMode("team");
+		const key = await T.seedKey("an-flight", ["manage"], a.id);
+		const s = await A.seedConsented({
+			ownerUserId: a.id,
+			actor: { userId: a.id, label: "user", role: "member", mode: "team" },
+		});
+		const id = await A.queueRun([s.sessionId], { userId: a.id, keyId: key.id });
+		const gate = stub.createGate();
+		script({ ...ok([`S1E${s.editId}`]), gate });
+		const done = A.drain();
+		await gate.arrived;
+		return { a, b, key, s, id, gate, done };
+	}
+
+	test("a key revoked while the call is in flight aborts it, and nothing is stored", async () => {
+		const { key, id, done } = await inFlightTeamRun();
+		const { apiKeys } = await import("../../../db/schema/index.js");
+		await getDb().update(apiKeys).set({ isActive: false }).where(eq(apiKeys.id, key.id));
+		const { requestWsRevalidation } = await import("../../../ws/revalidation.js");
+		await requestWsRevalidation();
+		// The gate is never released: the run must end by itself.
+		await done;
+		const row = await A.runRow(id);
+		expect(row?.status).toBe("failed");
+		expect(row?.lastErrorCode).toBe("consent_missing");
+		expect(row?.report).toBeNull();
+	});
+
+	test("an owner change while the call is in flight aborts it, and nothing is stored", async () => {
+		const { b, s, id, done } = await inFlightTeamRun();
+		await getDb()
+			.update(sessions)
+			.set({ ownerUserId: b.id })
+			.where(eq(sessions.sessionId, s.sessionId));
+		const { requestWsRevalidation } = await import("../../../ws/revalidation.js");
+		await requestWsRevalidation();
+		await done;
+		const row = await A.runRow(id);
+		expect(row?.status).toBe("failed");
+		expect(row?.lastErrorCode).toBe("consent_missing");
+		expect(row?.report).toBeNull();
+	});
+
+	test("an answer that arrives after consent was lost is dropped, keeping only metadata", async () => {
+		// No revalidation signal (another replica): the call completes, the storing transaction re-checks.
+		const { b, s, id, gate, done } = await inFlightTeamRun();
+		await getDb()
+			.update(sessions)
+			.set({ ownerUserId: b.id })
+			.where(eq(sessions.sessionId, s.sessionId));
+		gate.release();
+		await done;
+		const row = await A.runRow(id);
+		expect(row?.status).toBe("failed");
+		expect(row?.lastErrorCode).toBe("consent_missing");
+		expect(row?.report).toBeNull();
+		expect(row?.purgedReason).toBe("consent_missing");
+		expect(calls()).toBe(1);
+	});
+
 	test("an env-locked team boot removes a grant made in solo", async () => {
 		const s = await A.seedConsented();
 		expect((await consent.getConsentState(s.sessionId)).valid).toBe(true);

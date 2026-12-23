@@ -310,6 +310,12 @@ async function stillAllowed(
 	return lost ? "consent_missing" : null;
 }
 
+/** True when the run's requester may still run it and every session it reads still has valid consent. */
+export async function runStillAllowed(run: ClaimedRun): Promise<boolean> {
+	const ids = ((run.row.scopeSessions ?? []) as AnalysisScopeSession[]).map((s) => s.sessionId);
+	return (await stillAllowed(run, ids)) === null;
+}
+
 interface Spend {
 	reservation: SpendReservation;
 	settledCents: number;
@@ -429,12 +435,14 @@ export async function executeRun(run: ClaimedRun, options: ExecuteOptions): Prom
 				estimated: true,
 			});
 			held.pendingMaxCents = maxCents;
-			// The last thing before the send: a guarded renewal that also needs valid consent for every included session.
+			// The last await before the send: a guarded renewal that also needs valid consent for every included
+			// session. The request is built above; nothing between this line and `complete` may await
+			// (`executor-send-order.guard.test.ts`), so a revocation can only land in the gap no code can close.
 			const renewed = await renewLeaseIfConsented(runId, run.leaseToken, leaseSeconds);
-			if (renewed !== "ok") {
+			if (renewed !== "ok" || options.signal.aborted) {
 				held.pendingInputCents = 0;
 				held.pendingMaxCents = 0;
-				return renewed === "lost" ? "interrupted" : "consent_missing";
+				return renewed === "consent_lost" ? "consent_missing" : "interrupted";
 			}
 			const response = await adapter.complete(request);
 			breaker.recordSuccess(subject);
@@ -560,7 +568,7 @@ async function settleFailure(
 	let charge = completed + (spend?.pendingMaxCents ?? 0);
 	let maxCharged = (spend?.pendingMaxCents ?? 0) > 0;
 	if (options.signal.aborted) {
-		code = "interrupted";
+		code = options.abortReason() === "consent" ? "consent_missing" : "interrupted";
 		maxCharged = false;
 	} else if (error instanceof LlmError) {
 		code = llmCodeOf(error) as AnalysisErrorCode;

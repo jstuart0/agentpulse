@@ -241,4 +241,7 @@ jobs:
             "run at the cutoff is kept, one ms older is deleted" \
             "quota row two days old is deleted, one day old is kept" \
             "manual no-session attempts count toward the five-attempt allowance" \
-            "team mode with no user id reads no one's sessions"
+            "team mode with no user id reads no one's sessions" \
+            "a key revoked while the call is in flight aborts it, and nothing is stored" \
+            "an owner change while the call is in flight aborts it, and nothing is stored" \
+            "an answer that arrives after consent was lost is dropped, keeping only metadata"

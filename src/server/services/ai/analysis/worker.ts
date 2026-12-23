@@ -4,10 +4,11 @@
  * for the run to be settled and marked interrupted.
  */
 import { isShuttingDown } from "../../../drain-state.js";
+import { observeWsRevalidation } from "../../../ws/revalidation.js";
 import { summaryLeaseSeconds } from "../session-summary/service-limits.js";
 import { registerConsentWithdrawnListener } from "./consent.js";
-import { executeRun } from "./executor.js";
-import { claimNextRun, getRunRow, reclaimExpiredRuns, runIncludes } from "./runs-store.js";
+import { executeRun, runStillAllowed } from "./executor.js";
+import { type ClaimedRun, claimNextRun, getRunRow, reclaimExpiredRuns } from "./runs-store.js";
 
 const POLL_MS = 5000;
 const STOP_WAIT_MS = 2000;
@@ -15,21 +16,32 @@ const STOP_WAIT_MS = 2000;
 interface Active {
 	runId: string;
 	controller: AbortController;
+	claimed: ClaimedRun;
+	/** The sessions the run reads, known at claim time so a withdrawal can abort without a query. */
+	sessions: ReadonlySet<string>;
 	reason: "lease" | "shutdown" | "consent" | null;
 	done: Promise<void>;
 }
 
 let active: Active | null = null;
 
-// A withdrawal that touches the session the active run reads stops the call now, not at its next check.
+function abortForConsent(running: Active): void {
+	running.reason = running.reason ?? "consent";
+	running.controller.abort();
+}
+
+// A withdrawal that touches a session the active run reads aborts the call now, synchronously after its commit.
 registerConsentWithdrawnListener((sessionId) => {
 	const running = active;
-	if (!running) return;
-	void runIncludes(running.runId, sessionId).then((reads) => {
-		if (!reads || active !== running) return;
-		running.reason = running.reason ?? "consent";
-		running.controller.abort();
-	});
+	if (running?.sessions.has(sessionId)) abortForConsent(running);
+});
+
+// An owner change, a key revoke or a disabled user signals the same revalidation the sockets use, once committed:
+// the active run is re-judged at once and its call aborted when it is no longer allowed.
+observeWsRevalidation(async () => {
+	const running = active;
+	if (!running || running.controller.signal.aborted) return;
+	if (!(await runStillAllowed(running.claimed)) && active === running) abortForConsent(running);
 });
 let timer: ReturnType<typeof setInterval> | null = null;
 let ticking = false;
@@ -57,6 +69,12 @@ export async function drainAnalysisQueue(): Promise<void> {
 			const state: Active = {
 				runId: claimed.row.id,
 				controller,
+				claimed,
+				sessions: new Set(
+					((claimed.row.scopeSessions ?? []) as Array<{ sessionId: string }>).map(
+						(x) => x.sessionId,
+					),
+				),
 				reason: null,
 				done: Promise.resolve(),
 			};
