@@ -10,7 +10,7 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 ### Upgrade notes
 
 - Migration `0023` adds a column to `auth_sessions` (both databases).
-- **Every browser session that existed before this release is signed out once**, the first time it is used on the upgraded server. AgentPulse can't tell which old sessions were issued with the Secure attribute, so it retires all of them. ForwardAuth users are signed in again automatically; local accounts sign in again. From then on, a server sending Secure cookies refuses any session that wasn't issued Secure, including one issued while `AGENTPULSE_INSECURE_COOKIES` was on, or by an older pod during a rolling update (you may be asked to sign in more than once until the rollout finishes). Open dashboard tabs keep their live connection until the server restarts, which an upgrade does.
+- **Every browser session that existed before this release is signed out once**, the first time it is used on the upgraded server. AgentPulse can't tell which old sessions were issued with the Secure attribute, so it retires all of them. ForwardAuth users are signed in again automatically; **every local (cookie) session is signed out once and must sign in again, and any pairing code minted from such a session stops working** (mint a new one). From then on, a server sending Secure cookies refuses any session that wasn't issued Secure, including one issued while `AGENTPULSE_INSECURE_COOKIES` was on, or by an older pod during a rolling update (you may be asked to sign in more than once until the rollout finishes). Open dashboard tabs keep their live connection until the server restarts, which an upgrade does.
 - If you ran a server built with plain `bun run build` (or installed with `install-local.ps1`), it printed the default API key, which has `ingest` and `manage`, to its log. Revoke that key in Settings → API keys and mint a new one.
 - A production server reached over plain http (`install-local.sh` with auth on, Docker or Kubernetes without TLS) sends a Secure cookie the browser drops, so local sign-in can't hold a session. Serve it over HTTPS. For a solo server on a trusted LAN only, `AGENTPULSE_INSECURE_COOKIES=true` turns Secure off. Team mode over plain http isn't supported: it refuses to start with that flag.
 - Safari doesn't keep a Secure cookie on `http://localhost` (Chrome and Firefox do).
@@ -18,7 +18,7 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ### Added
 
-- **`AGENTPULSE_INSECURE_COOKIES=true`** sends the sign-in cookie without Secure on a solo production server reached over plain HTTP. Boot and the team-mode switch refuse it; Settings shows a notice while it's on. A development server listening beyond loopback with auth on now warns that its cookies aren't Secure. Thanks to Narwalrus (fork).
+- **`AGENTPULSE_INSECURE_COOKIES=true`** sends the sign-in cookie without Secure on a solo production server reached over plain HTTP. Boot and the team-mode switch refuse it (they also refuse team mode on a non-production build outside the test runner, whose cookies are never Secure); Settings shows a notice while it's on. A development server listening beyond loopback with auth on now warns that its cookies aren't Secure. Thanks to Narwalrus (fork).
 
 ### Fixed
 

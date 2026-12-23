@@ -122,11 +122,26 @@ describe("the feature registry is backed by mounted routes", () => {
 });
 
 describe("GET /capabilities", () => {
+	test("an observe key's capabilities carry no insecureCookies, even while it is in effect", async () => {
+		const mutable = config as Record<string, unknown>;
+		const prior = { isProduction: config.isProduction, insecureCookies: config.insecureCookies };
+		try {
+			Object.assign(mutable, { isProduction: true, insecureCookies: true });
+			const observed = (await (await get(observeKey)).json()) as any;
+			expect("insecureCookies" in observed.auth).toBe(false);
+			const managed = (await (await get(manageKey)).json()) as any;
+			expect(Object.keys(managed.auth).sort()).toEqual(["insecureCookies", "required", "scopes"]);
+			expect(managed.auth.insecureCookies).toBe(true);
+		} finally {
+			Object.assign(mutable, prior);
+		}
+	});
+
 	test("auth.insecureCookies is true only with production and the flag both set", async () => {
 		const mutable = config as Record<string, unknown>;
 		const prior = { isProduction: config.isProduction, insecureCookies: config.insecureCookies };
 		try {
-			const read = async () => ((await (await get(respondKey)).json()) as any).auth.insecureCookies;
+			const read = async () => ((await (await get(manageKey)).json()) as any).auth.insecureCookies;
 			Object.assign(mutable, { isProduction: true, insecureCookies: true });
 			expect(await read()).toBe(true);
 			Object.assign(mutable, { isProduction: false, insecureCookies: true });
@@ -184,8 +199,8 @@ describe("GET /capabilities", () => {
 				claudeForkSubagents: true,
 				updateStatus: true,
 			});
-			expect(Object.keys(body.auth).sort()).toEqual(["insecureCookies", "required", "scopes"]);
-			expect(body.auth.insecureCookies).toBe(false);
+			// A respond key is not an operator: no cookie posture.
+			expect(Object.keys(body.auth).sort()).toEqual(["required", "scopes"]);
 			expect(body.pushEvents).toEqual(["ask_reply"]);
 			expect(Object.keys(body.ai).sort()).toEqual(["active", "build", "provider", "vectorSearch"]);
 			expect("labs" in body).toBe(false);

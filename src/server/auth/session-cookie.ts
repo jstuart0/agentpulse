@@ -20,6 +20,16 @@ export function insecureCookiesInEffect(): boolean {
 	return config.isProduction && config.insecureCookies;
 }
 
+/**
+ * Does the cookie setup rule out team mode? True whenever cookies aren't Secure, so a development server
+ * refuses it too. The one exemption is the test runner (`NODE_ENV=test`) with a non-production config, so
+ * suites that switch to team mode keep working; a test of the refusal sets `NODE_ENV` to something else.
+ */
+export function cookiesBlockTeamMode(): boolean {
+	if (sessionCookieSecure()) return false;
+	return !(process.env.NODE_ENV === "test" && !config.isProduction);
+}
+
 /** A row is accepted unless this server issues Secure cookies and the row wasn't issued Secure. */
 export function sessionRowAcceptable(row: { cookieSecure: boolean }): boolean {
 	return !sessionCookieSecure() || row.cookieSecure;

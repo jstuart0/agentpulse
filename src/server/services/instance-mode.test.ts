@@ -222,6 +222,27 @@ describe("assertBootable — what refuses to start", () => {
 		expect(message.indexOf("HTTPS")).toBeLessThan(message.indexOf("AGENTPULSE_MODE=solo"));
 	});
 
+	test("a non-production server outside the test runner refuses team too, naming the production build", async () => {
+		process.env[MODE_ENV] = "team";
+		bootstrapEnv("boot-admin", PASSWORD);
+		Object.assign(config as Record<string, unknown>, {
+			isProduction: false,
+			insecureCookies: false,
+		});
+		const priorNodeEnv = process.env.NODE_ENV;
+		process.env.NODE_ENV = "development";
+		try {
+			await expect(assertBootable()).rejects.toThrow(/production build/);
+			delete process.env[MODE_ENV];
+			const admin = await seedAdmin();
+			await expect(
+				setMode({ mode: "team", serviceKeyDecisions: [] }, humanActor(admin.id)),
+			).rejects.toBeInstanceOf(TeamRequiresSecureCookiesError);
+		} finally {
+			process.env.NODE_ENV = priorNodeEnv;
+		}
+	});
+
 	test("the flag outside production has no effect: team boots", async () => {
 		process.env[MODE_ENV] = "team";
 		bootstrapEnv("boot-admin", PASSWORD);
