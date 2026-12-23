@@ -27,6 +27,8 @@ export type ServerRulesView = {
 	/** Re-reads the rules when the file's signature changed. Call once per tick. */
 	refresh(): RulesState;
 	state(): RulesState;
+	/** Counts every re-read, so a caller can tell the rules changed since it last looked (L2). */
+	version(): number;
 	/** The server's home, for the status line a manage caller sees. */
 	home: string;
 	judge(directory: string | null | undefined): RulesVerdict;
@@ -42,6 +44,7 @@ export function createServerRulesView(
 	const load = deps.load ?? ((h: string) => loadExcludeRules(h));
 	const signature = deps.signature ?? ((h: string) => excludeRulesSignature(h));
 	let lastSignature: string | null = null;
+	let version = 0;
 	let loaded: LoadExcludeRulesResult = { state: "none", rules: [] };
 
 	const refresh = (): RulesState => {
@@ -49,6 +52,7 @@ export function createServerRulesView(
 		if (next !== lastSignature) {
 			lastSignature = next;
 			loaded = load(home);
+			version++;
 		}
 		return loaded.state;
 	};
@@ -57,6 +61,7 @@ export function createServerRulesView(
 		home,
 		refresh,
 		state: () => loaded.state,
+		version: () => version,
 		judge(directory) {
 			if (loaded.state === "invalid") return "rules_invalid";
 			if (loaded.state === "none") return "allowed";

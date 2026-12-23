@@ -55,6 +55,8 @@ const HOT_QUEUE_SIZE = 400;
 const SWEEP_BATCH_SIZE = 10;
 const REBUILD_EVERY_TICKS = 10;
 const ROOTS_REFRESH_MS = 60_000;
+/** How long a `rejected` verdict stands before the path is judged again (L2). */
+const REJECTED_TTL_MS = 24 * 60 * 60 * 1000;
 
 const READ_CAP_BYTES = 1024 * 1024;
 const LONG_LINE_CAP_BYTES = 4 * 1024 * 1024;
@@ -335,6 +337,8 @@ export class TranscriptSyncWorker {
 	private tickCount = 0;
 	/** Set when rejected rows were cleared: the queues are built again on the next tick. */
 	private rebuildNow = false;
+	/** The rules version the `excluded` rows were judged under (L2). */
+	private rulesVersionSeen: number | null = null;
 	private hot: SessionRow[] = [];
 	private sweep: SessionRow[] = [];
 	private servePosition: string | null = null;
@@ -436,6 +440,7 @@ export class TranscriptSyncWorker {
 			const now = this.clock();
 			this.flushLogWindow(now);
 			if (!(await this.gate())) return 0;
+			await this.rejudgeExcludedOnRulesChange();
 			await this.refreshRoots(now);
 			if (!this.roots) return 0;
 			// M1: the exclude rules can't be seen (a container with no exclude file of its own). Only an
@@ -498,6 +503,22 @@ export class TranscriptSyncWorker {
 		return true;
 	}
 
+	/**
+	 * L2: an `excluded` verdict was a rule's, so when the rules change (a rule removed, or the file gone) the
+	 * rows are judged again. They go back to `ok` with their offset kept, so nothing already read is read twice.
+	 * The first look of a process does the same: the rules may have changed while the server was down.
+	 */
+	private async rejudgeExcludedOnRulesChange(): Promise<void> {
+		const version = this.rules.version();
+		if (this.rulesVersionSeen === version) return;
+		this.rulesVersionSeen = version;
+		await getDb()
+			.update(transcriptCursors)
+			.set({ state: "ok", rejectReason: null })
+			.where(eq(transcriptCursors.state, "excluded"));
+		this.rebuildNow = true;
+	}
+
 	private async refreshRoots(now: number): Promise<void> {
 		if (this.fixedRoots) return;
 		if (this.roots && now - this.rootsAt < ROOTS_REFRESH_MS) return;
@@ -558,6 +579,16 @@ export class TranscriptSyncWorker {
 
 	/** D10: the hot queue (400 newest, by id) and the next sweep batch (10 by id, wrapping). */
 	private async rebuild(): Promise<void> {
+		// L2: a `rejected` verdict is a path's, and a path can be fixed without the roots changing, so it
+		// expires too.
+		await getDb()
+			.delete(transcriptCursors)
+			.where(
+				and(
+					eq(transcriptCursors.state, "rejected"),
+					lte(transcriptCursors.updatedAt, new Date(this.clock() - REJECTED_TTL_MS).toISOString()),
+				),
+			);
 		if (!this.seeded) {
 			this.seeded = true;
 			const [counted] = await getDb()

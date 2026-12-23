@@ -116,6 +116,14 @@ function writeRules(...lines: string[]) {
 	chmodSync(file, 0o600);
 }
 
+/** A worker that has already looked at the rules once, so rows seeded after it are not reset by that first look (L2). */
+async function warmedWorker(): Promise<TranscriptSyncWorker> {
+	const w = worker();
+	await w.tick();
+	(w as unknown as { rebuildNow: boolean }).rebuildNow = true;
+	return w;
+}
+
 function removeRules() {
 	rmSync(join(fx.home, ".agentpulse"), { recursive: true, force: true });
 }
@@ -305,20 +313,52 @@ describe("the read bounds", () => {
 describe("the exclude rules of this machine", () => {
 	const excluded = () => join(fx.home, "secret-project");
 
-	test("(i) a rule match marks the session excluded, and it stays excluded after the rule is removed", async () => {
+	test("(i) a rule match marks the session excluded; removing the rule (L2) re-enables sync", async () => {
 		mkdirSync(excluded(), { recursive: true });
 		writeRules(excluded());
 		await seed({ id: "i-1", cwd: join(excluded(), "sub") });
-		writeLines(fx.claudeFile("i-1"), claudeAssistantLine("never-i"));
+		writeLines(fx.claudeFile("i-1"), claudeAssistantLine("sentinel-i"));
 		const w = worker();
 		await w.tick();
 		expect(await texts("i-1")).toEqual([]);
 		expect((await cursor("i-1"))?.state).toBe("excluded");
-		removeRules();
+
+		// An unrelated edit of the rules re-judges the row, and the rule still matches: still excluded.
+		writeRules(excluded(), join(fx.home, "unrelated"));
 		await w.tick();
 		await w.tick();
 		expect(await texts("i-1")).toEqual([]);
 		expect((await cursor("i-1"))?.state).toBe("excluded");
+
+		// The rule goes: the row is judged again and the session syncs.
+		removeRules();
+		await w.tick();
+		await w.tick();
+		expect(await texts("i-1")).toEqual(["sentinel-i"]);
+		expect((await cursor("i-1"))?.state).toBe("ok");
+	});
+
+	test("(i3) L2: a rejected row expires after 24 hours, and not before", async () => {
+		await seed({ id: "i3-1", path: "relative/i3-1.jsonl" });
+		const w = worker();
+		await w.tick();
+		expect((await cursor("i3-1"))?.state).toBe("rejected");
+		// The path is fixed; the roots did not change. Before the expiry the verdict stands.
+		await getDb()
+			.update(sessions)
+			.set({ transcriptPath: fx.claudeFile("i3-1") })
+			.where(eq(sessions.sessionId, "i3-1"));
+		writeLines(fx.claudeFile("i3-1"), claudeAssistantLine("sentinel-i3"));
+		const held = now;
+		for (let i = 0; i < 12; i++) await w.tick();
+		expect((await cursor("i3-1"))?.state).toBe("rejected");
+		now = held + 24 * 60 * 60 * 1000 + 1000;
+		try {
+			for (let i = 0; i < 12; i++) await w.tick();
+			expect(await texts("i3-1")).toEqual(["sentinel-i3"]);
+		} finally {
+			now = held;
+		}
 	});
 
 	test("(i2) no_cwd with rules present is undecided, not sticky: it syncs once a hook gives a cwd", async () => {
@@ -658,6 +698,7 @@ describe("fairness: the hot queue and the sweep", () => {
 	});
 
 	test("(q2) excluded and rejected rows spend no slot; backed-off ones are passed over", async () => {
+		const w = await warmedWorker();
 		const ids = await seedMany("q2", 4, (id) => fx.claudeFile(id));
 		writeLines(fx.claudeFile(ids[3]), claudeAssistantLine("sentinel-q2"));
 		const now0 = new Date(now).toISOString();
@@ -667,7 +708,6 @@ describe("fairness: the hot queue and the sweep", () => {
 				{ sessionId: ids[0], state: "excluded", updatedAt: now0 },
 				{ sessionId: ids[1], state: "rejected", rejectReason: "outside_root", updatedAt: now0 },
 			]);
-		const w = worker();
 		await w.tick();
 		expect(await texts(ids[3])).toEqual(["sentinel-q2"]);
 
@@ -685,6 +725,7 @@ describe("fairness: the hot queue and the sweep", () => {
 	});
 
 	test("(r2) 500 excluded rows and 1 allowed: the allowed one is served in the first rebuild", async () => {
+		const w = await warmedWorker();
 		const ids = await seedMany("r2", 501, (id) => fx.claudeFile(id));
 		const allowed = ids[500];
 		writeLines(fx.claudeFile(allowed), claudeAssistantLine("sentinel-r2"));
@@ -700,7 +741,7 @@ describe("fairness: the hot queue and the sweep", () => {
 					})),
 				);
 		}
-		await worker().tick();
+		await w.tick();
 		expect(await texts(allowed)).toEqual(["sentinel-r2"]);
 	});
 });

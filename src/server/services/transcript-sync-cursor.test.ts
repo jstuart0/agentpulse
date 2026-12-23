@@ -94,9 +94,9 @@ describe("transcript_cursors", () => {
 		expect((await cursorOf("cur-3"))?.headHash).toBeTruthy();
 	});
 
-	test("an excluded row stays excluded across a restart and is never read again", async () => {
+	test("an excluded row is judged again at a restart, and synced once no rule matches (L2)", async () => {
 		const file = fx.claudeFile("cur-4");
-		writeLines(file, claudeAssistantLine("never"));
+		writeLines(file, claudeAssistantLine("now allowed"));
 		await seed("cur-4", file);
 		await getDb().insert(transcriptCursors).values({
 			sessionId: "cur-4",
@@ -104,8 +104,8 @@ describe("transcript_cursors", () => {
 			updatedAt: new Date().toISOString(),
 		});
 		await make().tick();
-		expect(await count("cur-4")).toBe(0);
-		expect((await cursorOf("cur-4"))?.state).toBe("excluded");
+		expect(await count("cur-4")).toBe(1);
+		expect((await cursorOf("cur-4"))?.state).toBe("ok");
 	});
 
 	test("a rejected row is cleared at the first resolution of a new process, then judged again", async () => {
