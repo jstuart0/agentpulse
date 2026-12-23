@@ -236,6 +236,8 @@ export async function readTranscriptSlice(
 	offset: number,
 	size: number,
 	skipping: boolean,
+	/** What is left of the pass's 4 MiB of reading (the head read counts against it). */
+	budget = LONG_LINE_CAP_BYTES,
 ): Promise<Slice> {
 	const none = (at: number, skip: boolean, bytesRead: number, lineTooLong = false): Slice => ({
 		lines: [],
@@ -270,14 +272,14 @@ export async function readTranscriptSlice(
 		const more = await readAt(
 			handle,
 			base + have.length,
-			Math.min(LONG_LINE_CAP_BYTES - buf.length, size - base - have.length),
+			Math.min(budget - buf.length, size - base - have.length),
 		);
 		bytesRead += more.length;
 		buf = Buffer.concat([have, more]);
 		start = 0;
 		firstLf = buf.indexOf(0x0a);
 		if (firstLf === -1) {
-			if (bytesRead >= LONG_LINE_CAP_BYTES) return none(base + buf.length, true, bytesRead, true);
+			if (bytesRead >= budget) return none(base + buf.length, true, bytesRead, true);
 			return none(base, false, bytesRead);
 		}
 	}
@@ -371,6 +373,8 @@ export class TranscriptSyncWorker {
 		{ until: number; delay: number; lastActivityAt: string }
 	>();
 	private backoffScan = 0;
+	/** Swept sessions that went into backoff and are still unreleased: re-checked every tick, bounded by `mapLimit`. */
+	private readonly sweepBackedOff = new Map<string, SessionRow>();
 	private readonly loggedSessions = new Map<string, true>();
 	private logWindowStart = 0;
 	private logCount = 0;
@@ -663,6 +667,7 @@ export class TranscriptSyncWorker {
 		const queued = new Set<string>();
 		for (const r of this.hot) queued.add(r.sessionId);
 		for (const r of this.sweep) queued.add(r.sessionId);
+		for (const id of this.sweepBackedOff.keys()) queued.add(id);
 		const slice = [...new Set([...rotating, ...ids.filter((id) => queued.has(id))])];
 		const rows = await getDb()
 			.select({ sessionId: sessions.sessionId, lastActivityAt: sessions.lastActivityAt })
@@ -670,7 +675,19 @@ export class TranscriptSyncWorker {
 			.where(inArray(sessions.sessionId, slice));
 		for (const row of rows) {
 			const entry = this.backoff.get(row.sessionId);
-			if (entry && entry.lastActivityAt !== row.lastActivityAt) this.backoff.delete(row.sessionId);
+			if (entry && entry.lastActivityAt !== row.lastActivityAt) {
+				this.backoff.delete(row.sessionId);
+				// A swept session left the batch when it was served: put it back so the next tick serves it.
+				const swept = this.sweepBackedOff.get(row.sessionId);
+				if (swept && !this.sweep.some((q) => q.sessionId === row.sessionId))
+					this.sweep.unshift(swept);
+			}
+		}
+		// An entry leaves the set when it was released or its backoff ran out.
+		const nowMs = this.clock();
+		for (const id of [...this.sweepBackedOff.keys()]) {
+			const entry = this.backoff.get(id);
+			if (!entry || entry.until <= nowMs) this.sweepBackedOff.delete(id);
 		}
 	}
 
@@ -735,6 +752,15 @@ export class TranscriptSyncWorker {
 			// A served row leaves the batch; so does one dropped as excluded or rejected.
 			dropped.push(row.sessionId);
 			if (verdict === "served") served++;
+			if (this.backoff.has(row.sessionId)) {
+				this.sweepBackedOff.delete(row.sessionId);
+				this.sweepBackedOff.set(row.sessionId, row);
+				while (this.sweepBackedOff.size > this.mapLimit) {
+					const oldest = this.sweepBackedOff.keys().next().value;
+					if (oldest === undefined) break;
+					this.sweepBackedOff.delete(oldest);
+				}
+			}
 		}
 		if (dropped.length > 0) this.sweep = this.sweep.filter((r) => !dropped.includes(r.sessionId));
 		return served;
@@ -828,7 +854,13 @@ export class TranscriptSyncWorker {
 			const newHeadLen = head.length;
 			const newHeadHash = newHeadLen > 0 ? sha256(head) : null;
 
-			const slice = await readTranscriptSlice(handle, offset, size, skipping);
+			const slice = await readTranscriptSlice(
+				handle,
+				offset,
+				size,
+				skipping,
+				LONG_LINE_CAP_BYTES - head.length,
+			);
 			this.counts.bytesRead += slice.bytesRead;
 			if (slice.lineTooLong) this.counts.linesTooLong++;
 

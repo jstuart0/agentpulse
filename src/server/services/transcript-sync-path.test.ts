@@ -308,8 +308,10 @@ describe("the read bounds", () => {
 				return { bytesRead: n };
 			},
 		};
-		const slice = await readTranscriptSlice(handle, 0, data.length, false);
-		expect(total).toBeLessThanOrEqual(4 * MIB);
+		// The worker reads the 4 KiB head first and hands the rest of the 4 MiB to the slice read.
+		const HEAD = 4096;
+		const slice = await readTranscriptSlice(handle, 0, data.length, false, 4 * MIB - HEAD);
+		expect(total + HEAD).toBeLessThanOrEqual(4 * MIB);
 		expect(slice.bytesRead).toBe(total);
 		expect(slice.lineTooLong).toBe(true);
 		// A 2 MiB line with its newline is still read whole inside the same budget.
@@ -622,6 +624,55 @@ describe("backoff release beyond one scan slice", () => {
 			.where(eq(sessions.sessionId, "o3-target"));
 		await w.tick();
 		expect(await texts("o3-target")).toEqual(["sentinel-o3"]);
+	});
+});
+
+describe("backoff release for a swept session", () => {
+	test("(o4) a swept session in backoff behind 201+ entries is served on the tick after its activity moves", async () => {
+		await seedMany("o4", 205, () => null);
+		await seed({ id: "o4-sweep" });
+		const w = worker();
+		const internals = w as unknown as {
+			backoff: Map<string, { until: number; delay: number; lastActivityAt: string | null }>;
+			backoffScan: number;
+			sweep: Array<{ sessionId: string }>;
+			hot: Array<{ sessionId: string }>;
+		};
+		await w.tick();
+		// Serve the target through the sweep only: it is not in the hot queue, and its file is missing, so it backs off.
+		internals.backoff.clear();
+		internals.hot = [];
+		internals.sweep = (await getDb()
+			.select()
+			.from(sessions)
+			.where(eq(sessions.sessionId, "o4-sweep"))) as never;
+		await w.tick();
+		expect(internals.backoff.has("o4-sweep")).toBe(true);
+		expect(internals.sweep.some((r) => r.sessionId === "o4-sweep")).toBe(false);
+		// Pad past one scan slice, with the target first in line so a rotation from 0 would still reach it last.
+		const rows = await getDb().select().from(sessions);
+		for (const r of rows) {
+			if (r.sessionId.startsWith("o4-") && r.sessionId !== "o4-sweep") {
+				internals.backoff.set(r.sessionId, {
+					until: now + 3_600_000,
+					delay: 5_000,
+					lastActivityAt: r.lastActivityAt,
+				});
+			}
+		}
+		const target = internals.backoff.get("o4-sweep");
+		internals.backoff.delete("o4-sweep");
+		if (target) internals.backoff.set("o4-sweep", target);
+		internals.backoffScan = 0;
+		expect(internals.backoff.size).toBeGreaterThan(200);
+		internals.hot = [];
+		writeLines(fx.claudeFile("o4-sweep"), claudeAssistantLine("sentinel-o4"));
+		await getDb()
+			.update(sessions)
+			.set({ lastActivityAt: new Date(now + 500).toISOString() })
+			.where(eq(sessions.sessionId, "o4-sweep"));
+		await w.tick();
+		expect(await texts("o4-sweep")).toEqual(["sentinel-o4"]);
 	});
 });
 
