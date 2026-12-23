@@ -461,6 +461,41 @@ export function mayReadToolDetail(
 }
 
 /**
+ * May this actor grant analysis consent for a session (AGEN-165, D3)? The pure rule; the caller has already
+ * required a signed-in person (an API key is refused `human_required` before this runs).
+ *  - Solo: allowed.
+ *  - Team: a host credential never; an owned session its owner only (an admin is not enough: an admin could
+ *    volunteer a member's work); an unowned session an admin only.
+ */
+export function mayGrantAnalysisConsent(
+	actor: Actor,
+	mode: InstanceModeName,
+	session: { ownerUserId: string | null },
+): boolean {
+	if (mode === "solo") return true;
+	if (actor.role === "none") return false;
+	if (session.ownerUserId === null) return actor.role === "admin";
+	return actor.userId !== null && actor.userId === session.ownerUserId;
+}
+
+/** Throws `NotOwnerError` unless the actor may grant analysis consent for this session as it is now. */
+export function assertCanGrantAnalysisConsent(
+	actor: Actor,
+	mode: InstanceModeName,
+	session: { ownerUserId: string | null },
+): void {
+	if (!mayGrantAnalysisConsent(actor, mode, session)) throw new NotOwnerError("session");
+}
+
+/** Withdrawing consent is owner-or-admin (an unowned session is open to an admin or any signed-in member), any caller kind. */
+export async function assertCanWithdrawAnalysisConsent(
+	actor: Actor,
+	sessionId: string,
+): Promise<void> {
+	await assertSessionOwnerOrAdmin(actor, sessionId);
+}
+
+/**
  * Throws `NotOwnerError` unless the actor may answer an approval on this
  * session (see `mayAnswerApproval`). Reads the session's owner; call it before
  * the approval row is read, so a refusal says nothing about the row.

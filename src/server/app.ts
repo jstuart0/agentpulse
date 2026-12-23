@@ -34,6 +34,7 @@ import aiProvidersRouter from "./routes/ai-providers.js";
 import aiSessionSummaryRouter from "./routes/ai-session-summary.js";
 import aiStatusRouter from "./routes/ai-status.js";
 import aiWatcherRouter from "./routes/ai-watcher.js";
+import { analysisConsentRouter } from "./routes/analysis-consent.js";
 import { askRouter } from "./routes/ask.js";
 import { authRouter } from "./routes/auth.js";
 import { capabilitiesRouter } from "./routes/capabilities.js";
@@ -134,6 +135,7 @@ api.route("/v1", pairingCodesRouter);
 api.route("/v1", devicesRouter);
 api.route("/v1", codexApprovalsRouter);
 api.route("/v1", forkToolCallsRouter);
+api.route("/v1", analysisConsentRouter);
 api.route("/v1", channelsRouter);
 
 // Public Telegram webhook lives OUTSIDE the `api` bundle. Other routers

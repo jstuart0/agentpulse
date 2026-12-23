@@ -222,6 +222,8 @@ const EXPECTED_OWNER_CHECKED_ROUTES = new Set([
 	"POST /sessions/:sessionId/approvals/:approvalId/decision",
 	"GET /sessions/:sessionId/tool-calls",
 	"GET /sessions/:sessionId/tool-calls/:toolUseId",
+	"GET /sessions/:sessionId/analysis-consent",
+	"PUT /sessions/:sessionId/analysis-consent",
 	// Ask threads belong to whoever asked.
 	"GET /ai/ask/threads",
 	"GET /ai/ask/threads/:id",

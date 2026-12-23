@@ -1,3 +1,11 @@
+import { and, eq, isNull, sql } from "drizzle-orm";
+import type { Actor } from "../auth/actor.js";
+import { deactivateCreatorlessEnrollmentTokens } from "../auth/supervisor-auth.js";
+import { config } from "../config.js";
+import { awaitSeamInsideAdminLock, withAdminLock } from "../db/admin-lock.js";
+import { getDb } from "../db/client.js";
+import { apiKeys, sessions, settings, users } from "../db/schema/index.js";
+import { requestWsRevalidation } from "../ws/revalidation.js";
 /**
  * Instance mode: solo (the default; everyone who can sign in sees everything,
  * nothing about ownership is enforced) or team (members, admins, owner-checked
@@ -13,14 +21,7 @@
  * decisions validated and re-enumerated inside the admin lock so a key minted
  * while the dialog was open can't slip past.
  */
-import { and, eq, isNull, sql } from "drizzle-orm";
-import type { Actor } from "../auth/actor.js";
-import { deactivateCreatorlessEnrollmentTokens } from "../auth/supervisor-auth.js";
-import { config } from "../config.js";
-import { awaitSeamInsideAdminLock, withAdminLock } from "../db/admin-lock.js";
-import { getDb } from "../db/client.js";
-import { apiKeys, sessions, settings, users } from "../db/schema/index.js";
-import { requestWsRevalidation } from "../ws/revalidation.js";
+import { voidGrantsNotByOwner } from "./ai/analysis/consent.js";
 import { onKeyOwnerChanged, onKeysDeactivated } from "./mobile-devices-service.js";
 import {
 	type ServiceKeySummary,
@@ -305,6 +306,8 @@ export async function setMode(input: SetModeInput, actor: Actor): Promise<SetMod
 				? await applyDecisionsForTeam(tx, input.serviceKeyDecisions)
 				: await clearForSolo(tx, input.serviceKeyDecisions);
 		await awaitSeamInsideAdminLock(modeSwitchStepHook, "decisions-applied");
+		// Analysis consent granted under solo rules (auth off, or on an unowned session) does not carry into team mode.
+		if (input.mode === "team") await voidGrantsNotByOwner(tx);
 
 		await upsertSetting(MODE_SETTING, input.mode, { allowProtected: true, tx });
 		await awaitSeamInsideAdminLock(modeSwitchStepHook, "mode-written");

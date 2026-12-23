@@ -1191,6 +1191,14 @@ describe("coverage", () => {
 			file: "routes/action-request-approval.test.ts",
 			marker: "action-requests",
 		},
+		"GET /sessions/:sessionId/analysis-consent": {
+			file: "routes/analysis-consent.test.ts",
+			marker: "analysis-consent",
+		},
+		"PUT /sessions/:sessionId/analysis-consent": {
+			file: "routes/analysis-consent.test.ts",
+			marker: "analysis-consent",
+		},
 		"POST /sessions/:sessionId/interrupt": {
 			file: "routes/sessions-interrupt.test.ts",
 			marker: "not_owner",

@@ -151,6 +151,8 @@ export const INTENTIONALLY_MANAGE_ONLY: ReadonlySet<string> = new Set([
 	// prompting are not owner-checked either, and in team mode only an admin
 	// can turn the Labs flag on (D-3).
 	"/ai/sessions/:sessionId/summary",
+	// AGEN-165: whether a session's owner agreed to analysis; read-checked in the handler.
+	"/sessions/:sessionId/analysis-consent",
 ]);
 
 /**
@@ -408,6 +410,10 @@ export const OWNER_CHECKED_ROUTES: ReadonlySet<string> = new Set([
 	// AGEN-123: owner or admin and a signed-in person, judged by the detail service.
 	"GET /sessions/:sessionId/tool-calls",
 	"GET /sessions/:sessionId/tool-calls/:toolUseId",
+	// AGEN-165: analysis consent. The grant is the session's owner only (an admin's for an unowned one) and a
+	// signed-in person; a withdrawal is owner-or-admin. Judged in the handler and again in the grant's lock.
+	"GET /sessions/:sessionId/analysis-consent",
+	"PUT /sessions/:sessionId/analysis-consent",
 	// Ask threads belong to whoever asked: the list shows a member only their own, and a read or an archive
 	// of someone else's answers 404 (ask-service.ts threadAccessCondition).
 	"GET /ai/ask/threads",
