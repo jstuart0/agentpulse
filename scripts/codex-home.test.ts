@@ -9,7 +9,11 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { codexHomeIgnored, resolveCodexHome } from "../src/shared/codex-home.js";
+import {
+	codexHomeIgnored,
+	isAbsoluteCodexHome,
+	resolveCodexHome,
+} from "../src/shared/codex-home.js";
 import { isForbiddenCwd, relayCodexHome, resolveRelayPaths } from "./relay.ts?module";
 
 const ROOT = join(import.meta.dir, "..");
@@ -84,7 +88,7 @@ describe("the other sites", () => {
 		expect(found.every(Boolean)).toBe(true);
 	});
 
-	test("the PowerShell site accepts only a drive and separator, a UNC path or a leading slash (text only)", () => {
+	test("the PowerShell site accepts only a drive and separator or a UNC path, the win32 rule (text only)", () => {
 		const ps = read("scripts/install-local.ps1");
 		expect(ps).toContain("$codexHomeAbsolute = $env:CODEX_HOME -and");
 		// IsPathRooted would call `C:foo` and `\\foo` absolute; the site must not use it for this.
@@ -97,13 +101,17 @@ describe("the other sites", () => {
 			["C:\\codex", true],
 			["C:/codex", true],
 			["\\\\server\\share", true],
-			["/abs", true],
 			["C:foo", false],
-			["\\foo", false],
+			["C:\\x", true],
+			["\\\\s\\sh\\x", true],
+			["\\Codex", false],
+			["/Codex", false],
+			["\\\\", false],
 			["rel", false],
 			["./rel", false],
 		] as const) {
 			expect([value, re.test(value)]).toEqual([value, ok]);
+			expect([value, isAbsoluteCodexHome(value, "win32")]).toEqual([value, ok]);
 		}
 		expect(ps).toContain("CODEX_HOME is not an absolute path; using ~/.codex");
 	});
@@ -151,6 +159,30 @@ describe("the TypeScript resolver and the relay's copy", () => {
 			const want = expects === "value" ? (value as string) : join("/h", ".codex");
 			expect(resolveCodexHome({ CODEX_HOME: value }, "/h")).toBe(want);
 			expect(relayCodexHome({ CODEX_HOME: value }, "/h")).toBe(want);
+		});
+	}
+
+	// Judged as win32: Node's isAbsolute says yes to `\\Codex` and `/Codex`, which depend on the current drive.
+	const WIN32: Array<[string, boolean]> = [
+		["\\Codex", false],
+		["/Codex", false],
+		["C:foo", false],
+		["C:\\x", true],
+		["C:/x", true],
+		["\\\\s\\sh\\x", true],
+		["rel", false],
+		["", false],
+	];
+	for (const [value, ok] of WIN32) {
+		test(`win32: CODEX_HOME ${JSON.stringify(value)} is ${ok ? "absolute" : "ignored"} in the resolver and the relay copy`, () => {
+			const want = ok ? value : join("/h", ".codex");
+			expect(resolveCodexHome({ CODEX_HOME: value }, "/h", "win32")).toBe(want);
+			expect(codexHomeIgnored({ CODEX_HOME: value }, "win32")).toBe(value.length > 0 && !ok);
+			if (ok) expect(relayCodexHome({ CODEX_HOME: value }, "C:\\h", "win32")).toBe(value);
+			else
+				expect(relayCodexHome({ CODEX_HOME: value }, "C:\\h", "win32")).toBe(
+					join("C:\\h", ".codex"),
+				);
 		});
 	}
 

@@ -4276,8 +4276,8 @@ function Configure-Hooks {
   # $CODEX_HOME/hooks.json — a project-level .codex/hooks.json is never read.
   # D16: CODEX_HOME counts only when it is an absolute (rooted) path.
   # IsPathRooted is true for `C:foo` and `\foo`, which still depend on the current directory or drive, so the
-  # check is the three absolute forms: a drive and a separator, a UNC path, or a leading slash.
-  $codexHomeAbsolute = $env:CODEX_HOME -and ($env:CODEX_HOME -match '^([A-Za-z]:[\\/]|\\\\|/)')
+  # check is the two absolute forms: a drive and a separator, or a UNC path (a lone leading `\` or `/` depends on the drive).
+  $codexHomeAbsolute = $env:CODEX_HOME -and ($env:CODEX_HOME -match '^([A-Za-z]:[\\/]|\\\\[^\\/])')
   $codexDir = if ($codexHomeAbsolute) { $env:CODEX_HOME } else { Join-Path $HOME ".codex" }
   if ($env:CODEX_HOME -and -not $codexHomeAbsolute) { Write-Host "CODEX_HOME is not an absolute path; using ~/.codex" }
   Ensure-Dir $codexDir

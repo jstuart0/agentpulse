@@ -2759,12 +2759,20 @@ function resolveHome(envHome: string | undefined, homedir: () => string): string
  * (it is one copied file); codex-home.test.ts runs both over one table. `null` when there is no absolute home. The relay prints no warning: it
  * runs as a service, and the installer that wrote its hooks already said so.
  */
-export function relayCodexHome(env: { CODEX_HOME?: string }, home: string): string | null {
+export function relayCodexHome(
+	env: { CODEX_HOME?: string },
+	home: string,
+	platform: NodeJS.Platform = process.platform,
+): string | null {
+	// The same predicate as `isAbsoluteCodexHome` (src/shared/codex-home.ts): on Windows only `C:\`, `C:/` and
+	// `\\server\share` name one place; `\Codex` and `/Codex` depend on the current drive.
+	const absolute = (v: string) =>
+		platform === "win32" ? /^([A-Za-z]:[\\/]|\\\\[^\\/])/.test(v) : v.startsWith("/");
 	const value = env.CODEX_HOME;
-	if (typeof value === "string" && value.length > 0 && isAbsolute(value)) return value;
+	if (typeof value === "string" && value.length > 0 && absolute(value)) return value;
 	// With no usable home there is no Codex home: a relative path here would resolve against the relay's
 	// working directory, so nothing is read or written (null).
-	return home.length > 0 && isAbsolute(home) ? join(home, ".codex") : null;
+	return home.length > 0 && absolute(home) ? join(home, ".codex") : null;
 }
 
 export function resolveRelayPaths(
