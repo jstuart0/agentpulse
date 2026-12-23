@@ -45,6 +45,8 @@ export const ANALYSIS_ACTIVE_SUBJECT_UNIQUE = "uq_ai_analysis_runs_active_subjec
 export const ANALYSIS_RUNS_STATUS_LEASE = "idx_ai_analysis_runs_status_lease";
 export const ANALYSIS_RUNS_CREATED = "idx_ai_analysis_runs_created";
 export const ANALYSIS_RUNS_SUBJECT_CREATED = "idx_ai_analysis_runs_subject_created";
+export const ANALYSIS_RUNS_SCHEDULE_KEY_UNIQUE = "uq_ai_analysis_runs_schedule_key";
+export const ANALYSIS_RUNS_WORKLOG = "idx_ai_analysis_runs_worklog";
 export const ANALYSIS_RUN_SESSIONS_SESSION = "idx_ai_analysis_run_sessions_session_id";
 
 // ── analysis_consents ───────────────────────────────────────────────────────
@@ -126,9 +128,18 @@ export const aiAnalysisRunsSqlite = sqliteTable(
 		coverage: text("coverage", { mode: "json" }).$type<AnalysisCoverage>(),
 		report: text("report", { mode: "json" }).$type<AnalysisReport>(),
 		provenance: text("provenance", { mode: "json" }).$type<AnalysisProvenance>(),
+		// Work log (AGEN-166, migration "analysis_worklog"): added by ALTER, so they sit after the JSON columns.
+		kind: text("kind").notNull().default("report"),
+		worklogDate: text("worklog_date"),
+		worklogTimezone: text("worklog_timezone"),
+		noSessions: integer("no_sessions", { mode: "boolean" }).notNull().default(false),
+		scheduleKey: text("schedule_key"),
+		priority: integer("priority").notNull().default(1),
 	},
 	(t) => ({
 		activeSubjectUniq: uniqueIndex(ANALYSIS_ACTIVE_SUBJECT_UNIQUE).on(t.activeSubject),
+		scheduleKeyUniq: uniqueIndex(ANALYSIS_RUNS_SCHEDULE_KEY_UNIQUE).on(t.scheduleKey),
+		worklogIdx: index(ANALYSIS_RUNS_WORKLOG).on(t.kind, t.subject, t.worklogDate),
 		statusLeaseIdx: index(ANALYSIS_RUNS_STATUS_LEASE).on(t.status, t.leaseExpiresAt),
 		createdIdx: index(ANALYSIS_RUNS_CREATED).on(t.createdAt),
 		subjectCreatedIdx: index(ANALYSIS_RUNS_SUBJECT_CREATED).on(t.subject, t.createdAt),
@@ -170,9 +181,17 @@ export const aiAnalysisRunsPg = pgTable(
 		coverage: jsonColumn<AnalysisCoverage>("postgres", "coverage"),
 		report: jsonColumn<AnalysisReport>("postgres", "report"),
 		provenance: jsonColumn<AnalysisProvenance>("postgres", "provenance"),
+		kind: pgText("kind").notNull().default("report"),
+		worklogDate: pgText("worklog_date"),
+		worklogTimezone: pgText("worklog_timezone"),
+		noSessions: boolean("no_sessions").notNull().default(false),
+		scheduleKey: pgText("schedule_key"),
+		priority: pgInteger("priority").notNull().default(1),
 	},
 	(t) => ({
 		activeSubjectUniq: pgUniqueIndex(ANALYSIS_ACTIVE_SUBJECT_UNIQUE).on(t.activeSubject),
+		scheduleKeyUniq: pgUniqueIndex(ANALYSIS_RUNS_SCHEDULE_KEY_UNIQUE).on(t.scheduleKey),
+		worklogIdx: pgIndex(ANALYSIS_RUNS_WORKLOG).on(t.kind, t.subject, t.worklogDate),
 		statusLeaseIdx: pgIndex(ANALYSIS_RUNS_STATUS_LEASE).on(t.status, t.leaseExpiresAt),
 		createdIdx: pgIndex(ANALYSIS_RUNS_CREATED).on(t.createdAt),
 		subjectCreatedIdx: pgIndex(ANALYSIS_RUNS_SUBJECT_CREATED).on(t.subject, t.createdAt),

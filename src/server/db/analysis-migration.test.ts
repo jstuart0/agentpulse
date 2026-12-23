@@ -20,6 +20,7 @@ const {
 	ANALYSIS_OWNER_TRIGGER_NAME,
 	ANALYSIS_OWNER_TRIGGER_SQLITE,
 	ANALYSIS_OWNER_TRIGGER_STATEMENTS_POSTGRES,
+	ANALYSIS_WORKLOG_DDL_SQLITE,
 } = await import("./analysis-ddl.js");
 
 const ROOT = resolve(import.meta.dir, "../../../drizzle");
@@ -129,9 +130,17 @@ describe("SQLite: the Drizzle migration and the legacy init build the same schem
 		legacy.exec(
 			"PRAGMA foreign_keys = ON; CREATE TABLE sessions (session_id TEXT PRIMARY KEY, owner_user_id TEXT);",
 		);
-		for (const statement of ANALYSIS_DDL_SQLITE) legacy.exec(statement);
-		// Safe to run again: the init runs on every boot.
-		for (const statement of ANALYSIS_DDL_SQLITE) legacy.exec(statement);
+		for (const statement of [...ANALYSIS_DDL_SQLITE, ...ANALYSIS_WORKLOG_DDL_SQLITE]) {
+			legacy.exec(statement);
+		}
+		// Safe to run again: the init runs on every boot, and treats "duplicate column name" as replayed.
+		for (const statement of [...ANALYSIS_DDL_SQLITE, ...ANALYSIS_WORKLOG_DDL_SQLITE]) {
+			try {
+				legacy.exec(statement);
+			} catch (error) {
+				if (!/duplicate column name/i.test(String(error))) throw error;
+			}
+		}
 
 		const norm = (value: unknown) =>
 			JSON.parse(JSON.stringify(value, (_k, v) => (v === "false" ? "0" : v === "true" ? "1" : v)));

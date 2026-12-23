@@ -93,3 +93,33 @@ export const ANALYSIS_DDL_SQLITE: readonly string[] = [
 	"CREATE INDEX IF NOT EXISTS idx_ai_analysis_run_sessions_session_id ON ai_analysis_run_sessions(session_id)",
 	ANALYSIS_OWNER_TRIGGER_SQLITE,
 ];
+
+/**
+ * Migration "analysis_worklog" (AGEN-166): the work-log columns on `ai_analysis_runs`, their indexes, and the two
+ * work-log tables. The ALTERs run after the table is created above; an install that already has a column gets
+ * "duplicate column name", which the init treats as replayed. Column order is the Drizzle schema's (after
+ * `provenance`) and the migration's.
+ */
+export const ANALYSIS_WORKLOG_DDL_SQLITE: readonly string[] = [
+	"ALTER TABLE ai_analysis_runs ADD COLUMN kind TEXT NOT NULL DEFAULT 'report'",
+	"ALTER TABLE ai_analysis_runs ADD COLUMN worklog_date TEXT",
+	"ALTER TABLE ai_analysis_runs ADD COLUMN worklog_timezone TEXT",
+	"ALTER TABLE ai_analysis_runs ADD COLUMN no_sessions INTEGER NOT NULL DEFAULT 0",
+	"ALTER TABLE ai_analysis_runs ADD COLUMN schedule_key TEXT",
+	"ALTER TABLE ai_analysis_runs ADD COLUMN priority INTEGER NOT NULL DEFAULT 1",
+	"CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_analysis_runs_schedule_key ON ai_analysis_runs(schedule_key)",
+	"CREATE INDEX IF NOT EXISTS idx_ai_analysis_runs_worklog ON ai_analysis_runs(kind, subject, worklog_date)",
+	`CREATE TABLE IF NOT EXISTS analysis_worklog_settings (
+		subject TEXT PRIMARY KEY NOT NULL,
+		user_id TEXT,
+		enabled INTEGER NOT NULL DEFAULT 0,
+		enabled_on TEXT,
+		updated_at TEXT NOT NULL
+	)`,
+	`CREATE TABLE IF NOT EXISTS analysis_worklog_zones (
+		subject TEXT NOT NULL,
+		effective_from TEXT NOT NULL,
+		timezone TEXT NOT NULL,
+		PRIMARY KEY (subject, effective_from)
+	)`,
+];

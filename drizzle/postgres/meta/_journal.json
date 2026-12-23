@@ -1,174 +1,181 @@
 {
-	"version": "7",
-	"dialect": "postgresql",
-	"entries": [
-		{
-			"idx": 0,
-			"version": "7",
-			"when": 1777965217898,
-			"tag": "0000_even_tattoo",
-			"breakpoints": true
-		},
-		{
-			"idx": 1,
-			"version": "7",
-			"when": 1782762924855,
-			"tag": "0001_large_agent_brand",
-			"breakpoints": true
-		},
-		{
-			"idx": 2,
-			"version": "7",
-			"when": 1782783354860,
-			"tag": "0002_dark_tombstone",
-			"breakpoints": true
-		},
-		{
-			"idx": 3,
-			"version": "7",
-			"when": 1790684791768,
-			"tag": "0003_polite_ultimo",
-			"breakpoints": true
-		},
-		{
-			"idx": 4,
-			"version": "7",
-			"when": 1790712867382,
-			"tag": "0004_wakeful_cardiac",
-			"breakpoints": true
-		},
-		{
-			"idx": 5,
-			"version": "7",
-			"when": 1790744157804,
-			"tag": "0005_clean_winter_soldier",
-			"breakpoints": true
-		},
-		{
-			"idx": 6,
-			"version": "7",
-			"when": 1790746797144,
-			"tag": "0006_agen27_pg_trgm_search_index",
-			"breakpoints": true
-		},
-		{
-			"idx": 7,
-			"version": "7",
-			"when": 1790829882603,
-			"tag": "0007_user_ownership",
-			"breakpoints": true
-		},
-		{
-			"idx": 8,
-			"version": "7",
-			"when": 1790892327194,
-			"tag": "0008_session_ack_timestamps",
-			"breakpoints": true
-		},
-		{
-			"idx": 9,
-			"version": "7",
-			"when": 1791008597857,
-			"tag": "0009_supervisor_exclude_rules_state",
-			"breakpoints": true
-		},
-		{
-			"idx": 10,
-			"version": "7",
-			"when": 1791038765977,
-			"tag": "0010_session_reported_host",
-			"breakpoints": true
-		},
-		{
-			"idx": 11,
-			"version": "7",
-			"when": 1791087960575,
-			"tag": "0011_ai_session_summaries",
-			"breakpoints": true
-		},
-		{
-			"idx": 12,
-			"version": "7",
-			"when": 1792854217983,
-			"tag": "0012_watcher_modes",
-			"breakpoints": true
-		},
-		{
-			"idx": 13,
-			"version": "7",
-			"when": 1793364741552,
-			"tag": "0013_pairing_codes",
-			"breakpoints": true
-		},
-		{
-			"idx": 14,
-			"version": "7",
-			"when": 1793364742552,
-			"tag": "0014_mobile_devices",
-			"breakpoints": true
-		},
-		{
-			"idx": 15,
-			"version": "7",
-			"when": 1793364743552,
-			"tag": "0015_hitl_deliveries",
-			"breakpoints": true
-		},
-		{
-			"idx": 16,
-			"version": "7",
-			"when": 1793364744552,
-			"tag": "0016_launch_idempotency_key",
-			"breakpoints": true
-		},
-		{
-			"idx": 17,
-			"version": "7",
-			"when": 1793364745552,
-			"tag": "0017_ask_thread_owner_turn_start",
-			"breakpoints": true
-		},
-		{
-			"idx": 18,
-			"version": "7",
-			"when": 1793558797536,
-			"tag": "0018_managed_delivery",
-			"breakpoints": true
-		},
-		{
-			"idx": 19,
-			"version": "7",
-			"when": 1793601825383,
-			"tag": "0019_supervisor_outbox_state",
-			"breakpoints": true
-		},
-		{
-			"idx": 20,
-			"version": "7",
-			"when": 1793748816235,
-			"tag": "0020_codex_approvals",
-			"breakpoints": true
-		},
-		{
-			"idx": 21,
-			"version": "7",
-			"when": 1793971678331,
-			"tag": "0021_control_actions_session_index",
-			"breakpoints": true
-		},
-		{
-			"idx": 22,
-			"version": "7",
-			"when": 1794120566679,
-			"tag": "0022_fork_tool_calls",
-			"breakpoints": true
-		},
-		{
-			"idx": 23,
-			"version": "7",
-			"when": 1798041728119,
-			"tag": "0023_analysis_reports",
-			"breakpoints": true
-		}
-	]
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1777965217898,
+      "tag": "0000_even_tattoo",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1782762924855,
+      "tag": "0001_large_agent_brand",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1782783354860,
+      "tag": "0002_dark_tombstone",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1790684791768,
+      "tag": "0003_polite_ultimo",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1790712867382,
+      "tag": "0004_wakeful_cardiac",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1790744157804,
+      "tag": "0005_clean_winter_soldier",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1790746797144,
+      "tag": "0006_agen27_pg_trgm_search_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1790829882603,
+      "tag": "0007_user_ownership",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1790892327194,
+      "tag": "0008_session_ack_timestamps",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1791008597857,
+      "tag": "0009_supervisor_exclude_rules_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1791038765977,
+      "tag": "0010_session_reported_host",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1791087960575,
+      "tag": "0011_ai_session_summaries",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1792854217983,
+      "tag": "0012_watcher_modes",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1793364741552,
+      "tag": "0013_pairing_codes",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1793364742552,
+      "tag": "0014_mobile_devices",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1793364743552,
+      "tag": "0015_hitl_deliveries",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1793364744552,
+      "tag": "0016_launch_idempotency_key",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1793364745552,
+      "tag": "0017_ask_thread_owner_turn_start",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1793558797536,
+      "tag": "0018_managed_delivery",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1793601825383,
+      "tag": "0019_supervisor_outbox_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1793748816235,
+      "tag": "0020_codex_approvals",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1793971678331,
+      "tag": "0021_control_actions_session_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1794120566679,
+      "tag": "0022_fork_tool_calls",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798041728119,
+      "tag": "0023_analysis_reports",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798046069571,
+      "tag": "0024_analysis_worklog",
+      "breakpoints": true
+    }
+  ]
 }

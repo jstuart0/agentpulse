@@ -78,3 +78,7 @@ export {
 	aiAnalysisRunsSqlite as aiAnalysisRuns,
 	aiAnalysisRunSessionsSqlite as aiAnalysisRunSessions,
 } from "./ai/ai-analysis.js";
+export {
+	analysisWorklogSettingsSqlite as analysisWorklogSettings,
+	analysisWorklogZonesSqlite as analysisWorklogZones,
+} from "./ai/ai-analysis-worklog.js";

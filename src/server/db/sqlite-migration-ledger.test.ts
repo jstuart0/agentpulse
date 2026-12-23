@@ -123,8 +123,14 @@ describe("sqlite migration ledger: the legacy-built database, changed", () => {
 			forced: "gap",
 		},
 		{
-			name: "the last entry's four tables and its trigger dropped (0023)",
-			sql: "DROP TRIGGER trg_sessions_owner_change_drops_analysis_consent; DROP TABLE ai_analysis_run_sessions; DROP TABLE ai_analysis_runs; DROP TABLE ai_analysis_quota; DROP TABLE analysis_consents",
+			name: "the last entry's two tables, columns and indexes dropped (0024)",
+			sql: "DROP TABLE analysis_worklog_zones; DROP TABLE analysis_worklog_settings; DROP INDEX idx_ai_analysis_runs_worklog; DROP INDEX uq_ai_analysis_runs_schedule_key; ALTER TABLE ai_analysis_runs DROP COLUMN kind; ALTER TABLE ai_analysis_runs DROP COLUMN worklog_date; ALTER TABLE ai_analysis_runs DROP COLUMN worklog_timezone; ALTER TABLE ai_analysis_runs DROP COLUMN no_sessions; ALTER TABLE ai_analysis_runs DROP COLUMN schedule_key; ALTER TABLE ai_analysis_runs DROP COLUMN priority",
+			through: "0023_analysis_reports",
+			forced: "none",
+		},
+		{
+			name: "the four report tables, their trigger and the work-log objects dropped (0023)",
+			sql: "DROP TRIGGER trg_sessions_owner_change_drops_analysis_consent; DROP TABLE analysis_worklog_zones; DROP TABLE analysis_worklog_settings; DROP TABLE ai_analysis_run_sessions; DROP TABLE ai_analysis_runs; DROP TABLE ai_analysis_quota; DROP TABLE analysis_consents",
 			through: "0022_fork_tool_calls",
 			forced: "none",
 		},
@@ -179,7 +185,7 @@ describe("sqlite migration ledger: the legacy-built database, changed", () => {
 		{
 			name: "the FTS table dropped (not a migration's object)",
 			sql: "DROP TABLE search_events_fts",
-			through: "0023_analysis_reports",
+			through: "0024_analysis_worklog",
 			forced: "none",
 		},
 		{

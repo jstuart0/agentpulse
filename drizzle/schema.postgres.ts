@@ -67,3 +67,7 @@ export {
 	aiAnalysisRunsPg as aiAnalysisRuns,
 	aiAnalysisRunSessionsPg as aiAnalysisRunSessions,
 } from "../src/server/db/schema/ai/ai-analysis";
+export {
+	analysisWorklogSettingsPg as analysisWorklogSettings,
+	analysisWorklogZonesPg as analysisWorklogZones,
+} from "../src/server/db/schema/ai/ai-analysis-worklog";
