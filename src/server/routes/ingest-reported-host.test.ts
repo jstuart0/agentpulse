@@ -469,6 +469,7 @@ describe("display only: the reported host decides nothing", () => {
 		// access, ownership, routing or attribution decision.
 		expect(importers.sort()).toEqual([
 			"index.ts",
+			"services/ai/analysis/consent.ts", // the work-log candidate list shows each session's machine as a label
 			"services/ai/analysis/scope.ts",
 			"services/session-tracker.ts",
 		]);
@@ -505,6 +506,9 @@ describe("display only: the reported host decides nothing", () => {
 			"services/push/hpke-seal.ts",
 			// The analysis preview shows each session's machine as a display label; nothing decides on it.
 			"services/ai/analysis/scope.ts",
+			"services/ai/analysis/consent.ts", // the work-log candidate list carries the machine as a display label
+			"services/ai/analysis/worklog.ts", // the day view's coverage rows pass the label through
+			"test-utils/worklog-fixture.ts", // test support: builds a scope
 			"routes/ai-analysis.ts", // the candidate list and the frozen scope carry the machine as a display label
 			"services/ai/analysis/executor.ts", // copies the scope's display label into the stored coverage
 			"services/ai/analysis/prompt.ts", // the session header line the model reads

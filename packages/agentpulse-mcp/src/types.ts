@@ -1329,6 +1329,9 @@ export interface AnalysisRunListItem {
 	timeTo: string;
 	errorCode: string | null;
 	sessionCount: number;
+	runKind?: "report" | "worklog";
+	worklogDate?: string | null;
+	noSessions?: boolean;
 }
 
 export interface AnalysisRunTombstone {
@@ -1355,6 +1358,9 @@ export interface AnalysisRunMeta {
 	timeTo: string;
 	errorCode: string | null;
 	costCents: number | null;
+	runKind?: "report" | "worklog";
+	worklogDate?: string | null;
+	noSessions?: boolean;
 	sessions: Array<{
 		sessionId: string;
 		included: boolean | null;

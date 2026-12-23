@@ -158,6 +158,10 @@ export const INTENTIONALLY_MANAGE_ONLY: ReadonlySet<string> = new Set([
 	"/ai/analysis/sessions",
 	"/ai/analysis/runs",
 	"/ai/analysis/runs/:id",
+	// AGEN-166: the work log. Every route is for a signed-in person; a key is refused human_required in the handler.
+	"/ai/worklog/settings",
+	"/ai/worklog/days",
+	"/ai/worklog/days/:date",
 ]);
 
 /**
@@ -421,6 +425,11 @@ export const OWNER_CHECKED_ROUTES: ReadonlySet<string> = new Set([
 	"PUT /sessions/:sessionId/analysis-consent",
 	// AGEN-165: a run is cancelled by its requester (or a team admin); judged in the handler by `ownsRun`.
 	"POST /ai/analysis/runs/:id/cancel",
+	// AGEN-166: the work log belongs to the person it is about; judged in the handler (a key is human_required,
+	// another person's day is an admin's alone in team mode).
+	"GET /ai/worklog/days/:date",
+	"PUT /ai/worklog/settings",
+	"POST /ai/worklog/days/:date/generate",
 	// Ask threads belong to whoever asked: the list shows a member only their own, and a read or an archive
 	// of someone else's answers 404 (ask-service.ts threadAccessCondition).
 	"GET /ai/ask/threads",

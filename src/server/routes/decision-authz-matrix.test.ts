@@ -1203,6 +1203,18 @@ describe("coverage", () => {
 			file: "routes/ai-analysis.test.ts",
 			marker: "foreign origin refused on preview, create and cancel",
 		},
+		"GET /ai/worklog/days/:date": {
+			file: "routes/ai-worklog.test.ts",
+			marker: "member cannot read another member's day",
+		},
+		"PUT /ai/worklog/settings": {
+			file: "routes/ai-worklog.test.ts",
+			marker: "foreign origin refused",
+		},
+		"POST /ai/worklog/days/:date/generate": {
+			file: "routes/ai-worklog.test.ts",
+			marker: "foreign origin refused",
+		},
 		"POST /sessions/:sessionId/interrupt": {
 			file: "routes/sessions-interrupt.test.ts",
 			marker: "not_owner",

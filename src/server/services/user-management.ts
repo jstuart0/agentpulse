@@ -18,13 +18,13 @@ import { getDb } from "../db/client.js";
 import { apiKeys, sessions, supervisors, users } from "../db/schema/index.js";
 import { closeSocketsForUser } from "../ws/handler.js";
 import { requestWsRevalidation } from "../ws/revalidation.js";
+import { disableWorklogForUser } from "./ai/analysis/worklog.js";
 import {
 	type LocalUser,
 	createUser,
 	getUserByUsername,
 	revokeAllSessionsForUser,
 } from "./local-auth-service.js";
-import { disableWorklogForUser } from "./ai/analysis/worklog.js";
 import { listSupervisorIdsOwnedByUser, revokeSupervisor } from "./supervisor-registry.js";
 
 export class LastAdminError extends Error {

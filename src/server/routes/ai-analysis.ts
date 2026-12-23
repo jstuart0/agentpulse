@@ -387,7 +387,9 @@ aiAnalysisRouter.get("/ai/analysis/runs", async (c) => {
 	const raw = Number(c.req.query("limit") ?? ANALYSIS_LIST_LIMIT);
 	const limit =
 		Number.isInteger(raw) && raw >= 1 && raw <= ANALYSIS_LIST_LIMIT ? raw : ANALYSIS_LIST_LIMIT;
-	const runs = await listRunsForViewer(viewer, limit);
+	const kind = c.req.query("kind") ?? "report";
+	if (kind !== "report" && kind !== "worklog") return refuse(c, { error: "invalid_body" });
+	const runs = await listRunsForViewer(viewer, limit, kind);
 	const others = runs.filter((r) => !r.mine).length;
 	if (others > 0) auditAdminRead(c, viewer, subject, { list: true, others });
 	return c.json({ runs });
