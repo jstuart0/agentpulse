@@ -97,7 +97,11 @@ async function seed(s: Seed): Promise<void> {
 }
 
 async function texts(id: string): Promise<string[]> {
-	const rows = await getDb().select().from(events).where(eq(events.sessionId, id));
+	const rows = await getDb()
+		.select()
+		.from(events)
+		.where(eq(events.sessionId, id))
+		.orderBy(events.id);
 	return rows
 		.filter((r) => r.eventType === "TranscriptAssistantMessage")
 		.map((r) => r.content ?? "");

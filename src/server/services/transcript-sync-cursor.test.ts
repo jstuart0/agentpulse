@@ -101,6 +101,7 @@ describe("transcript_cursors", () => {
 			expect(await cursorOf(id)).toBeUndefined();
 		} finally {
 			await run(`DROP TRIGGER ap_cursor_fail${isPostgresTest ? " ON transcript_cursors" : ""}`);
+			if (isPostgresTest) await run("DROP FUNCTION IF EXISTS ap_cursor_fail()");
 		}
 		await make().tick();
 		expect(await count(id)).toBe(70);
