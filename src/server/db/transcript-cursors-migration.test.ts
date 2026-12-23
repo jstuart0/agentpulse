@@ -118,17 +118,20 @@ describeSqliteOnly("SQLite: the Drizzle migration and the legacy init build the 
 		legacy.close();
 	});
 
-	test("the ledger verifies a legacy-built database through 0024 and names the table's effects", async () => {
+	test("the ledger verifies a legacy-built database through the newest entry and names the table's effects", async () => {
 		const { MIGRATIONS_DIR, legacyBuiltDb } = await import("../test-utils/ledger-fixtures.js");
 		const { migrationEffects, reconcileSqliteMigrationLedger } = await import(
 			"./sqlite-migration-ledger.js"
 		);
 		const effects = migrationEffects(MIGRATIONS_DIR).entries.find((e) => e.tag === TAG);
 		expect(effects?.effects.some((e) => e.key === "table:transcript_cursors")).toBe(true);
+		const NEWEST_TAG = JSON.parse(
+			readFileSync(join(MIGRATIONS_DIR, "meta/_journal.json"), "utf8"),
+		).entries.at(-1).tag as string;
 		const db = await legacyBuiltDb();
 		try {
 			const report = reconcileSqliteMigrationLedger(db, MIGRATIONS_DIR, "legacy");
-			expect(report.verifiedThrough).toBe(TAG);
+			expect(report.verifiedThrough).toBe(NEWEST_TAG);
 			expect(report.problem).toBeUndefined();
 		} finally {
 			db.close();
