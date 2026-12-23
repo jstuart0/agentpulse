@@ -121,8 +121,9 @@ export function SessionUsagePanel({
 							</tr>
 						</thead>
 						<tbody>
-							{detail.rows.map((r) => (
-								<tr key={`${r.model}:${r.source}`}>
+							{detail.rows.map((r, i) => (
+								// A model can have one row per process epoch, so model and source alone repeat.
+								<tr key={`${r.model}:${r.source}:${r.updatedAt}:${i}`}>
 									<th scope="row" className="pr-3 font-mono font-normal [overflow-wrap:anywhere]">
 										{r.model}
 									</th>

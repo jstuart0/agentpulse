@@ -76,11 +76,13 @@ export function UsageOverview({
 					{data?.degraded && <p className="text-hint">Usage totals are unavailable right now.</p>}
 					{data && !data.degraded && (
 						<>
-							<p>
+							<p title="Sessions nobody owns count for every member, so a member's totals can include them.">
 								{formatTokens(data.totals.totalTokens)} tokens across {data.totals.sessions}{" "}
 								sessions,{" "}
-								{formatCost(data.totals.estCostUsd, data.totals.costLowerBound) ?? "unpriced"} (last
-								30 days of activity; updated a few minutes ago).
+								{formatCost(data.totals.estCostUsd, data.totals.costLowerBound) ?? "unpriced"}.
+							</p>
+							<p className="text-muted-foreground">
+								Sessions active in the last 30 days (lifetime totals); updated a few minutes ago.
 							</p>
 							<ul className="mt-1 space-y-0.5">
 								{[...data.byModel, ...(data.other ? [data.other] : [])].map((m) => (
