@@ -1,6 +1,8 @@
+import { purgeAllPending } from "../../shared/quick-launch.js";
 import { browserStorage } from "../lib/id-set-storage.js";
 import { purgeAllPromptDrafts } from "../lib/prompt-draft-keys.js";
 import { useUserStore } from "../stores/user-store.js";
+import { forgetQuickLaunchMemory } from "./useQuickLaunch.js";
 
 /**
  * Sign-out always ends in a full page load, so no store keeps the previous
@@ -27,6 +29,12 @@ export function useSignOut() {
 
 	async function handleSignOut() {
 		purgeAllPromptDrafts(browserStorage());
+		forgetQuickLaunchMemory();
+		try {
+			purgeAllPending(window.sessionStorage);
+		} catch {
+			// No session storage: nothing was kept.
+		}
 		if (signOutUrl?.startsWith("/api/")) {
 			// Local session: POST to the session-specific logout endpoint.
 			await fetch(signOutUrl, { method: "POST", credentials: "same-origin" }).catch(() => {});

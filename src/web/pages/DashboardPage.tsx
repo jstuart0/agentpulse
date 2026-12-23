@@ -15,7 +15,9 @@ import {
 import type { Session } from "../../shared/types.js";
 import { ConnectMachineCard } from "../components/ConnectMachineCard.js";
 import { DashboardViewControls, ScratchToggle } from "../components/DashboardViewControls.js";
+import { FirstRunLaunchCard } from "../components/FirstRunLaunchCard.js";
 import { FirstRunWelcome } from "../components/FirstRunWelcome.js";
+import { NewSessionDialog } from "../components/NewSessionDialog.js";
 import { OwnerSelect } from "../components/OwnerSelect.js";
 import { ScopeSwitch } from "../components/ScopeSwitch.js";
 import { SelectedSessionActions } from "../components/SelectedSessionActions.js";
@@ -222,6 +224,7 @@ export function DashboardPage() {
 	const gridRef = useRef<HTMLDivElement>(null);
 	const ownerSelectRef = useRef<HTMLSelectElement>(null);
 	const headingRef = useRef<HTMLHeadingElement>(null);
+	const [newSessionOpen, setNewSessionOpen] = useState(false);
 	const listHeadingRef = useRef<HTMLHeadingElement>(null);
 	/** Where focus goes when the control the person used is about to disappear (Retry, mark all). */
 	const focusList = useCallback(() => {
@@ -673,11 +676,18 @@ export function DashboardPage() {
 		return (
 			<div className="p-3 md:p-6 max-w-3xl">
 				<div className="mb-4">
-					<h1 className="text-xl md:text-2xl font-bold text-foreground">Dashboard</h1>
+					<h1
+						id="dashboard-heading"
+						tabIndex={-1}
+						className="text-xl md:text-2xl font-bold text-foreground focus:outline-none"
+					>
+						Dashboard
+					</h1>
 					<p className="text-sm text-muted-foreground mt-0.5">
 						No sessions yet — follow the steps below to wire up your first agent.
 					</p>
 				</div>
+				<FirstRunLaunchCard fallbackFocusId="dashboard-heading" />
 				<FirstRunWelcome serverUrl={window.location.origin} />
 			</div>
 		);
@@ -768,6 +778,7 @@ export function DashboardPage() {
 				<div>
 					<h1
 						ref={headingRef}
+						id="dashboard-heading"
 						tabIndex={-1}
 						className="text-xl md:text-2xl font-bold text-foreground focus:outline-none"
 					>
@@ -783,6 +794,19 @@ export function DashboardPage() {
 							? "Mine is a filter. Everyone who can sign in sees every session."
 							: "Your AI coding agents, all in one place"}
 					</p>
+					<button
+						type="button"
+						onClick={() => setNewSessionOpen(true)}
+						className="mt-2 min-h-[44px] rounded-md border border-border px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent md:min-h-0"
+					>
+						New session
+					</button>
+					{newSessionOpen && (
+						<NewSessionDialog
+							onClose={() => setNewSessionOpen(false)}
+							fallbackFocusId="dashboard-heading"
+						/>
+					)}
 				</div>
 				{ui.showScope && (
 					<div className="flex w-full flex-col gap-2 md:w-auto md:flex-row md:items-center md:gap-3">
