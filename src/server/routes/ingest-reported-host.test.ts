@@ -464,10 +464,15 @@ describe("display only: the reported host decides nothing", () => {
 		for (const file of files) {
 			if (IMPORTS.test(await readFile(join(serverRoot, file), "utf8"))) importers.push(file);
 		}
-		// session-tracker answers the list and the counts; index.ts only hands the
+		// session-tracker answers the list and the counts, session-usage-aggregate filters the usage overview by
+		// the same view; index.ts only hands the
 		// stamp to the socket broadcaster (a view of the same name). Neither is an
 		// access, ownership, routing or attribution decision.
-		expect(importers.sort()).toEqual(["index.ts", "services/session-tracker.ts"]);
+		expect(importers.sort()).toEqual([
+			"index.ts",
+			"services/session-tracker.ts",
+			"services/session-usage-aggregate.ts",
+		]);
 	});
 
 	describe("the machine, by every name an access check could reach it through", () => {
@@ -493,6 +498,7 @@ describe("display only: the reported host decides nothing", () => {
 		const ALLOWED = new Set([
 			"services/effective-machine.ts", // the definition
 			"services/session-tracker.ts", // the list rows, the filter and the counts
+			"services/session-usage-aggregate.ts", // the usage overview's machine filter (a view, never access)
 			"index.ts", // hands the stamp to the socket broadcaster
 			// The push payload carries the session's machine name as a display label (the member is named
 			// `machine` in the sealed payload); nothing there decides access, routing or attribution.
