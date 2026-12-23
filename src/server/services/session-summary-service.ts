@@ -182,14 +182,14 @@ function judgeAttempt(row: AttemptColumns, clock: Clock): AttemptJudgement {
 
 // ── the default provider and what a call can cost ───────────────────────────
 
-interface DefaultProvider {
+export interface DefaultProvider {
 	id: string;
 	kind: ProviderKind;
 	model: string;
 	baseUrl: string | null;
 }
 
-async function readDefaultProvider(): Promise<DefaultProvider | null> {
+export async function readDefaultProvider(): Promise<DefaultProvider | null> {
 	const [row] = await getDb()
 		.select({
 			id: llmProviders.id,
@@ -727,7 +727,7 @@ const LLM_CODES: Record<LlmError["subType"], SummaryErrorCode> = {
  * Only a deadline we fired is a timeout. A `transient_timeout` without the flag is an HTTP 5xx (the
  * provider answered, with an error), which reads as a provider error.
  */
-function llmCodeOf(error: LlmError): SummaryErrorCode {
+export function llmCodeOf(error: LlmError): SummaryErrorCode {
 	if (error.subType === "transient_timeout" && !error.deadline) return "provider_error";
 	return LLM_CODES[error.subType] ?? "provider_error";
 }
@@ -737,7 +737,7 @@ function llmCodeOf(error: LlmError): SummaryErrorCode {
  * the provider refused it with a 4xx), the priced input (an ordinary 5xx), or the single-call
  * maximum (the outcome is unknown).
  */
-type ChargeClass = "none" | "input" | "max";
+export type ChargeClass = "none" | "input" | "max";
 
 /** Codes of a failure before any byte was written: no connection, no DNS, no TLS session. */
 const CONNECT_PHASE_CODES: ReadonlySet<string> = new Set([
@@ -764,7 +764,7 @@ function connectPhaseFailure(error: LlmError): boolean {
 	);
 }
 
-function chargeClassOf(error: LlmError): ChargeClass {
+export function chargeClassOf(error: LlmError): ChargeClass {
 	const status = error.status ?? null;
 	if (status === null) return connectPhaseFailure(error) ? "none" : "max";
 	if (status >= 400 && status <= 499) return status === 499 ? "max" : "none";
@@ -1241,7 +1241,7 @@ function startedResult(now: Date, done: Promise<void>): SummaryRequestResult {
 }
 
 /** The default provider's key, or null when it cannot be read (the row is gone or the ciphertext does not decrypt). */
-async function readProviderKey(providerId: string): Promise<string | null> {
+export async function readProviderKey(providerId: string): Promise<string | null> {
 	try {
 		return await getProviderApiKey(providerId);
 	} catch {

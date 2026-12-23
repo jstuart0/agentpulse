@@ -505,9 +505,11 @@ describe("display only: the reported host decides nothing", () => {
 			"services/push/hpke-seal.ts",
 			// The analysis preview shows each session's machine as a display label; nothing decides on it.
 			"services/ai/analysis/scope.ts",
+			"services/ai/analysis/executor.ts", // copies the scope's display label into the stored coverage
 			"services/ai/analysis/prompt.ts", // the session header line the model reads
 			"services/ai/analysis/runs-store.ts", // the stored scope and the views that return it
-			"services/ai/analysis/runs-fixture.ts", // test support: builds a scope
+			"test-utils/analysis-runs-fixture.ts", // test support: builds a scope
+			"test-utils/analysis-harness.ts", // test support: builds a scope
 		]);
 		const readers = (files: Record<string, string>) =>
 			Object.entries(files)

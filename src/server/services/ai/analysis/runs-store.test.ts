@@ -3,7 +3,7 @@ import "../../../db/__test_db.js";
 
 const { initializeDatabase } = await import("../../../db/client.js");
 const store = await import("./runs-store.js");
-const fx = await import("./runs-fixture.js");
+const fx = await import("../../../test-utils/analysis-runs-fixture.js");
 const { resetIdentityState } = await import("../../../test-utils/identity-reset.js");
 
 beforeAll(() => initializeDatabase());

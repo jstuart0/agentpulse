@@ -1,10 +1,10 @@
 /** Test fixture for the run store suites: seeded sessions with consent, and a run created over them. */
 import { and, eq } from "drizzle-orm";
-import type { AnalysisScopeSession } from "../../../../shared/analysis-report.js";
-import { getDb } from "../../../db/client.js";
-import { aiAnalysisQuota, aiAnalysisRuns, sessions } from "../../../db/schema/index.js";
-import { grantConsent } from "./consent.js";
-import { createRun, subjectOf } from "./runs-store.js";
+import type { AnalysisScopeSession } from "../../shared/analysis-report.js";
+import { getDb } from "../db/client.js";
+import { aiAnalysisQuota, aiAnalysisRuns, sessions } from "../db/schema/index.js";
+import { grantConsent } from "../services/ai/analysis/consent.js";
+import { createRun, subjectOf } from "../services/ai/analysis/runs-store.js";
 
 const soloActor = {
 	userId: null,

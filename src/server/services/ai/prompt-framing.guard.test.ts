@@ -37,6 +37,7 @@ const RANDOM_UUID_REASONS: Record<string, string> = {
 	"src/server/services/ai/proposal-resolution.ts": "a control action id",
 	"src/server/services/ai/hitl-decision-service.ts": "a row id",
 	"src/server/services/session-summary-service.ts": "the generation lease token",
+	"src/server/services/ai/analysis/runs-store.ts": "the run id and the run lease token",
 };
 
 /** The test file every framing test lives in. */
@@ -48,6 +49,7 @@ const FRAMING_FILE = "src/server/services/ai/managed-content-untrusted.test.ts";
  */
 const FRAMING_CALLS: Record<string, string[]> = {
 	"src/server/services/ai/alert-rule-evaluator.ts": [],
+	"src/server/services/ai/analysis/executor.ts": [],
 	"src/server/services/ai/notify/watcher-notify.ts": [],
 	"src/server/services/ai/runner.ts": ["decision call", "schema retry call"],
 	"src/server/services/ai/semantic-enricher.ts": [],

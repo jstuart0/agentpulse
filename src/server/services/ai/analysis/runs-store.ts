@@ -475,10 +475,12 @@ async function writeLinkOutcomes(
 }
 
 /** Any link row whose session no longer has valid consent for this run (D5, D6). */
-async function consentLost(
+export async function consentLost(
 	// biome-ignore lint/suspicious/noExplicitAny: dialect-portable transaction handle
 	tx: any,
 	runId: string,
+	onlyIncluded = false,
+	onlyExisting = false,
 ): Promise<boolean> {
 	const lost = await tx
 		.select({ sessionId: aiAnalysisRunSessions.sessionId })
@@ -487,6 +489,10 @@ async function consentLost(
 		.where(
 			and(
 				eq(aiAnalysisRunSessions.runId, runId),
+				onlyIncluded ? eq(aiAnalysisRunSessions.included, true) : sql`1 = 1`,
+				onlyExisting
+					? sql`EXISTS (SELECT 1 FROM ${sessions} WHERE ${sessions.sessionId} = ${aiAnalysisRunSessions.sessionId})`
+					: sql`1 = 1`,
 				sql`NOT ${validConsentCondition(aiAnalysisRunSessions.sessionId, aiAnalysisRuns.createdAt)}`,
 			),
 		)
@@ -505,9 +511,27 @@ export async function completeRun(
 	links: readonly LinkOutcome[],
 	now = new Date(),
 ): Promise<"succeeded" | "purged" | "lost"> {
+	try {
+		return await completeRunInTx(runId, leaseToken, data, links, now);
+	} catch (error) {
+		if (error instanceof LeaseLost) return "lost";
+		throw error;
+	}
+}
+
+class LeaseLost extends Error {}
+
+async function completeRunInTx(
+	runId: string,
+	leaseToken: string,
+	data: RunOutcomeData,
+	links: readonly LinkOutcome[],
+	now: Date,
+): Promise<"succeeded" | "purged"> {
 	return withTransaction(async (tx) => {
 		const stamp = now.toISOString();
-		if (await consentLost(tx, runId)) {
+		await writeLinkOutcomes(tx, runId, links);
+		if (await consentLost(tx, runId, true)) {
 			const ended = await endRun(tx, runId, {
 				status: "failed",
 				code: "consent_missing",
@@ -515,7 +539,8 @@ export async function completeRun(
 				now,
 				patch: { purgedReason: "consent_missing", purgedAt: stamp },
 			});
-			return ended ? ("purged" as const) : ("lost" as const);
+			if (!ended) throw new LeaseLost();
+			return "purged" as const;
 		}
 		const ended = await endRun(tx, runId, {
 			status: "succeeded",
@@ -535,8 +560,7 @@ export async function completeRun(
 				costCents: data.costCents,
 			},
 		});
-		if (!ended) return "lost" as const;
-		await writeLinkOutcomes(tx, runId, links);
+		if (!ended) throw new LeaseLost();
 		return "succeeded" as const;
 	});
 }

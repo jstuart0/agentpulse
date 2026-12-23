@@ -11,7 +11,7 @@ const { initializeDatabase, getDb } = await import("../../../db/client.js");
 const { aiAnalysisQuota, aiAnalysisRuns } = await import("../../../db/schema/index.js");
 const store = await import("./runs-store.js");
 const consent = await import("./consent.js");
-const fx = await import("./runs-fixture.js");
+const fx = await import("../../../test-utils/analysis-runs-fixture.js");
 const { resetIdentityState } = await import("../../../test-utils/identity-reset.js");
 
 beforeAll(() => initializeDatabase());
