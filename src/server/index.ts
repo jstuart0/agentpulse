@@ -10,6 +10,10 @@ import { getInFlightCount } from "./routes/ingest-counters.js";
 import { handleServerRequest } from "./server-fetch.js";
 import { recoverInterruptedAnalysisRuns } from "./services/ai/analysis/runs-store.js";
 import { startAnalysisWorker, stopAnalysisWorker } from "./services/ai/analysis/worker.js";
+import {
+	startWorklogScheduler,
+	stopWorklogScheduler,
+} from "./services/ai/analysis/worklog-scheduler.js";
 import { startEmbeddingBackfillSchedule } from "./services/ai/embeddings/embedding-schedule.js";
 import { embedLiveSessionEvent } from "./services/ai/embeddings/embedding-service.js";
 import { validateAiStartupConfig } from "./services/ai/feature.js";
@@ -74,6 +78,7 @@ async function gracefulExit(reason: string, code = 0): Promise<never> {
 	// rather than left "generating" until its lease lapses (bounded to 2 s inside).
 	await releaseOwnSummaryClaims().catch(() => {});
 	// An analysis run in flight is aborted, its spend settled and the run marked interrupted (bounded to 2 s).
+	stopWorklogScheduler();
 	await stopAnalysisWorker().catch(() => {});
 	const start = Date.now();
 	while (getInFlightCount() > 0 && Date.now() - start < MAX_DRAIN_MS) {
@@ -201,6 +206,8 @@ if (config.dialect === "sqlite") {
 	});
 }
 startAnalysisWorker();
+// The daily work log: a tick every 15 minutes, only with the AI build on (AGEN-166).
+startWorklogScheduler();
 // The default key is minted before the warning looks for unlisted admin service keys.
 const defaultKey = await ensureDefaultKeyThenWarn();
 await warnAboutRiskySubjectSourceAdmins();

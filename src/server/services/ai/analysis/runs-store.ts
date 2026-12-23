@@ -197,13 +197,15 @@ export async function createRun(input: CreateRunInput): Promise<CreateRunResult>
 				)
 				.returning({ used: aiAnalysisQuota.used });
 			if (taken.length === 0) throw new CreateRefused("daily_run_limit");
-			await tx.insert(aiAnalysisRunSessions).values(
-				input.scope.map((s) => ({
-					runId: id,
-					sessionId: s.sessionId,
-					ordinal: s.ordinal,
-				})),
-			);
+			if (input.scope.length > 0) {
+				await tx.insert(aiAnalysisRunSessions).values(
+					input.scope.map((s) => ({
+						runId: id,
+						sessionId: s.sessionId,
+						ordinal: s.ordinal,
+					})),
+				);
+			}
 		});
 	} catch (error) {
 		if (error instanceof CreateRefused) return { ok: false, code: error.code };

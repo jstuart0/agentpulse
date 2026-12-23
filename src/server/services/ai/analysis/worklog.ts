@@ -328,6 +328,12 @@ export async function enqueueWorklogRun(input: EnqueueInput): Promise<EnqueueRes
 		},
 	});
 	if (created.ok) return { ok: true, id: created.id };
+	if (input.trigger === "manual" && created.code === "run_in_progress") {
+		// A concurrent request may have taken both the slot and the last attempt number: say which is final.
+		if ((await countKeyed(input.subject, input.date, "manual")) >= WORKLOG_MANUAL_LIMIT) {
+			throw new WorklogError("worklog_manual_limit");
+		}
+	}
 	if (created.code !== "schedule_conflict") throw new WorklogError(created.code);
 	if (input.trigger === "auto") return { ok: false, code: "schedule_conflict" };
 	// Another request took this attempt number. Count once more: at the limit it is final, else the caller retries.

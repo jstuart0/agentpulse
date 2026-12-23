@@ -102,14 +102,12 @@ describe("candidates", () => {
 			await getDb()
 				.insert(analysisConsents)
 				.values(
-					rows
-						.slice(i, i + 400)
-						.map((r) => ({
-							sessionId: r.sessionId,
-							grantedForOwnerId: null,
-							grantedByUserId: null,
-							grantedAt: granted,
-						})),
+					rows.slice(i, i + 400).map((r) => ({
+						sessionId: r.sessionId,
+						grantedForOwnerId: null,
+						grantedByUserId: null,
+						grantedAt: granted,
+					})),
 				);
 		}
 		// One unrelated event inside the window so the id range resolves and the candidate statement runs.
