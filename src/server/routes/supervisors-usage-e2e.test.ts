@@ -126,4 +126,44 @@ describe("result frame to rows", () => {
 			.where(eq(sessionUsage.sessionId, sessionId));
 		expect(after[0]?.outputTokens).toBe(80);
 	});
+
+	test("a stream result is max-merged under its run key: no receipts, a smaller later total changes nothing, no text", async () => {
+		(config as Record<string, unknown>).disableAuth = false;
+		const h = await host();
+		const sessionId = `e2e-usage-${crypto.randomUUID().slice(0, 8)}`;
+		used.push(sessionId);
+		hostIds.push(h.id);
+		await harness.seedApprovalSession({ sessionId, supervisorId: h.id, agentType: "claude_code" });
+		const { launchRequests, sessions } = await import("../db/schema/index.js");
+		await getDb()
+			.update(launchRequests)
+			.set({ metadata: { boundObservedSession: true } })
+			.where(eq(launchRequests.launchCorrelationId, sessionId));
+		await getDb()
+			.update(sessions)
+			.set({ metadata: { forkedFromSessionId: "orig" } })
+			.where(eq(sessions.sessionId, sessionId));
+		const send = (out: number) =>
+			app.request(`/api/v1/supervisors/${h.id}/managed-sessions/${sessionId}/usage`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json", "X-AgentPulse-Supervisor-Token": h.token },
+				body: JSON.stringify(claudeUsageBody(sessionId, frame(out), "cumulative", "proc-1")),
+			});
+		expect((await send(40)).status).toBe(201);
+		expect((await send(90)).status).toBe(201);
+		expect((await send(60)).status).toBe(201);
+		const rows = await getDb()
+			.select()
+			.from(sessionUsage)
+			.where(eq(sessionUsage.sessionId, sessionId));
+		expect(rows.length).toBe(1);
+		expect(rows[0]?.outputTokens).toBe(90);
+		expect(rows[0]?.source).toBe("claude_stream");
+		const receipts = await getDb()
+			.select()
+			.from(sessionUsageRuns)
+			.where(eq(sessionUsageRuns.sessionId, sessionId));
+		expect(receipts.length).toBe(0);
+		expect(JSON.stringify([rows, receipts])).not.toContain(SENTINEL);
+	});
 });

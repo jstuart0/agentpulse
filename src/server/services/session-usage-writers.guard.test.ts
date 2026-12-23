@@ -61,14 +61,37 @@ describe("enrichment stays at the route", () => {
 	});
 });
 
+const REPO = join(SRC, "..");
 describe("senders", () => {
-	test("the usage route path appears in one sender, the route and the edge config", () => {
-		const offenders = using(/hooks\/usage/).filter(
-			(f) =>
-				!/^(server\/routes\/ingest\.ts|server\/services\/session-usage|supervisor\/services\/(codex-usage-sender|usage-lane)\.ts|server\/auth\/|shared\/)/.test(
-					f,
-				),
+	test("the usage route path appears only in the route, the ingest service, the two senders and the edge config", () => {
+		const scripts = ["scripts/relay.ts"].map((rel) => ({
+			rel,
+			text: readFileSync(join(REPO, rel), "utf8"),
+		}));
+		const withPath = [...files, ...scripts]
+			.filter((f) => /hooks\/usage/.test(f.text))
+			.map((f) => f.rel)
+			.sort();
+		expect(withPath).toEqual(
+			[
+				"server/routes/ingest.ts",
+				"server/services/session-usage-ingest.ts",
+				"supervisor/services/codex-usage-sender.ts",
+				"scripts/relay.ts",
+			].sort(),
 		);
-		expect(offenders).toEqual([]);
+	});
+	test("reportUsage( is called only by the gate, the three callback builders and the two Claude providers", () => {
+		const callers = using(/\breportUsage\(/).sort();
+		expect(callers).toEqual(
+			[
+				"supervisor/launch-dispatch.ts",
+				"supervisor/control-actions.ts",
+				"supervisor/providers/claude-stream.ts",
+				"supervisor/providers/claude-headless.ts",
+				"supervisor/services/report-gate.ts",
+				"supervisor/services/claude-takeover.ts",
+			].sort(),
+		);
 	});
 });
