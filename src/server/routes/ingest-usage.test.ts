@@ -138,6 +138,63 @@ describe("answers", () => {
 	});
 });
 
+describe("the relay's Claude report", () => {
+	const claude = (id: string, over: Record<string, unknown> = {}) =>
+		usageBody(id, {
+			agent: "claude_code",
+			accounting: "anthropic",
+			merge: "cumulative",
+			models: [
+				{ model: "claude-haiku-5-5", runKey: "transcript", input: 10, cachedInput: 5, output: 20 },
+			],
+			...over,
+		});
+
+	test("relay: a claude_code report with no observer origin is stored as claude_relay and max-merges", async () => {
+		const k = await seedKey("usage-ingest", ["ingest"]);
+		await seedSession("cl-1", { agentType: "claude_code" });
+		const first = await post(k.key, claude("cl-1"), null);
+		expect(await first.json()).toMatchObject({ ok: true, recorded: 1, retry: false });
+		const [row] = await rows("cl-1");
+		expect(row).toMatchObject({ source: "claude_relay", outputTokens: 20, runKey: "transcript" });
+		await post(
+			k.key,
+			claude("cl-1", {
+				models: [{ model: "claude-haiku-5-5", runKey: "transcript", input: 3, output: 5 }],
+			}),
+			null,
+		);
+		expect((await rows("cl-1"))[0]?.outputTokens).toBe(20);
+	});
+
+	test("relay: still refused for a managed or fork session, a Codex row, the observer origin and another run key", async () => {
+		const k = await seedKey("usage-ingest", ["ingest"]);
+		await seedSession("cl-fork", {
+			agentType: "claude_code",
+			metadata: { forkedFromSessionId: "src" },
+		});
+		await seedSession("cl-man", { agentType: "claude_code" });
+		await getDb()
+			.insert(managedSessions)
+			.values({ sessionId: "cl-man", launchRequestId: "l", supervisorId: "h" });
+		await seedSession("cl-codex");
+		await seedSession("cl-key", { agentType: "claude_code" });
+		await post(k.key, claude("cl-fork"), null);
+		await post(k.key, claude("cl-man"), null);
+		await post(k.key, claude("cl-codex"), null);
+		await post(k.key, claude("cl-key"));
+		await post(
+			k.key,
+			claude("cl-key", {
+				models: [{ model: "claude-haiku-5-5", runKey: "other", input: 1, output: 1 }],
+			}),
+			null,
+		);
+		for (const id of ["cl-fork", "cl-man", "cl-codex", "cl-key"])
+			expect(await rows(id)).toEqual([]);
+	});
+});
+
 describe("team mode attribution", () => {
 	test("an owned session takes its owner's key and its recorded key, not a stranger's or an unrelated service key", async () => {
 		await setStoredMode("team");

@@ -27,6 +27,9 @@ export interface UsageIngestInput {
 	nowMs: number;
 }
 
+/** The run key of the relay's Claude transcript totals. */
+export const CLAUDE_RELAY_RUN_KEY = "transcript";
+
 const NOTHING: UsageIngestAnswer = { recorded: 0, retry: false };
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -79,14 +82,24 @@ export async function ingestUsage(input: UsageIngestInput): Promise<UsageIngestA
 		bumpUsageCounter("fork");
 		return NOTHING;
 	}
-	// This route takes Codex from the observer only, and its report must match the row.
-	const accepted =
+	// This route takes Codex from the observer and Claude from the relay's transcript reader (any other
+	// origin), and the report must match the row. A Claude report is cumulative under the one run key
+	// "transcript", so the relay's totals max-merge into one row per model.
+	const fromObserver =
 		input.fromCodexObserver &&
 		report.agent === "codex_cli" &&
 		report.accounting === "openai" &&
 		report.merge === "cumulative" &&
 		row.agentType === "codex_cli";
-	if (!accepted) {
+	const fromRelay =
+		!input.fromCodexObserver &&
+		report.agent === "claude_code" &&
+		report.accounting === "anthropic" &&
+		report.merge === "cumulative" &&
+		row.agentType === "claude_code" &&
+		report.entries.every((e) => e.runKey === CLAUDE_RELAY_RUN_KEY);
+	const source = fromObserver ? "codex_observer" : "claude_relay";
+	if (!fromObserver && !fromRelay) {
 		bumpUsageCounter("agentNotAccepted");
 		return NOTHING;
 	}
@@ -107,7 +120,7 @@ export async function ingestUsage(input: UsageIngestInput): Promise<UsageIngestA
 	}
 	const result = await recordUsage({
 		sessionId,
-		source: "codex_observer",
+		source,
 		report,
 		nowMs,
 		attribution: {

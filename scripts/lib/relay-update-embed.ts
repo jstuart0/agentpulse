@@ -96,6 +96,11 @@ export const UPDATE_EMBED_BLOCKS: readonly UpdateEmbedBlock[] = [
 		build: excludeMaterialize,
 	},
 	{
+		name: "agent-usage-claude",
+		sources: ["src/shared/agent-usage-claude.ts"],
+		build: whole("src/shared/agent-usage-claude.ts"),
+	},
+	{
 		name: "agent-session-markers",
 		sources: ["src/shared/launch-env-policy.ts"],
 		build: agentSessionMarkers,

@@ -9,7 +9,7 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ### Added
 
-- **Token usage and estimated cost (AGEN-164, in progress).** Managed Claude sessions (launched, prompted and continued) report their usage too, with a separate on-disk lane that keeps headless reports while the server is unreachable. Sessions show the tokens they used and an estimated cost
+- **Token usage and estimated cost (AGEN-164, in progress).** The relay reports usage for observed Claude Code sessions from their transcripts. Managed Claude sessions (launched, prompted and continued) report their usage too, with a separate on-disk lane that keeps headless reports while the server is unreachable. Sessions show the tokens they used and an estimated cost
   from published list prices (an estimate, never a bill; models with no published price count tokens only). The
   Codex observer reports usage from the rollout files it already reads (`POST /api/v1/hooks/usage`, a separate route
   that never creates or reopens a session). The session card, the session page (per-model table, admin "Reset
