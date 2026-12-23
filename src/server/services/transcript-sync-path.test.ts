@@ -946,6 +946,19 @@ describe("M1 rules_unverifiable", () => {
 	});
 });
 
+describe("L1 rulesHome and team mode", () => {
+	test("an admin sees rulesHome, except while the reason is team_mode", async () => {
+		const team = worker({ setting: () => "auto", mode: async () => "team" });
+		await team.tick();
+		const hidden = team.getStatus({ manage: true });
+		expect(hidden.reason).toBe("team_mode");
+		expect(hidden.rulesHome).toBeUndefined();
+		const solo = worker({ setting: () => "auto", mode: async () => "solo" });
+		await solo.tick();
+		expect(solo.getStatus({ manage: true }).rulesHome).toBe(fx.home);
+	});
+});
+
 describe("status", () => {
 	test("rulesHome is shown to a manage caller only", async () => {
 		const w = worker();

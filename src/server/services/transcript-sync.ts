@@ -423,7 +423,7 @@ export class TranscriptSyncWorker {
 			counts: structuredClone(this.counts),
 		};
 		if (reason) status.reason = reason;
-		if (caller.manage) status.rulesHome = this.rules.home;
+		if (caller.manage && reason !== "team_mode") status.rulesHome = this.rules.home;
 		if (this.warning) status.warning = this.warning;
 		return status;
 	}

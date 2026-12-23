@@ -152,6 +152,25 @@ describe("GET /instance", () => {
 		}
 	});
 
+	test("L1: a signed-in member never sees rulesHome, even when the setting is off", async () => {
+		const previous = process.env.AGENTPULSE_TRANSCRIPT_SYNC;
+		process.env.AGENTPULSE_TRANSCRIPT_SYNC = "off";
+		try {
+			const member = await seedLocalUser("in-ts-member", "member");
+			const res = await app.request("/api/v1/instance", {
+				headers: await cookieHeadersFor(member.id),
+			});
+			const { transcriptSync } = (await res.json()) as {
+				transcriptSync: { rulesHome?: string };
+			};
+			expect(transcriptSync.rulesHome).toBeUndefined();
+			expect(JSON.stringify(transcriptSync)).not.toContain("rulesHome");
+		} finally {
+			if (previous === undefined) Reflect.deleteProperty(process.env, "AGENTPULSE_TRANSCRIPT_SYNC");
+			else process.env.AGENTPULSE_TRANSCRIPT_SYNC = previous;
+		}
+	});
+
 	test("transcriptSync: the default setting is auto and the counts start at zero", async () => {
 		const previous = process.env.AGENTPULSE_TRANSCRIPT_SYNC;
 		Reflect.deleteProperty(process.env, "AGENTPULSE_TRANSCRIPT_SYNC");
