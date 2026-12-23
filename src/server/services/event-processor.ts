@@ -300,28 +300,22 @@ export async function insertNormalizedEvents(
 	const incoming = isStorableEvents(normalizedEvents)
 		? normalizedEvents
 		: await redactEventsForStorage(options.sender ?? `session:${sessionId}`, normalizedEvents);
+	const plan = async (tx?: DbHandle) =>
+		planEventInsert({
+			policy: { kind: "content_window" },
+			recent: await loadRecentRows(sessionId, tx),
+			incoming,
+			nowIso: new Date().toISOString(),
+		});
 	const afterRows = options.afterRows;
 	if (afterRows) {
 		return withTransaction(async (tx) => {
-			const plan = planEventInsert({
-				policy: { kind: "content_window" },
-				recent: await loadRecentRows(sessionId, tx),
-				incoming,
-				nowIso: new Date().toISOString(),
-			});
-			const stored = await persistEvents(sessionId, plan, tx);
+			const stored = await persistEvents(sessionId, await plan(tx), tx);
 			await afterRows(tx);
 			return stored;
 		});
 	}
-	const plan = planEventInsert({
-		policy: { kind: "content_window" },
-		recent: await loadRecentRows(sessionId),
-		incoming,
-		nowIso: new Date().toISOString(),
-	});
-
-	return persistEvents(sessionId, plan);
+	return persistEvents(sessionId, await plan());
 }
 
 /**
