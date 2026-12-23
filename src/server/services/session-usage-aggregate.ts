@@ -33,6 +33,12 @@ export const USAGE_AGGREGATE_SESSIONS_MAX = 10;
 export const USAGE_AGGREGATE_DEFAULT_DAYS = 30;
 export const USAGE_AGGREGATE_TTL_MS = 150_000;
 export const USAGE_AGGREGATE_STALE_MS = 150_000;
+/**
+ * On Postgres the access fence is per process (a revalidation on one replica doesn't reach another), so an entry
+ * lives 15 s and is never served stale: a reader who just lost access can see usage on another replica for at
+ * most that long. SQLite is one process and keeps the longer window with the local fence.
+ */
+export const USAGE_AGGREGATE_PG_TTL_MS = 15_000;
 const DEGRADED_TTL_MS = 10_000;
 const CACHE_MAX_ENTRIES = 256;
 const MICRO = 1_000_000;
@@ -278,7 +284,14 @@ async function load(key: string, q: AggregateQuery): Promise<AggregateBody> {
 		try {
 			const run = () => compute(q, sinceIso);
 			const body = await (config.dialect === "sqlite" ? runInOwnTurn(run) : run());
-			remember(key, body, USAGE_AGGREGATE_TTL_MS, USAGE_AGGREGATE_STALE_MS, builtUnder);
+			const pg = config.dialect === "postgres";
+			remember(
+				key,
+				body,
+				pg ? USAGE_AGGREGATE_PG_TTL_MS : USAGE_AGGREGATE_TTL_MS,
+				pg ? 0 : USAGE_AGGREGATE_STALE_MS,
+				builtUnder,
+			);
 			return body;
 		} catch (err) {
 			if (err instanceof Error && err.name === "OwnTurnBusyError") throw err;

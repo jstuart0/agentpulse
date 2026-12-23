@@ -3749,7 +3749,12 @@ function readUsagePass(
 		const text = buffer.toString("utf-8", start, got);
 		const end = text.lastIndexOf("\n");
 		if (end < 0) {
-			if (got >= USAGE_READ_MAX_BYTES) {
+			if (start > 0) {
+				// The oversized line just ended in this chunk and only the start of the next line follows: keep that
+				// partial line (the cursor moves to its first byte) rather than skipping it.
+				entry.cursor = cursor + start;
+				entry.acc = accState;
+			} else if (got >= USAGE_READ_MAX_BYTES) {
 				entry.skipping = true;
 				entry.cursor = cursor + got;
 				entry.acc = accState;
@@ -3943,7 +3948,13 @@ export async function sweepPendingUsageTick(ctx: RelayContext): Promise<void> {
 		.slice(0, USAGE_SWEEP_MAX_SESSIONS);
 	for (const [id, entry] of turn) {
 		entry.lastReadAtMs = ctx.now();
+		const cursorBefore = entry.cursor;
+		const skippingBefore = entry.skipping === true;
 		const pass = readUsagePass(ctx, id, entry);
+		// A skip-only advance (an oversized line) changes nothing else, so it is saved here or a restart reads it again.
+		if (entry.cursor !== cursorBefore || (entry.skipping === true) !== skippingBefore) {
+			changed = true;
+		}
 		if (pass === "stopped") {
 			dropUsageSession(ctx, id);
 			changed = true;

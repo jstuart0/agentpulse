@@ -4,6 +4,7 @@ import "../db/__test_db.js";
 import type { Actor } from "../auth/actor.js";
 
 const { initializeDatabase, getDb } = await import("../db/client.js");
+const { config } = await import("../config.js");
 const { sessions, sessionUsage } = await import("../db/schema/index.js");
 const agg = await import("./session-usage-aggregate.js");
 const { countDbCalls } = await import("../test-utils/db-call-counter.js");
@@ -31,37 +32,70 @@ const query = {
 };
 
 describe("cache", () => {
-	test("fresh for 150 s with no statement, stale for 150 s more, then recomputed", async () => {
-		let t = Date.now();
-		agg._setUsageAggregateClockForTest(() => t);
-		await getDb().insert(sessions).values({ sessionId: "c1", agentType: "codex_cli" });
-		const stamp = new Date(t).toISOString().slice(0, 19).replace("T", " ");
-		await getDb().insert(sessionUsage).values({
-			sessionId: "c1",
-			model: "m",
-			runKey: "thread",
-			source: "codex_observer",
-			inputTokens: 5,
-			updatedAt: stamp,
-		});
-		const first = await agg.getUsageAggregate(query);
-		expect(first.totals.totalTokens).toBe(5);
-		expect(
-			await countDbCalls(async () => {
-				await agg.getUsageAggregate(query);
-			}),
-		).toBe(0);
-		t += 160_000;
-		const stale = await agg.getUsageAggregate(query);
-		expect(stale.totals.totalTokens).toBe(5);
-		await new Promise((r) => setTimeout(r, 50));
-		t += 400_000;
-		await getDb()
-			.update(sessionUsage)
-			.set({ inputTokens: 9, updatedAt: new Date(t).toISOString().slice(0, 19).replace("T", " ") });
-		const fresh = await agg.getUsageAggregate(query);
-		expect(fresh.totals.totalTokens).toBe(9);
-	});
+	test.skipIf(config.dialect !== "postgres")(
+		"Postgres: an entry is served for 15 s and never stale after that, so another replica's revoked reader sees it for at most 15 s",
+		async () => {
+			let t = Date.now();
+			agg._setUsageAggregateClockForTest(() => t);
+			await getDb().insert(sessions).values({ sessionId: "pg15", agentType: "codex_cli" });
+			const stamp = new Date(t).toISOString().slice(0, 19).replace("T", " ");
+			await getDb().insert(sessionUsage).values({
+				sessionId: "pg15",
+				model: "m",
+				runKey: "thread",
+				source: "codex_observer",
+				inputTokens: 5,
+				updatedAt: stamp,
+			});
+			expect((await agg.getUsageAggregate(query)).totals.totalTokens).toBe(5);
+			t += 14_000;
+			expect(
+				await countDbCalls(async () => {
+					await agg.getUsageAggregate(query);
+				}),
+			).toBe(0);
+			await getDb().delete(sessionUsage);
+			t += 2_000;
+			expect((await agg.getUsageAggregate(query)).totals.totalTokens).toBe(0);
+		},
+	);
+	test.skipIf(config.dialect === "postgres")(
+		"fresh for 150 s with no statement, stale for 150 s more, then recomputed",
+		async () => {
+			let t = Date.now();
+			agg._setUsageAggregateClockForTest(() => t);
+			await getDb().insert(sessions).values({ sessionId: "c1", agentType: "codex_cli" });
+			const stamp = new Date(t).toISOString().slice(0, 19).replace("T", " ");
+			await getDb().insert(sessionUsage).values({
+				sessionId: "c1",
+				model: "m",
+				runKey: "thread",
+				source: "codex_observer",
+				inputTokens: 5,
+				updatedAt: stamp,
+			});
+			const first = await agg.getUsageAggregate(query);
+			expect(first.totals.totalTokens).toBe(5);
+			expect(
+				await countDbCalls(async () => {
+					await agg.getUsageAggregate(query);
+				}),
+			).toBe(0);
+			t += 160_000;
+			const stale = await agg.getUsageAggregate(query);
+			expect(stale.totals.totalTokens).toBe(5);
+			await new Promise((r) => setTimeout(r, 50));
+			t += 400_000;
+			await getDb()
+				.update(sessionUsage)
+				.set({
+					inputTokens: 9,
+					updatedAt: new Date(t).toISOString().slice(0, 19).replace("T", " "),
+				});
+			const fresh = await agg.getUsageAggregate(query);
+			expect(fresh.totals.totalTokens).toBe(9);
+		},
+	);
 	test("a member's answer is never served to another visibility class", async () => {
 		await getDb()
 			.insert(sessions)

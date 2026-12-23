@@ -441,6 +441,48 @@ describe("long lines and sweep turns", () => {
 		expect(JSON.stringify(s.calls[0]?.body)).not.toContain("xxxxxxxx");
 	});
 
+	test("an oversized line whose newline lands a few bytes before a chunk end keeps the partial line after it", async () => {
+		const MAX = 1024 * 1024;
+		const target = 2 * MAX - 3;
+		const make = (n: number) =>
+			JSON.stringify({ type: "user", sessionId: SID, message: { content: "x".repeat(n) } });
+		let n = target - 100;
+		while (Buffer.byteLength(make(n)) < target) n++;
+		const huge = make(n);
+		expect(Buffer.byteLength(huge)).toBe(target);
+		writeFileSync(transcript, `${huge}\n${FIXTURE.replaceAll("/work/project", work)}`);
+		const s = server();
+		const clock = { t: Date.now() };
+		const { ctx, R } = await ready(s, clock);
+		await R.noteUsageHook(ctx, hook("SessionStart", { source: "startup" }));
+		await R.noteUsageHook(ctx, hook("Stop"));
+		await R.sweepPendingUsageTick(ctx);
+		await R.sweepPendingUsageTick(ctx);
+		const entry = ctx.state.usage.sessions.get(SID)!;
+		expect(entry.skipping).toBeFalsy();
+		expect(s.calls.length).toBeGreaterThanOrEqual(1);
+		expect(totals(s.calls.at(-1) as never)["claude-haiku-5-5"]).toEqual([10, 1200, 100]);
+	});
+
+	test("a restart after a skip-only sweep does not read the skipped chunk again", async () => {
+		const huge = `${JSON.stringify({ type: "user", sessionId: SID, message: { content: "x".repeat(2_600_000) } })}\n`;
+		writeFileSync(transcript, huge);
+		const s = server();
+		const clock = { t: Date.now() };
+		const first = await ready(s, clock);
+		await first.R.noteUsageHook(first.ctx, hook("SessionStart", { source: "startup" }));
+		await first.R.sweepPendingUsageTick(first.ctx);
+		const afterSweep = first.ctx.state.usage.sessions.get(SID)!.cursor;
+		expect(afterSweep).toBeGreaterThan(0);
+		const saved = JSON.parse(readFileSync(join(stateDir, "usage-cursors.json"), "utf-8"));
+		expect(saved.sessions[SID].cursor).toBe(afterSweep);
+		expect(saved.sessions[SID].skipping).toBe(true);
+		const second = await ready(s, clock);
+		await second.R.sweepPendingUsageTick(second.ctx);
+		const resumed = second.ctx.state.usage.sessions.get(SID)!;
+		expect(resumed.cursor).toBeGreaterThan(afterSweep);
+	});
+
 	test("the sweep opens at most 20 transcripts a run, and the rest are read on the later runs", async () => {
 		const s = server();
 		const { ctx, R } = await ready(s);
