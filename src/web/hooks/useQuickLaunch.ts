@@ -84,10 +84,11 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 	const ui = useOwnershipUi();
 	const userId = useUserStore((s) => s.userId);
 	const userLoaded = useUserStore((s) => s.loaded);
-	const mode = useUserStore((s) => s.mode);
 	const hostLabel = useHostLabel();
 	const viewer = userId ?? "anon";
-	const instanceMode = userLoaded ? mode : "unknown";
+	// The mode itself is read only by useOwnershipUi: team copy on means team, and a viewer
+	// that hasn't loaded yet is treated as team (owners shown, acknowledgement required).
+	const instanceMode = ui.showHostOwner ? "team" : userLoaded ? "solo" : "unknown";
 
 	const [hosts, setHosts] = useState<HostsLoad>({ phase: "loading" });
 	const [projects, setProjects] = useState<Array<{ name: string; cwd?: string | null }>>([]);
@@ -257,9 +258,8 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 	const agentDefault = form.approvalPolicy === null || form.sandboxMode === null;
 	const needsAgentDefaultAck =
 		form.approvalPolicy === null || (form.agentType === "codex_cli" && form.sandboxMode === null);
-	const foreignHost =
-		host !== null && (instanceMode !== "solo" || ui.showHostOwner) && host.ownerUserId !== userId;
-	const needsForeignAck = host !== null && instanceMode !== "solo" && foreignHost;
+	const ownersMatter = ui.showHostOwner || !userLoaded;
+	const needsForeignAck = host !== null && ownersMatter && host.ownerUserId !== userId;
 	const oldHost = (hostRow?.errors ?? []).some((e) => e.includes(OLD_HOST_MARKER));
 
 	const reasons: string[] = [];
