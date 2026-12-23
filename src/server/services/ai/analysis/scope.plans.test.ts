@@ -40,7 +40,7 @@ describeSqliteOnly("on SQLite", () => {
 				[SID, payload],
 			);
 			sqlite.run("ANALYZE");
-			const planOf = (q: string, params: unknown[]) =>
+			const planOf = (q: string, params: Array<string | number>) =>
 				(sqlite.query(`EXPLAIN QUERY PLAN ${q}`).all(...params) as Array<{ detail: string }>)
 					.map((r) => r.detail)
 					.join(" | ");
