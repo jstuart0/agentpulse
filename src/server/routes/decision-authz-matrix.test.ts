@@ -523,7 +523,10 @@ async function lookupBobId(): Promise<string> {
 
 // ── Requests ───────────────────────────────────────────────────────────────
 
-async function request(entry: Entry, cell: Cell, headers: Headers): Promise<Response> {
+async function request(entry: Entry, cell: Cell, callerHeaders: Headers): Promise<Response> {
+	// The matrix plays the dashboard's own page, which a browser marks same-origin.
+	const headers = new Headers(callerHeaders);
+	headers.set("Sec-Fetch-Site", "same-origin");
 	const call = (method: string, path: string, body?: unknown) =>
 		app.request(
 			`/api/v1${path}`,
