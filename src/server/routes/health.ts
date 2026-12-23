@@ -140,7 +140,8 @@ export function computeClientChecksums(): Promise<Record<string, string>> {
 //  - clients (D3/F20): relay/statusline script checksums (computeClientChecksums).
 //  - retention (AGEN-24): last retention pass (rowsDeleted for events,
 //    summariesDeleted for expired session summaries, receiptsDeleted for
-//    managed-delivery receipts, durationMs, disabled) and
+//    managed-delivery receipts, analysisRunsDeleted, analysisReportsPurged and
+//    analysisQuotaRowsDeleted for analysis runs (AGEN-165), durationMs, disabled) and
 //    the next scheduled tick — see services/retention-service.ts.
 //  - ingestRedaction (AGEN-146): counters only for the secret-redaction step on
 //    the way into storage (pendingUnits, pendingJobs, unitsScanned, hits,

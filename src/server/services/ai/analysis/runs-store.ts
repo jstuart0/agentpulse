@@ -688,7 +688,7 @@ registerConsentWithdrawalHook(onConsentWithdrawn);
 // ── reads and the one view builder ──────────────────────────────────────────
 
 /** A run is hidden while any linked session lacks valid consent for it (D6). */
-const hiddenExpression = sql<boolean>`EXISTS (SELECT 1 FROM ${aiAnalysisRunSessions} WHERE ${aiAnalysisRunSessions.runId} = ${aiAnalysisRuns.id} AND NOT ${validConsentCondition(aiAnalysisRunSessions.sessionId, aiAnalysisRuns.createdAt)})`;
+export const hiddenExpression = sql<boolean>`EXISTS (SELECT 1 FROM ${aiAnalysisRunSessions} WHERE ${aiAnalysisRunSessions.runId} = ${aiAnalysisRuns.id} AND NOT ${validConsentCondition(aiAnalysisRunSessions.sessionId, aiAnalysisRuns.createdAt)})`;
 
 export async function getRunRow(runId: string): Promise<RunRow | null> {
 	const [row] = await getDb()

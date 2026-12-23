@@ -1,0 +1,124 @@
+/**
+ * Retention of analysis runs (AGEN-165, D7, D12): hidden runs are purged, old runs are deleted, stuck rows are
+ * ended through `endRun` first, and quota rows age out. All of it runs whether or not event retention is on
+ * (the 90-day window shortens to a positive event-retention window), so none of it takes the events lock:
+ * every statement is conditional and a second replica finds the work done.
+ */
+import { and, asc, eq, inArray, lt, sql } from "drizzle-orm";
+import { getDb } from "../../../db/client.js";
+import { aiAnalysisQuota, aiAnalysisRuns } from "../../../db/schema/index.js";
+import { withTransaction } from "../../../db/with-transaction.js";
+import { derivedDataCutoffMs } from "../../retention-cutoff.js";
+import { endRunAlone, hiddenExpression, purgeRunInTx } from "./runs-store.js";
+
+export const ANALYSIS_RETENTION_DAYS = 90;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const BATCH = 500;
+const MAX_BATCHES = 200;
+const TERMINAL = ["succeeded", "failed", "cancelled"] as const;
+
+/** Finished runs that are hidden (a session lost its consent, or was deleted) lose their content. */
+export async function purgeHiddenRuns(now: Date = new Date()): Promise<number> {
+	let purged = 0;
+	for (let batch = 0; batch < MAX_BATCHES; batch++) {
+		const rows = await getDb()
+			.select({ id: aiAnalysisRuns.id })
+			.from(aiAnalysisRuns)
+			.where(
+				and(
+					sql`${aiAnalysisRuns.purgedAt} IS NULL`,
+					inArray(aiAnalysisRuns.status, [...TERMINAL]),
+					hiddenExpression,
+				),
+			)
+			.orderBy(asc(aiAnalysisRuns.createdAt), asc(aiAnalysisRuns.id))
+			.limit(BATCH);
+		if (rows.length === 0) break;
+		let done = 0;
+		for (const { id } of rows) {
+			const changed = await withTransaction((tx) => purgeRunInTx(tx, id, "consent_missing", now));
+			if (changed) done++;
+		}
+		purged += done;
+		// A batch that purged nothing would be read again forever: another replica got there first.
+		if (done === 0 || rows.length < BATCH) break;
+		await new Promise((resolve) => setTimeout(resolve, 0));
+	}
+	return purged;
+}
+
+/**
+ * Deletes finished runs older than the cutoff (links go with them). A row still `running` with an expired lease
+ * and older than the cutoff is ended through `endRun` first, so its slot and quota unit are released.
+ */
+export async function pruneAnalysisRuns(now: Date, eventRetentionDays: number): Promise<number> {
+	const cutoff = new Date(
+		derivedDataCutoffMs(now, ANALYSIS_RETENTION_DAYS * DAY_MS, eventRetentionDays),
+	).toISOString();
+	const stuck = await getDb()
+		.select({ id: aiAnalysisRuns.id })
+		.from(aiAnalysisRuns)
+		.where(
+			and(
+				eq(aiAnalysisRuns.status, "running"),
+				lt(aiAnalysisRuns.leaseExpiresAt, now.toISOString()),
+				lt(aiAnalysisRuns.createdAt, cutoff),
+			),
+		)
+		.limit(BATCH);
+	for (const { id } of stuck) {
+		await endRunAlone(id, {
+			status: "failed",
+			code: "interrupted",
+			guard: { from: "running", leaseExpiredBefore: now.toISOString() },
+			now,
+		});
+	}
+	let deleted = 0;
+	for (let batch = 0; batch < MAX_BATCHES; batch++) {
+		const rows = await getDb()
+			.select({ id: aiAnalysisRuns.id })
+			.from(aiAnalysisRuns)
+			.where(
+				and(inArray(aiAnalysisRuns.status, [...TERMINAL]), lt(aiAnalysisRuns.createdAt, cutoff)),
+			)
+			.orderBy(asc(aiAnalysisRuns.createdAt), asc(aiAnalysisRuns.id))
+			.limit(BATCH);
+		if (rows.length === 0) break;
+		await getDb()
+			.delete(aiAnalysisRuns)
+			.where(
+				inArray(
+					aiAnalysisRuns.id,
+					rows.map((r) => r.id),
+				),
+			);
+		deleted += rows.length;
+		if (rows.length < BATCH) break;
+		await new Promise((resolve) => setTimeout(resolve, 0));
+	}
+	return deleted;
+}
+
+/** The UTC date `days` before `now`, as the quota table's `cap_date` text. */
+function utcDateDaysBefore(now: Date, days: number): string {
+	return new Date(now.getTime() - days * DAY_MS).toISOString().slice(0, 10);
+}
+
+/**
+ * Deletes quota rows two or more days old, unless a queued or running run still belongs to that subject and
+ * cap-day (its release has to find the row).
+ */
+export async function pruneAnalysisQuota(now: Date = new Date()): Promise<number> {
+	const cutoff = utcDateDaysBefore(now, 2);
+	const removed = await getDb()
+		.delete(aiAnalysisQuota)
+		.where(
+			and(
+				sql`${aiAnalysisQuota.capDate} <= ${cutoff}`,
+				sql`NOT EXISTS (SELECT 1 FROM ${aiAnalysisRuns} WHERE ${aiAnalysisRuns.subject} = ${aiAnalysisQuota.subject} AND ${aiAnalysisRuns.capDate} = ${aiAnalysisQuota.capDate} AND ${aiAnalysisRuns.status} IN ('queued', 'running'))`,
+			),
+		)
+		.returning({ subject: aiAnalysisQuota.subject });
+	return removed.length;
+}
