@@ -227,7 +227,7 @@ async function readAt(
 }
 
 /**
- * D6: at most 1 MiB and 500 complete lines a pass. An unfinished first line grows the read to 4 MiB; a line
+ * D6: at most 1 MiB and 500 complete lines a pass. An unfinished first line grows the pass to 4 MiB of reading in all, the first 1 MiB included; a line
  * still without a newline at 4 MiB is skipped, over later passes if need be. The offset moves only past a
  * newline or past skipped bytes, so a partial last line waits for its end.
  */
@@ -263,14 +263,21 @@ export async function readTranscriptSlice(
 		const lineStart = base + start;
 		const reachedEnd = base + buf.length >= size;
 		if (reachedEnd) return none(lineStart, false, bytesRead);
-		// The first line is longer than one read: take up to 4 MiB of it.
+		// The first line is longer than one read: keep what was read and read on, so a pass never reads more
+		// than 4 MiB in all (a skipped remainder before the line counts against the same budget).
+		const have = buf.subarray(start);
 		base = lineStart;
-		buf = await readAt(handle, base, Math.min(LONG_LINE_CAP_BYTES, size - base));
-		bytesRead += buf.length;
+		const more = await readAt(
+			handle,
+			base + have.length,
+			Math.min(LONG_LINE_CAP_BYTES - buf.length, size - base - have.length),
+		);
+		bytesRead += more.length;
+		buf = Buffer.concat([have, more]);
 		start = 0;
 		firstLf = buf.indexOf(0x0a);
 		if (firstLf === -1) {
-			if (buf.length >= LONG_LINE_CAP_BYTES) return none(base + buf.length, true, bytesRead, true);
+			if (bytesRead >= LONG_LINE_CAP_BYTES) return none(base + buf.length, true, bytesRead, true);
 			return none(base, false, bytesRead);
 		}
 	}

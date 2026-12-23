@@ -34,7 +34,11 @@ import {
 } from "../test-utils/transcript-fixtures.js";
 import * as processor from "./event-processor.js";
 import type { TranscriptFs } from "./transcript-path.js";
-import { type TranscriptSyncOptions, TranscriptSyncWorker } from "./transcript-sync.js";
+import {
+	type TranscriptSyncOptions,
+	TranscriptSyncWorker,
+	readTranscriptSlice,
+} from "./transcript-sync.js";
 
 await initializeDatabase();
 
@@ -290,6 +294,39 @@ describe("the read bounds", () => {
 		const [text] = await texts("g-1");
 		expect(text).toContain("[REDACTED:over_limit]");
 		expect(w.getStatus({ manage: false }).counts.linesTooLong).toBe(0);
+	});
+
+	test("(g2) a newline-free long line costs one pass at most 4 MiB of reading, not 1 MiB then 4 MiB again", async () => {
+		const MIB = 1024 * 1024;
+		const data = Buffer.alloc(6 * MIB, 0x61);
+		let total = 0;
+		const handle = {
+			async read(buffer: Buffer, offset: number, length: number, position: number) {
+				const n = Math.max(0, Math.min(length, data.length - position));
+				data.copy(buffer, offset, position, position + n);
+				total += n;
+				return { bytesRead: n };
+			},
+		};
+		const slice = await readTranscriptSlice(handle, 0, data.length, false);
+		expect(total).toBeLessThanOrEqual(4 * MIB);
+		expect(slice.bytesRead).toBe(total);
+		expect(slice.lineTooLong).toBe(true);
+		// A 2 MiB line with its newline is still read whole inside the same budget.
+		const whole = Buffer.concat([Buffer.alloc(2 * MIB, 0x62), Buffer.from("\n")]);
+		total = 0;
+		const read2 = {
+			async read(buffer: Buffer, offset: number, length: number, position: number) {
+				const n = Math.max(0, Math.min(length, whole.length - position));
+				whole.copy(buffer, offset, position, position + n);
+				total += n;
+				return { bytesRead: n };
+			},
+		};
+		const ok = await readTranscriptSlice(read2, 0, whole.length, false);
+		expect(ok.lines).toHaveLength(1);
+		expect(ok.lines[0]).toHaveLength(2 * MIB);
+		expect(total).toBeLessThanOrEqual(4 * MIB);
 	});
 
 	test("(h) a 5 MiB line is skipped and the next valid line is inserted, with the cursor moving each tick", async () => {
