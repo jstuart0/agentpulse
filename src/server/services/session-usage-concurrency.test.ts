@@ -78,6 +78,25 @@ describe("concurrent writers", () => {
 		const rows = await rowsOf(id);
 		expect(rows.length).toBe(1);
 		expect(rows[0]?.inputTokens).toBe(80);
+		// The row's estimated cost is derived from its total, so it must equal the cost of the same eight reports sent one at a time:
+		// without the per-session lock two writers both price their own 10 against an empty row.
+		const lone = await seed();
+		await getDb()
+			.insert(managedSessions)
+			.values({ sessionId: lone, launchRequestId: "l2", supervisorId: "h" });
+		await seedOwnedLaunch(lone, "h");
+		for (let n = 0; n < 8; n++) {
+			await svc.recordUsage({
+				sessionId: lone,
+				source: "claude_headless",
+				report: report("claude_code", "additive", `act-solo-${n}`, 10),
+				nowMs: NOW,
+				attribution: { kind: "managed", supervisorId: "h" },
+			});
+		}
+		const expectedCost = (await rowsOf(lone))[0]?.estCostMicroUsd;
+		expect(expectedCost).not.toBeNull();
+		expect(rows[0]?.estCostMicroUsd).toBe(expectedCost ?? null);
 		expect(
 			(await getDb().select().from(sessionUsageRuns).where(eq(sessionUsageRuns.sessionId, id)))
 				.length,
@@ -123,13 +142,16 @@ describe("ingest recheck under the lock", () => {
 	test("an owner change committed after the recheck's read is serialized behind it (Postgres: FOR UPDATE)", async () => {
 		const id = await seed("codex_cli");
 		let ownerWrite: Promise<unknown> | null = null;
+		const order: string[] = [];
 		svc._setAfterRecheckHookForTest(() => {
 			ownerWrite = Promise.resolve(
 				getDb()
 					.update(sessions)
 					.set({ ownerUserId: "someone-else" })
 					.where(eq(sessions.sessionId, id)),
-			);
+			).then(() => {
+				order.push("owner-write-committed");
+			});
 			// On Postgres the update must block on the row lock until the usage transaction ends.
 			return config.dialect === "postgres" ? new Promise((r) => setTimeout(r, 300)) : undefined;
 		});
@@ -141,9 +163,12 @@ describe("ingest recheck under the lock", () => {
 			attribution: ING,
 		});
 		const res = await done;
+		order.push("usage-committed");
 		await ownerWrite;
 		expect(res.status).toBe("recorded");
 		if (config.dialect === "postgres") {
+			// FOR UPDATE: the owner write waited for the usage transaction, so it committed second.
+			expect(order).toEqual(["usage-committed", "owner-write-committed"]);
 			// The write could not have committed before the usage row did; both are now visible and consistent.
 			expect((await rowsOf(id)).length).toBe(1);
 		}
