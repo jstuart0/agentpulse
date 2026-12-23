@@ -1312,6 +1312,16 @@ supervisor sends detail, so an upgraded server with older supervisors behaves as
 - **Rollback.** Rolling the server back below `0022` leaves the table and its ciphertext in place and nothing
   prunes it. Drop it by hand when you are sure: `DROP TABLE fork_tool_calls;`.
 
+## Upgrading to the analysis-reports migration (SQLite and Postgres; number 0023 on this branch, renumbered at merge)
+
+AGEN-165 (Labs flag `analysisReports`, off by default). Four new tables, `analysis_consents`, `ai_analysis_quota`,
+`ai_analysis_runs` and `ai_analysis_run_sessions`, and one trigger on `sessions`. The trigger,
+`trg_sessions_owner_change_drops_analysis_consent`, deletes a session's analysis consent when its `owner_user_id`
+changes; on Postgres it is a `plpgsql` function plus a trigger. Nothing existing is altered: `sessions` gains no
+column, and the migration only creates tables and the trigger, so it takes no lock on a large table. A rollback below
+this migration leaves the tables and the trigger in place; drop them by hand. Do not rebuild `sessions` on SQLite
+without recreating the trigger (the migration tests assert it exists on the final schema).
+
 ## Moving an existing SQLite install to Drizzle migrate (AGEN-67)
 
 An existing SQLite install boots on the legacy init path by default. `AGENTPULSE_LEGACY_INIT=false` makes it boot

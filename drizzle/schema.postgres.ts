@@ -61,3 +61,9 @@ export { askMessagesPg as askMessages } from "../src/server/db/schema/ask-projec
 export { projectsPg as projects } from "../src/server/db/schema/ask-projects/projects";
 export { projectAlertRulesPg as projectAlertRules } from "../src/server/db/schema/ask-projects/project-alert-rules";
 export { projectAlertRuleFiresPg as projectAlertRuleFires } from "../src/server/db/schema/ask-projects/project-alert-rule-fires";
+export {
+	analysisConsentsPg as analysisConsents,
+	aiAnalysisQuotaPg as aiAnalysisQuota,
+	aiAnalysisRunsPg as aiAnalysisRuns,
+	aiAnalysisRunSessionsPg as aiAnalysisRunSessions,
+} from "../src/server/db/schema/ai/ai-analysis";

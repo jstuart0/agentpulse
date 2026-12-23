@@ -105,6 +105,13 @@ export const LABS_REGISTRY: readonly LabsFlagDefinition[] = [
 			"Summary tab on each session: what it set out to do, what changed, what was checked, what's left. Nothing is sent to your AI provider until you ask for a summary.",
 		defaultEnabled: false,
 	},
+	{
+		key: "analysisReports",
+		label: "Analysis reports",
+		description:
+			"One checked, evidence-cited work report over up to 8 sessions you have agreed to include. Nothing is sent to your AI provider for a session until it has your consent, and a report is removed when you withdraw it.",
+		defaultEnabled: false,
+	},
 ] as const;
 
 // Compile-time assertion: every shared LabsFlag must have a registry

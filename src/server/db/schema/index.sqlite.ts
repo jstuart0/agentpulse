@@ -72,3 +72,9 @@ export { projectAlertRuleFiresSqlite as projectAlertRuleFires } from "./ask-proj
 
 // Also export typed variants so drizzle-kit and tests can import them directly.
 export { settingsSqlite } from "./core/settings.js";
+export {
+	analysisConsentsSqlite as analysisConsents,
+	aiAnalysisQuotaSqlite as aiAnalysisQuota,
+	aiAnalysisRunsSqlite as aiAnalysisRuns,
+	aiAnalysisRunSessionsSqlite as aiAnalysisRunSessions,
+} from "./ai/ai-analysis.js";

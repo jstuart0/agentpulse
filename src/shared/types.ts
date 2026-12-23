@@ -178,6 +178,7 @@ export const KNOWN_LABS_FLAGS = [
 	"discordChannel",
 	"askAssistant",
 	"sessionSummary",
+	"analysisReports",
 ] as const;
 export type LabsFlag = (typeof KNOWN_LABS_FLAGS)[number];
 export type LabsFlags = Record<LabsFlag, boolean>;

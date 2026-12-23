@@ -23,7 +23,7 @@
  */
 
 import { Database } from "bun:sqlite";
-import { afterAll, expect, spyOn, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -232,6 +232,10 @@ describeSqliteOnly("initializeDatabase boot routing — SQLite", () => {
 				"ai_session_summaries",
 				"managed_delivery_receipts",
 				"fork_tool_calls",
+				"analysis_consents",
+				"ai_analysis_quota",
+				"ai_analysis_runs",
+				"ai_analysis_run_sessions",
 				"codex_approvals",
 				"codex_approval_audit",
 				"pairing_codes",
@@ -799,10 +803,10 @@ describeSqliteOnly("initializeDatabase boot routing — SQLite", () => {
 
 // ── Postgres case (optional — requires running Postgres) ───────────────────────
 
-import { describePostgresOnly } from "../test-utils/backend.js";
+import { describePostgresOnly, isPostgresTest } from "../test-utils/backend.js";
 
 describePostgresOnly("initializeDatabase boot routing — Postgres", () => {
-	test("TC-1.3 fresh Postgres install creates every table (pairing_codes, ai_session_summaries and ai_watcher_reports among them) + 14 cascade FKs", async () => {
+	test("TC-1.3 fresh Postgres install creates every table (pairing_codes, ai_session_summaries and ai_watcher_reports among them) + 15 cascade FKs", async () => {
 		// Requires DATABASE_URL to point at an empty test database.
 		// Run with: AGENTPULSE_TEST_BACKEND=postgres DATABASE_URL=postgres://... bun test
 		const { default: postgres } = await import("postgres");
@@ -845,6 +849,10 @@ describePostgresOnly("initializeDatabase boot routing — Postgres", () => {
 				"ai_session_summaries",
 				"managed_delivery_receipts",
 				"fork_tool_calls",
+				"analysis_consents",
+				"ai_analysis_quota",
+				"ai_analysis_runs",
+				"ai_analysis_run_sessions",
 				"codex_approvals",
 				"codex_approval_audit",
 				"pairing_codes",
@@ -899,7 +907,7 @@ describePostgresOnly("initializeDatabase boot routing — Postgres", () => {
 				  AND rc.delete_rule = 'CASCADE'
 			`) as Array<{ table_name: string; delete_rule: string }>;
 
-			expect(cascadeFks.length, "expected 14 cascade FKs on sessions(session_id)").toBe(14);
+			expect(cascadeFks.length, "expected 15 cascade FKs on sessions(session_id)").toBe(15);
 			expect(
 				cascadeFks.map((r) => r.table_name),
 				"the summaries table is one of the cascade children",
@@ -928,6 +936,10 @@ describePostgresOnly("initializeDatabase boot routing — Postgres", () => {
 				cascadeFks.map((r) => r.table_name),
 				"and so are a managed Codex session's approval requests (AGEN-87)",
 			).toContain("codex_approvals");
+			expect(
+				cascadeFks.map((r) => r.table_name),
+				"and a session's analysis consent (AGEN-165)",
+			).toContain("analysis_consents");
 
 			// All 15 user-ownership columns + 3 indexes on Postgres, by
 			// information_schema.columns / pg_indexes.
@@ -2163,4 +2175,21 @@ describePostgresOnly("hitl deliveries on Postgres", () => {
 			}
 		}
 	}, 60_000);
+});
+
+// The analysis-consent owner trigger lives on `sessions`: a table rebuild of `sessions` would silently drop it.
+describe("the analysis-consent owner trigger on the final schema", () => {
+	test("trg_sessions_owner_change_drops_analysis_consent exists after boot", async () => {
+		const { initializeDatabase, getDb } = await import("./client.js");
+		const { executeRows } = await import("./sql-helpers.js");
+		const { sql } = await import("drizzle-orm");
+		await initializeDatabase();
+		const rows = await executeRows<{ n: number | string }>(
+			getDb(),
+			isPostgresTest
+				? sql`select count(*) as n from pg_trigger where tgname = 'trg_sessions_owner_change_drops_analysis_consent' and not tgisinternal`
+				: sql`select count(*) as n from sqlite_master where type = 'trigger' and name = 'trg_sessions_owner_change_drops_analysis_consent'`,
+		);
+		expect(Number(rows[0]?.n)).toBe(1);
+	});
 });

@@ -123,10 +123,22 @@ describe("sqlite migration ledger: the legacy-built database, changed", () => {
 			forced: "gap",
 		},
 		{
-			name: "the last entry's table dropped (0022)",
-			sql: "DROP TABLE fork_tool_calls",
-			through: "0021_control_actions_session_index",
+			name: "the last entry's four tables and its trigger dropped (0023)",
+			sql: "DROP TRIGGER trg_sessions_owner_change_drops_analysis_consent; DROP TABLE ai_analysis_run_sessions; DROP TABLE ai_analysis_runs; DROP TABLE ai_analysis_quota; DROP TABLE analysis_consents",
+			through: "0022_fork_tool_calls",
 			forced: "none",
+		},
+		{
+			name: "the analysis-consent owner trigger dropped, its tables present (0023)",
+			sql: "DROP TRIGGER trg_sessions_owner_change_drops_analysis_consent",
+			through: "0022_fork_tool_calls",
+			forced: "gap",
+		},
+		{
+			name: "the analysis-consent owner trigger weakened, same name (0023)",
+			sql: "DROP TRIGGER trg_sessions_owner_change_drops_analysis_consent; CREATE TRIGGER trg_sessions_owner_change_drops_analysis_consent AFTER UPDATE OF owner_user_id ON sessions BEGIN DELETE FROM analysis_consents WHERE session_id = NEW.session_id; END",
+			through: "0022_fork_tool_calls",
+			forced: "gap",
 		},
 		{
 			name: "a column re-added with another type (0009)",
@@ -167,7 +179,7 @@ describe("sqlite migration ledger: the legacy-built database, changed", () => {
 		{
 			name: "the FTS table dropped (not a migration's object)",
 			sql: "DROP TABLE search_events_fts",
-			through: "0022_fork_tool_calls",
+			through: "0023_analysis_reports",
 			forced: "none",
 		},
 		{
@@ -846,6 +858,11 @@ describe("sqlite migration ledger: what each entry owns", () => {
 		]);
 		expect(
 			byTag("0022_fork_tool_calls")?.effects.some((e) => e.key === "table:fork_tool_calls"),
+		).toBe(true);
+		expect(
+			byTag("0023_analysis_reports")?.effects.some((e) =>
+				e.key.startsWith("trigger:create trigger trg_sessions_owner_change_drops_analysis_consent"),
+			),
 		).toBe(true);
 		expect(byTag("0012_watcher_modes")?.hasData).toBe(true);
 		expect(LEGACY_EQUIVALENTS.map((q) => q.tag)).toContain("0012_watcher_modes");

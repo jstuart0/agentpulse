@@ -260,11 +260,12 @@ export async function topUpReservation(
  * `actual - reserved` and the real cost is added to the session's running
  * spend. A session deleted in the meantime is not an error. A database error
  * leaves the reservation unspent for a retry that finishes only the steps not
- * yet done, so a retry can never move the day twice.
+ * yet done, so a retry can never move the day twice. A null `sessionId` credits no session (analysis
+ * runs span several sessions and credit none).
  */
 export async function settleReservedSpend(
 	reservation: SpendReservation,
-	{ sessionId, actualCents }: { sessionId: string; actualCents: number },
+	{ sessionId, actualCents }: { sessionId: string | null; actualCents: number },
 ): Promise<void> {
 	const state = stateOf(reservation);
 	assertCents(actualCents, "actualCents");
@@ -275,7 +276,7 @@ export async function settleReservedSpend(
 			await adjustDay(state.date, actualCents - state.cents);
 			state.dayMoved = true;
 		}
-		if (actualCents > 0 && !state.sessionCredited) {
+		if (actualCents > 0 && sessionId !== null && !state.sessionCredited) {
 			await getDb()
 				.update(sessions)
 				.set({ aiSpendCents: sql`${sessions.aiSpendCents} + ${actualCents}` })
