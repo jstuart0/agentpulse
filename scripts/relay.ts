@@ -3534,6 +3534,10 @@ export type UsageSession = {
 	lastPostAtMs: number;
 	lastUsedAtMs: number;
 	ended: boolean;
+	/** The cursor sits inside a line longer than one read; the rest of that line is discarded up to its newline. */
+	skipping?: boolean;
+	/** Process memory only: when the sweep last read this session, so the sweep's turns rotate. */
+	lastReadAtMs?: number;
 };
 
 function backoffDelay(base: number, failures: number): number {
@@ -3634,6 +3638,7 @@ function validUsageSession(raw: unknown): UsageSession | null {
 		lastPostAtMs: num(o.lastPostAtMs) ?? 0,
 		lastUsedAtMs,
 		ended: o.ended === true,
+		...(o.skipping === true ? { skipping: true } : {}),
 	};
 }
 
@@ -3717,6 +3722,7 @@ function readUsagePass(
 		if (opened.size < cursor) {
 			cursor = 0;
 			accState = null;
+			entry.skipping = false;
 		}
 		if (opened.size === cursor) return "ok";
 		const length = Math.min(opened.size - cursor, USAGE_READ_MAX_BYTES);
@@ -3727,9 +3733,29 @@ function readUsagePass(
 			if (n === 0) break;
 			got += n;
 		}
-		const text = buffer.toString("utf-8", 0, got);
+		// A line longer than one read is skipped in read-sized chunks, the cursor moving on each pass, until
+		// its newline turns up; nothing of it is kept.
+		let start = 0;
+		if (entry.skipping) {
+			const newline = buffer.subarray(0, got).indexOf(0x0a);
+			if (newline < 0) {
+				entry.cursor = cursor + got;
+				entry.acc = accState;
+				return "ok";
+			}
+			start = newline + 1;
+			entry.skipping = false;
+		}
+		const text = buffer.toString("utf-8", start, got);
 		const end = text.lastIndexOf("\n");
-		if (end < 0) return "ok";
+		if (end < 0) {
+			if (got >= USAGE_READ_MAX_BYTES) {
+				entry.skipping = true;
+				entry.cursor = cursor + got;
+				entry.acc = accState;
+			}
+			return "ok";
+		}
 		const lines = text.slice(0, end).split("\n");
 		const acc = createClaudeTranscriptUsageAccumulator(id, accState);
 		let consumedChars = 0;
@@ -3750,7 +3776,7 @@ function readUsagePass(
 				}
 			}
 		}
-		entry.cursor = cursor + Buffer.byteLength(text.slice(0, consumedChars), "utf-8");
+		entry.cursor = cursor + start + Buffer.byteLength(text.slice(0, consumedChars), "utf-8");
 		entry.acc = acc.state();
 		entry.last = JSON.stringify(acc.entries());
 		entry.dev = opened.dev;
@@ -3905,18 +3931,29 @@ export async function sweepPendingUsageTick(ctx: RelayContext): Promise<void> {
 	if (changed) await saveUsageState(ctx);
 	if (!usageCapabilityOn(ctx)) return;
 	const pending: [string, UsageSession][] = [];
-	for (const [id, entry] of [...usage.sessions]) {
+	// Due deliveries first, then the sessions read longest ago; only this many are opened per run, and the
+	// rest wait for a later tick (a machine with hundreds of idle transcripts costs one slice a minute).
+	const due = (e: UsageSession) => e.last !== e.acked && ctx.now() >= e.backoffUntilMs;
+	const turn = [...usage.sessions]
+		.sort(
+			(a, b) =>
+				Number(due(b[1])) - Number(due(a[1])) ||
+				(a[1].lastReadAtMs ?? 0) - (b[1].lastReadAtMs ?? 0),
+		)
+		.slice(0, USAGE_SWEEP_MAX_SESSIONS);
+	for (const [id, entry] of turn) {
+		entry.lastReadAtMs = ctx.now();
 		const pass = readUsagePass(ctx, id, entry);
 		if (pass === "stopped") {
 			dropUsageSession(ctx, id);
 			changed = true;
 			continue;
 		}
-		if (entry.last !== entry.acked && ctx.now() >= entry.backoffUntilMs) pending.push([id, entry]);
+		if (due(entry)) pending.push([id, entry]);
 	}
 	if (changed) await saveUsageState(ctx);
 	pending.sort((a, b) => a[1].lastUsedAtMs - b[1].lastUsedAtMs);
-	for (const [id] of pending.slice(0, USAGE_SWEEP_MAX_SESSIONS)) await postUsage(ctx, id);
+	for (const [id] of pending) await postUsage(ctx, id);
 }
 
 // ── Self-refresh from a signed release (AGEN-155) ────────────────────────────
@@ -7040,6 +7077,12 @@ export function createFetchHandler(ctx: RelayContext) {
 				reason: result.reason,
 				rulesState: rules.state,
 			});
+		}
+
+		if (url.pathname === USAGE_ROUTE) {
+			// The relay posts its own usage straight to the server; a local client never gets to relay counters
+			// under the relay's key. Answered like any hook (200), and nothing is queued or sent.
+			return Response.json({ ok: true, relayed: false, dropped: true });
 		}
 
 		if (isHooksPath(url.pathname)) {

@@ -4,7 +4,7 @@
  * refusal is a counter here and a quiet `200 { ok, recorded: 0, retry }` at the route.
  */
 import { eq, or } from "drizzle-orm";
-import { parseUsageReport } from "../../shared/agent-usage.js";
+import { CODEX_RUN_KEY, parseUsageReport } from "../../shared/agent-usage.js";
 import { getDb } from "../db/client.js";
 import { managedSessions, sessions } from "../db/schema/index.js";
 import { judgeUsageWrite } from "./authorization.js";
@@ -77,6 +77,13 @@ export async function ingestUsage(input: UsageIngestInput): Promise<UsageIngestA
 		bumpUsageCounter("unknownSession");
 		return { recorded: 0, retry: true };
 	}
+	// Who may write is judged before anything else about the row is revealed: in team mode a key that may not
+	// write answers exactly what an unknown session answers (`retry: true`), so a refusal is no existence
+	// oracle for fork, managed or foreign sessions.
+	if ((await judgeUsageWrite({ sessionId, ...row }, posting)) === "drop") {
+		bumpUsageCounter("foreignKey");
+		return { recorded: 0, retry: true };
+	}
 	const meta = (row.metadata ?? {}) as Record<string, unknown>;
 	if (typeof meta.forkedFromSessionId === "string" && meta.forkedFromSessionId !== "") {
 		bumpUsageCounter("fork");
@@ -90,7 +97,8 @@ export async function ingestUsage(input: UsageIngestInput): Promise<UsageIngestA
 		report.agent === "codex_cli" &&
 		report.accounting === "openai" &&
 		report.merge === "cumulative" &&
-		row.agentType === "codex_cli";
+		row.agentType === "codex_cli" &&
+		report.entries.every((e) => e.runKey === CODEX_RUN_KEY);
 	const fromRelay =
 		!input.fromCodexObserver &&
 		report.agent === "claude_code" &&
@@ -112,10 +120,6 @@ export async function ingestUsage(input: UsageIngestInput): Promise<UsageIngestA
 		.limit(1);
 	if (managed) {
 		bumpUsageCounter("managed");
-		return NOTHING;
-	}
-	if ((await judgeUsageWrite({ sessionId, ...row }, posting)) === "drop") {
-		bumpUsageCounter("foreignKey");
 		return NOTHING;
 	}
 	const result = await recordUsage({

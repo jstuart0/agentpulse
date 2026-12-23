@@ -21,6 +21,7 @@ import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { getDb } from "../db/client.js";
 import { launchRequests, managedSessions, sessions, supervisors } from "../db/schema/index.js";
+import { lockSessionUsage } from "./session-usage-lock.js";
 import { isSupervisorLive } from "./supervisor-liveness.js";
 
 export type SessionOwnershipReason = "foreign_owner" | "no_owner" | "launch_mismatch";
@@ -458,6 +459,7 @@ export async function claimObservedSession(
 		managed: typeof managedSessions.$inferInsert;
 	},
 ): Promise<void> {
+	await lockSessionUsage(tx, values.managed.sessionId);
 	const launched = await tx
 		.insert(launchRequests)
 		.values(values.launch)
@@ -485,6 +487,7 @@ export async function releaseObservedBinding(
 	tx: any,
 	input: { sessionId: string; launchRequestId: string; reason: string },
 ): Promise<boolean> {
+	await lockSessionUsage(tx, input.sessionId);
 	const launch = await findLaunchRowByCorrelationId(input.sessionId, tx);
 	const metadata = (launch?.metadata ?? null) as Record<string, unknown> | null;
 	if (!launch || launch.id !== input.launchRequestId || metadata?.boundObservedSession !== true) {

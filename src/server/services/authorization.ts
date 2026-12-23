@@ -742,7 +742,8 @@ export async function judgeForeignKeyWrite(
 /**
  * May this key write usage counters for this session (AGEN-164, Decision 21)? The hook rule
  * (`judgeForeignKeyWrite`) accepting **without binding a key**, plus, in team mode, an owned session needs the
- * owner's key or the session's own recorded key (a null key never matches a null recorded key). Solo accepts
+ * owner's key or the session's own recorded key, and an unowned one its own recorded key alone (a null key never
+ * matches a null recorded key). Solo accepts
  * every key. Equivalent to that composition but never reads the host or the service-key lists: the cheap
  * accepts cost no statement, and only a foreign-looking key reads the mode.
  */
@@ -750,7 +751,16 @@ export async function judgeUsageWrite(
 	session: HookTargetSession,
 	posting: WriteAttribution,
 ): Promise<"accept" | "drop"> {
-	if (session.ownerUserId === null) return "accept";
+	// A row that doesn't carry its owner field at all is not "unowned": fail closed.
+	if ((session.ownerUserId as unknown) === undefined) return "drop";
+	if (session.ownerUserId === null) {
+		// An unowned session's usage is shared by every member's view in team mode, so it takes counters only
+		// from the key that first reported it; any other member's key could otherwise poison what all see.
+		// (The host owner's key is not a second source: an observed session's host is self-declared.)
+		if (posting.ingestKeyId !== null && posting.ingestKeyId === session.ingestKeyId)
+			return "accept";
+		return (await getMode()) === "team" ? "drop" : "accept";
+	}
 	if (posting.ownerUserId !== null && posting.ownerUserId === session.ownerUserId) return "accept";
 	if (posting.ingestKeyId !== null && posting.ingestKeyId === session.ingestKeyId) return "accept";
 	return (await getMode()) === "team" ? "drop" : "accept";

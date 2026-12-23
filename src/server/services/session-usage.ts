@@ -1,13 +1,3 @@
-/**
- * The only writer of session_usage and session_usage_runs, and their per-session readers (AGEN-164;
- * session-usage-writers.guard.test.ts holds the "only" part).
- *
- * `recordUsage` makes ONE `withTransaction` call; nothing but database statements runs inside it, so parsing,
- * the name rule and pricing happen before the caller gets here. Serialization (parent Decision 5): on SQLite
- * `withTransaction` already serializes every transaction through its slot; on Postgres the transaction first
- * takes a per-session advisory lock, and an ingest-source write also locks the `sessions` row (FOR UPDATE),
- * because every owner writer updates that row.
- */
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import {
@@ -36,6 +26,18 @@ import { estimateUsageCostMicroUsd } from "./ai/llm/pricing.js";
 import { resolveSessionOwnerInfo } from "./session-ownership.js";
 import { canReadUsage } from "./session-usage-access.js";
 import { bumpUsageCounter } from "./session-usage-counters.js";
+import { lockSessionUsage } from "./session-usage-lock.js";
+/**
+ * The only writer of session_usage and session_usage_runs, and their per-session readers (AGEN-164;
+ * session-usage-writers.guard.test.ts holds the "only" part).
+ *
+ * `recordUsage` makes ONE `withTransaction` call; nothing but database statements runs inside it, so parsing,
+ * the name rule and pricing happen before the caller gets here. Serialization (parent Decision 5): on SQLite
+ * `withTransaction` already serializes every transaction through its slot; on Postgres the transaction first
+ * takes a per-session advisory lock, and an ingest-source write also locks the `sessions` row (FOR UPDATE),
+ * because every owner writer updates that row.
+ */
+import { bumpUsageAccessVersion } from "./session-usage-version.js";
 import { toDbTimestamp } from "./util/db-time.js";
 
 export type UsageAttribution =
@@ -151,6 +153,28 @@ interface MergeOutcome {
 	sourceConflict: number;
 }
 
+/**
+ * Several run keys of one model in one additive report share one stored row (`~additive`), so their deltas are
+ * summed before the row is priced and written. Writing them one by one let the last delta replace the others.
+ */
+function foldAdditiveByModel(entries: NormalizedUsageEntry[]): NormalizedUsageEntry[] {
+	const byModel = new Map<string, NormalizedUsageEntry>();
+	for (const e of entries) {
+		const prior = byModel.get(e.model);
+		if (!prior) {
+			byModel.set(e.model, { ...e });
+			continue;
+		}
+		for (const f of COUNTER_FIELDS) {
+			const k = f as CounterField;
+			prior[k] = clampCounter(prior[k] + e[k]);
+		}
+		prior.contextTokens = e.contextTokens ?? prior.contextTokens;
+		prior.contextWindow = e.contextWindow ?? prior.contextWindow;
+	}
+	return [...byModel.values()];
+}
+
 function mergeEntries(
 	input: RecordUsageInput,
 	existingRows: UsageRowValues[],
@@ -167,7 +191,7 @@ function mergeEntries(
 	let sourceConflict = 0;
 	const writes = new Map<string, UsageRowValues>();
 
-	for (const entry of entries) {
+	for (const entry of additive ? foldAdditiveByModel(entries) : entries) {
 		const runKey = additive ? ADDITIVE_RUN_KEY : entry.runKey;
 		const key = rowKey(entry.model, runKey);
 		const stored = byKey.get(key);
@@ -239,6 +263,13 @@ function maxOf(col: SQL, incoming: SQL): SQL {
 		: sql`max(${col}, ${incoming})`;
 }
 
+/** The smaller of a value and a ceiling: the additive upsert is capped in SQL like `clampCounter` caps the price. */
+function minOf(value: SQL, ceiling: SQL): SQL {
+	return config.dialect === "postgres"
+		? sql`LEAST(${value}, ${ceiling})`
+		: sql`min(${value}, ${ceiling})`;
+}
+
 function fromStoredRow(r: Record<string, unknown>, sessionId: string): UsageRowValues {
 	const n = (v: unknown) => Number(v ?? 0);
 	const nn = (v: unknown) => (v === null || v === undefined ? null : Number(v));
@@ -303,11 +334,7 @@ export async function recordUsage(input: RecordUsageInput): Promise<RecordUsageR
 	const nowIso = toDbTimestamp(new Date(nowMs));
 	await beforeTransactionHook?.();
 	return withTransaction(async (tx): Promise<RecordUsageResult> => {
-		if (config.dialect === "postgres") {
-			await tx.execute(
-				sql`SELECT pg_advisory_xact_lock(hashtextextended(${`session_usage:${sessionId}`}, 0))`,
-			);
-		}
+		await lockSessionUsage(tx, sessionId);
 		const refusal = await recheck(tx, input);
 		if (refusal) return { status: "refused", reason: refusal, recorded: 0 };
 		await afterRecheckHook?.();
@@ -352,7 +379,9 @@ export async function recordUsage(input: RecordUsageInput): Promise<RecordUsageR
 		const u = sessionUsage;
 		const counterSet = (col: SQL, name: string): SQL => {
 			const incoming = sql.raw(`excluded.${name}`);
-			return additive ? sql`${col} + ${incoming}` : maxOf(col, incoming);
+			return additive
+				? minOf(sql`${col} + ${incoming}`, sql.raw(String(USAGE_COUNTER_MAX)))
+				: maxOf(col, incoming);
 		};
 		await tx
 			.insert(sessionUsage)
@@ -517,7 +546,7 @@ export async function usageDetailFor(sessionId: string): Promise<SessionUsageDet
 
 /** Clears a session's rows and receipts (admin route). Returns the number of rows removed. */
 export async function resetUsage(sessionId: string): Promise<number> {
-	return withTransaction(async (tx) => {
+	const removed = await withTransaction(async (tx) => {
 		const gone: unknown[] = await tx
 			.delete(sessionUsage)
 			.where(eq(sessionUsage.sessionId, sessionId))
@@ -525,4 +554,6 @@ export async function resetUsage(sessionId: string): Promise<number> {
 		await tx.delete(sessionUsageRuns).where(eq(sessionUsageRuns.sessionId, sessionId));
 		return gone.length;
 	});
+	bumpUsageAccessVersion();
+	return removed;
 }

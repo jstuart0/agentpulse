@@ -418,3 +418,95 @@ describe("the gate just before the send, and the sweep", () => {
 		expect(ctx.state.usage.sessions.size).toBe(0);
 	});
 });
+
+describe("long lines and sweep turns", () => {
+	test("a line over 1 MiB that is not usage is skipped in bounded chunks, the cursor persists, and the usage after it counts", async () => {
+		const huge = `${JSON.stringify({ type: "user", sessionId: SID, message: { content: "x".repeat(1_600_000) } })}\n`;
+		writeFileSync(transcript, huge + FIXTURE.replaceAll("/work/project", work));
+		const s = server();
+		const clock = { t: Date.now() };
+		const { ctx, R } = await ready(s, clock);
+		await R.noteUsageHook(ctx, hook("SessionStart", { source: "startup" }));
+		await R.noteUsageHook(ctx, hook("Stop"));
+		const entry = ctx.state.usage.sessions.get(SID)!;
+		expect(entry.skipping).toBe(true);
+		expect(entry.cursor).toBe(1024 * 1024);
+		expect(s.calls.length).toBe(0);
+		const saved = JSON.parse(readFileSync(join(stateDir, "usage-cursors.json"), "utf-8"));
+		expect(saved.sessions[SID].cursor).toBe(1024 * 1024);
+		await R.sweepPendingUsageTick(ctx);
+		expect(entry.skipping).toBeFalsy();
+		expect(s.calls.length).toBe(1);
+		expect(totals(s.calls[0])["claude-haiku-5-5"]).toEqual([10, 1200, 100]);
+		expect(JSON.stringify(s.calls[0]?.body)).not.toContain("xxxxxxxx");
+	});
+
+	test("the sweep opens at most 20 transcripts a run, and the rest are read on the later runs", async () => {
+		const s = server();
+		const { ctx, R } = await ready(s);
+		await R.noteUsageHook(ctx, hook("SessionStart", { source: "startup" }));
+		const template = ctx.state.usage.sessions.get(SID)!;
+		for (let i = 0; i < 30; i++) {
+			const id = `tail-${i}`;
+			const file = join(projectDir, `${id}.jsonl`);
+			writeFileSync(file, "");
+			ctx.state.usage.sessions.set(id, {
+				...template,
+				path: file,
+				cursor: 0,
+				ino: 0,
+				dev: 0,
+				acc: null,
+				last: "[]",
+				acked: "[]",
+			});
+		}
+		ctx.state.usage.sessions.delete(SID);
+		await R.sweepPendingUsageTick(ctx);
+		const readOnce = [...ctx.state.usage.sessions].filter(
+			([, e]) => e.lastReadAtMs !== undefined,
+		).length;
+		expect(readOnce).toBe(20);
+		await R.sweepPendingUsageTick(ctx);
+		const readTwice = [...ctx.state.usage.sessions].filter(
+			([, e]) => e.lastReadAtMs !== undefined,
+		).length;
+		expect(readTwice).toBe(30);
+	});
+});
+
+describe("the relay's own HTTP surface", () => {
+	test("a local client posting /api/v1/hooks/usage to the relay is answered 200 and nothing is sent or queued", async () => {
+		const s = server();
+		const R = await mod();
+		const relay = await R.startRelay(
+			{
+				remoteUrl: "http://upstream.invalid",
+				apiKey: KEY,
+				port: 0,
+				codexNamePolicy: "codex",
+				stateDir,
+				configPath: null,
+			},
+			{
+				timers: false,
+				env: { HOME: home },
+				scriptPath: join(import.meta.dir, "relay.ts"),
+				log: () => {},
+				fetch: s.fetchSpy,
+				accountHome: () => home,
+			} as never,
+		);
+		try {
+			const res = await fetch(`http://127.0.0.1:${relay.port}/api/v1/hooks/usage`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ session_id: SID, usage: { v: 1 } }),
+			});
+			expect(res.status).toBe(200);
+			expect(s.calls.length).toBe(0);
+		} finally {
+			await relay.stop();
+		}
+	});
+});

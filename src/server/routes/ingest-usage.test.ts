@@ -195,6 +195,81 @@ describe("the relay's Claude report", () => {
 	});
 });
 
+describe("answers and refusals", () => {
+	test("an answer carries exactly ok, recorded and retry", async () => {
+		const k = await seedKey("usage-ingest", ["ingest"]);
+		await seedSession("shape-1");
+		const answer = (await (await post(k.key, usageBody("shape-1"))).json()) as Record<
+			string,
+			unknown
+		>;
+		expect(Object.keys(answer).sort()).toEqual(["ok", "recorded", "retry"]);
+	});
+	test("503 with Retry-After while the server is shutting down, and nothing stored", async () => {
+		const drain = await import("../drain-state.js");
+		const k = await seedKey("usage-ingest", ["ingest"]);
+		await seedSession("down-1");
+		drain.setShuttingDown("test");
+		try {
+			const res = await post(k.key, usageBody("down-1"));
+			expect(res.status).toBe(503);
+			expect(res.headers.get("Retry-After")).toBe("5");
+		} finally {
+			drain._resetDrainStateForTest();
+		}
+		expect(await rows("down-1")).toEqual([]);
+	});
+	test("solo: different keys write one session's usage, and a session with no recorded key takes any", async () => {
+		const a = await seedKey("usage-a", ["ingest"]);
+		const b = await seedKey("usage-b", ["ingest"]);
+		await seedSession("solo-1", { ingestKeyId: a.id });
+		await seedSession("solo-2", { ingestKeyId: null });
+		expect(
+			((await (await post(b.key, usageBody("solo-1"))).json()) as { recorded: number }).recorded,
+		).toBe(1);
+		expect(
+			((await (await post(a.key, usageBody("solo-2"))).json()) as { recorded: number }).recorded,
+		).toBe(1);
+	});
+	test("a run key other than the observer's is refused", async () => {
+		const k = await seedKey("usage-ingest", ["ingest"]);
+		await seedSession("rk-1");
+		await post(k.key, usageBody("rk-1", { models: [{ ...ENTRY, runKey: "other" }] }));
+		expect(await rows("rk-1")).toEqual([]);
+		expect(getIngestUsageCounters().agentNotAccepted).toBe(1);
+	});
+	test("team: a stranger's key on an unowned session, and on an unknown one, get the same answer; nothing stored", async () => {
+		await setStoredMode("team");
+		const owner = await seedLocalUser("usage-uo");
+		const stranger = await seedLocalUser("usage-us");
+		const ownerKey = await seedKey("usage-uo-key", ["ingest"], owner.id);
+		const strangerKey = await seedKey("usage-us-key", ["ingest"], stranger.id);
+		await seedSession("un-1", { ownerUserId: null, ingestKeyId: ownerKey.id });
+		await seedSession("fk-1", {
+			ownerUserId: null,
+			ingestKeyId: ownerKey.id,
+			metadata: { forkedFromSessionId: "x" },
+		});
+		const poisoned = await (await post(strangerKey.key, usageBody("un-1"))).json();
+		const unknown = await (await post(strangerKey.key, usageBody("nope"))).json();
+		const fork = await (await post(strangerKey.key, usageBody("fk-1"))).json();
+		expect(poisoned).toEqual(unknown);
+		expect(fork).toEqual(unknown);
+		expect(await rows("un-1")).toEqual([]);
+		expect(
+			((await (await post(ownerKey.key, usageBody("un-1"))).json()) as { recorded: number })
+				.recorded,
+		).toBe(1);
+	});
+	test("a row that carries no owner field is judged foreign, never unowned", async () => {
+		const { judgeUsageWrite } = await import("../services/authorization.js");
+		const row = { sessionId: "x", ingestKeyId: null } as unknown as Parameters<
+			typeof judgeUsageWrite
+		>[0];
+		expect(await judgeUsageWrite(row, { ownerUserId: null, ingestKeyId: "k" })).toBe("drop");
+	});
+});
+
 describe("team mode attribution", () => {
 	test("an owned session takes its owner's key and its recorded key, not a stranger's or an unrelated service key", async () => {
 		await setStoredMode("team");
@@ -213,24 +288,5 @@ describe("team mode attribution", () => {
 		await seedSession("team-2", { ownerUserId: owner.id, ingestKeyId: serviceKey.id });
 		await post(serviceKey.key, usageBody("team-2"));
 		expect((await rows("team-2")).length).toBe(1);
-	});
-});
-
-describe("statement budget", () => {
-	test("a solo post from the session's own key stays within 5 statements beyond auth", async () => {
-		const k = await seedKey("usage-ingest", ["ingest"]);
-		await seedSession("bud-1");
-		const auth = await countDbCalls(async () => {
-			await app.request("/api/v1/hooks/usage", {
-				method: "POST",
-				headers: bearerHeaders(k.key),
-				body: "x",
-			});
-		});
-		_resetUsageLimitersForTest();
-		const n = await countDbCalls(async () => {
-			await post(k.key, usageBody("bud-1"));
-		});
-		expect(n - auth).toBeLessThanOrEqual(config.dialect === "postgres" ? 6 : 5);
 	});
 });

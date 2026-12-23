@@ -1284,7 +1284,13 @@ export function createReportGate(deps: ReportGateDeps): ReportGate {
 	function usageAnswer(error: unknown): UsageLaneAnswer {
 		if (error instanceof SupervisorRequestError) {
 			const transient =
-				error.status === 408 || error.status === 425 || error.status === 429 || error.status >= 500;
+				error.status === 408 ||
+				error.status === 425 ||
+				error.status === 429 ||
+				// An older replica answering during a rolling update has no usage route: wait, never wipe the lane.
+				error.status === 404 ||
+				error.status === 405 ||
+				error.status >= 500;
 			return transient ? { kind: "retry", retryAfterMs: error.retryAfterMs } : { kind: "drop" };
 		}
 		return { kind: "retry" };

@@ -86,6 +86,18 @@ describe("the gate's usage report", () => {
 		expect(g.usageCounters().usageLiveDropped).toBe(1);
 	});
 
+	test("an older replica answering 404 or 405 keeps the lane: it is retried, never wiped", async () => {
+		for (const status of [404, 405]) {
+			const { g } = gate(async () => {
+				throw new SupervisorRequestError(status, "Not Found", "no route");
+			});
+			await g.reportUsage("s1", body("additive"));
+			expect(laneFiles().length).toBeGreaterThan(0);
+			expect(g.usageCounters().usageLiveDropped).toBe(0);
+			rmSync(join(home, ".agentpulse"), { recursive: true, force: true });
+		}
+	});
+
 	test("a session no rule lets through sends nothing", async () => {
 		const { g, calls } = gate(async () => ({}));
 		await g.reportUsage("unknown-session", { ...body("additive"), session_id: "unknown-session" });

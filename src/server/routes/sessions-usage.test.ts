@@ -184,7 +184,7 @@ describe("aggregate", () => {
 			totals: { totalTokens: number; unpricedTokens: number };
 		};
 		expect(first.byModel.length).toBe(20);
-		expect(first.other?.sessions).toBe(3);
+		expect(first.other?.sessions).toBe(1);
 		const total = models.reduce((a, m) => a + m[1], 0);
 		expect(first.totals.totalTokens).toBe(total);
 		expect(first.totals.unpricedTokens).toBe(total);

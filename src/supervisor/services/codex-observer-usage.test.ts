@@ -139,6 +139,40 @@ describe("usage from a rollout", () => {
 		await h.run();
 		expect(h.usageCalls().length).toBe(2);
 	});
+	test("a turn's task_complete posts the new totals at once, inside the 30 s spacing", async () => {
+		const h = harness();
+		await h.run();
+		const { appendFileSync } = await import("node:fs");
+		const line = (payload: unknown) =>
+			`${JSON.stringify({ timestamp: "2026-12-23T10:31:00.000Z", type: "event_msg", payload })}\n`;
+		appendFileSync(
+			h.file,
+			line({
+				type: "token_count",
+				info: {
+					total_token_usage: {
+						input_tokens: 9900,
+						cached_input_tokens: 1300,
+						output_tokens: 1000,
+						reasoning_output_tokens: 120,
+						total_tokens: 10900,
+					},
+					last_token_usage: {
+						input_tokens: 900,
+						cached_input_tokens: 0,
+						output_tokens: 100,
+						reasoning_output_tokens: 0,
+						total_tokens: 1000,
+					},
+					model_context_window: 272000,
+				},
+				rate_limits: null,
+			}) + line({ type: "task_complete", turn_id: "turn-2" }),
+		);
+		h.clock.advance(1000);
+		await h.run();
+		expect(h.usageCalls().length).toBe(2);
+	});
 	test("the accumulator survives a state save and load", async () => {
 		const h = harness();
 		await h.run();

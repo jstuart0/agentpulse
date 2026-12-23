@@ -121,6 +121,7 @@ import {
 	USAGE_AGGREGATE_DEFAULT_DAYS,
 	getUsageAggregate,
 } from "../services/session-usage-aggregate.js";
+import { bumpUsageAccessVersion } from "../services/session-usage-version.js";
 import { resetUsage, usageDetailFor, usageSummariesFor } from "../services/session-usage.js";
 import { computeChecksum } from "../util/checksum.js";
 import { OwnTurnBusyError } from "../util/own-turn.js";
@@ -431,11 +432,14 @@ async function withDetailUsage<T extends { ownerUserId?: string | null }>(
 	session: T,
 ): Promise<T> {
 	try {
+		// The usage rows are read first: most sessions have none, and then who may read them (a mode and role
+		// lookup an observe key would otherwise pay on every detail read) never matters.
+		const detail = await usageDetailFor(sessionId);
+		if (!detail) return session;
 		if (!canReadUsage(await getRequestActor(c), { ownerUserId: session.ownerUserId ?? null })) {
 			return session;
 		}
-		const detail = await usageDetailFor(sessionId);
-		return detail ? { ...session, usage: detail.summary } : session;
+		return { ...session, usage: detail.summary };
 	} catch {
 		return session;
 	}
@@ -1649,6 +1653,7 @@ sessionsRouter.delete("/sessions/:sessionId", async (c) => {
 		await tx.delete(events).where(eq(events.sessionId, sessionId));
 		await tx.delete(sessions).where(eq(sessions.sessionId, sessionId));
 	});
+	bumpUsageAccessVersion();
 
 	return c.json({ ok: true });
 });

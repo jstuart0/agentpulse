@@ -18,6 +18,8 @@ export const USAGE_POST_BACKOFF_START_MS = 30_000;
 export const USAGE_POST_BACKOFF_MAX_MS = 60 * 60 * 1000;
 export const USAGE_POSTS_IN_FLIGHT_MAX = 3;
 export const USAGE_POSTS_PER_PASS_MAX = 50;
+/** Sessions remembered at once; past it the least recently offered idle one is forgotten (it just posts again). */
+export const USAGE_SENDER_SESSIONS_MAX = 4096;
 
 interface SessionSendState {
 	lastStartedAt: number;
@@ -45,6 +47,8 @@ export interface UsageSender {
 	 * the post itself is not awaited.
 	 */
 	offer(sessionId: string, entries: UsageEntryV1[], force: boolean): void;
+	/** Test seam: how many sessions are remembered. */
+	size(): number;
 	/** Test seam: resolves when nothing is in flight. */
 	idle(): Promise<void>;
 }
@@ -62,6 +66,15 @@ export function createUsageSender(deps: UsageSenderDeps): UsageSender {
 		let s = sessions.get(id);
 		if (!s) {
 			s = { lastStartedAt: 0, notBefore: 0, backoffMs: 0, postedSig: null, inFlight: false };
+			sessions.set(id, s);
+			if (sessions.size > USAGE_SENDER_SESSIONS_MAX) {
+				for (const [key, value] of sessions) {
+					if (sessions.size <= USAGE_SENDER_SESSIONS_MAX) break;
+					if (!value.inFlight && key !== id) sessions.delete(key);
+				}
+			}
+		} else {
+			sessions.delete(id);
 			sessions.set(id, s);
 		}
 		return s;
@@ -108,6 +121,8 @@ export function createUsageSender(deps: UsageSenderDeps): UsageSender {
 						models: entries,
 					},
 				}),
+				// A redirect is never followed (the key would go with it); it reads as a failure and backs off.
+				redirect: "manual",
 				signal: AbortSignal.timeout(15_000),
 			});
 			if (res.status === 429) {
@@ -157,6 +172,7 @@ export function createUsageSender(deps: UsageSenderDeps): UsageSender {
 			const p = send(sessionId, entries, sig, s).finally(() => pending.delete(p));
 			pending.add(p);
 		},
+		size: () => sessions.size,
 		async idle() {
 			while (pending.size > 0) await Promise.all([...pending]);
 		},

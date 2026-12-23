@@ -33,6 +33,8 @@ afterAll(async () => {
 	if (made.length) await getDb().delete(sessions).where(inArray(sessions.sessionId, made));
 });
 
+// SQLite has one connection and refuses a second transaction opened inside the first, so these two run on Postgres.
+const pgTest = config.dialect === "postgres" ? test : test.skip;
 const NOW = Date.now();
 function report(
 	agent: "claude_code" | "codex_cli",
@@ -172,5 +174,81 @@ describe("ingest recheck under the lock", () => {
 			// The write could not have committed before the usage row did; both are now visible and consistent.
 			expect((await rowsOf(id)).length).toBe(1);
 		}
+	});
+
+	pgTest(
+		"a takeover's bind that starts after the recheck commits after the usage write (one per-session fence)",
+		async () => {
+			const id = await seed("codex_cli");
+			const { claimObservedSession } = await import("./session-ownership.js");
+			const { withTransaction } = await import("../db/with-transaction.js");
+			const order: string[] = [];
+			let bind: Promise<unknown> | null = null;
+			svc._setAfterRecheckHookForTest(() => {
+				const launchId = crypto.randomUUID();
+				bind = withTransaction((tx) =>
+					claimObservedSession(tx, {
+						launch: {
+							id: launchId,
+							launchCorrelationId: id,
+							agentType: "codex_cli",
+							cwd: "/w",
+							requestedLaunchMode: "headless",
+							requestedSupervisorId: "h-bind",
+							claimedBySupervisorId: "h-bind",
+							status: "completed",
+							metadata: { boundObservedSession: true },
+						},
+						managed: { sessionId: id, launchRequestId: launchId, supervisorId: "h-bind" },
+					}),
+				).then(() => {
+					order.push("bind-committed");
+				});
+				return config.dialect === "postgres" ? new Promise((r) => setTimeout(r, 300)) : undefined;
+			});
+			const res = await svc.recordUsage({
+				sessionId: id,
+				source: "codex_observer",
+				report: report("codex_cli", "cumulative", "thread", 5),
+				nowMs: NOW,
+				attribution: ING,
+			});
+			order.push("usage-committed");
+			await bind;
+			expect(res.status).toBe("recorded");
+			expect(order).toEqual(["usage-committed", "bind-committed"]);
+		},
+	);
+
+	pgTest("a release that starts after a managed write's recheck commits after it", async () => {
+		const id = await seed("claude_code");
+		const { seedOwnedLaunch } = await import("../test-utils/owned-launch.js");
+		const { releaseObservedBinding } = await import("./session-ownership.js");
+		const { withTransaction } = await import("../db/with-transaction.js");
+		const { launchId } = await seedOwnedLaunch(id, "h-rel", { takeover: true });
+		await getDb()
+			.insert(managedSessions)
+			.values({ sessionId: id, launchRequestId: launchId, supervisorId: "h-rel" });
+		const order: string[] = [];
+		let release: Promise<unknown> | null = null;
+		svc._setAfterRecheckHookForTest(() => {
+			release = withTransaction((tx) =>
+				releaseObservedBinding(tx, { sessionId: id, launchRequestId: launchId, reason: "test" }),
+			).then(() => {
+				order.push("release-committed");
+			});
+			return config.dialect === "postgres" ? new Promise((r) => setTimeout(r, 300)) : undefined;
+		});
+		const res = await svc.recordUsage({
+			sessionId: id,
+			source: "claude_headless",
+			report: report("claude_code", "additive", "act-1", 5),
+			nowMs: NOW,
+			attribution: { kind: "managed", supervisorId: "h-rel" },
+		});
+		order.push("usage-committed");
+		await release;
+		expect(res.status).toBe("recorded");
+		expect(order).toEqual(["usage-committed", "release-committed"]);
 	});
 });

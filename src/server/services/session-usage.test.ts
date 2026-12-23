@@ -2,7 +2,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { eq, inArray } from "drizzle-orm";
 import "../db/__test_db.js";
-import { parseUsageReport } from "../../shared/agent-usage.js";
+import { USAGE_COUNTER_MAX, parseUsageReport } from "../../shared/agent-usage.js";
 import type { UsageSource } from "../../shared/agent-usage.js";
 import type { Actor } from "../auth/actor.js";
 
@@ -181,6 +181,35 @@ describe("recordUsage: additive", () => {
 			.from(sessionUsageRuns)
 			.where(eq(sessionUsageRuns.sessionId, id));
 		expect(receipts.length).toBe(40);
+	});
+	test("one report with two run keys for one model adds both deltas, prices the sum, and a replay adds nothing", async () => {
+		const id = await seed("claude_code");
+		const two = [aent("act-a", { input: 10, output: 5 }), aent("act-b", { input: 7, output: 3 })];
+		await rec(id, two, add(), "claude_headless");
+		const [row] = await rowsOf(id);
+		expect([row?.inputTokens, row?.outputTokens]).toEqual([17, 8]);
+		const single = await seed("claude_code");
+		await rec(single, [aent("act-z", { input: 17, output: 8 })], add(), "claude_headless");
+		expect(row?.estCostMicroUsd).toBe((await rowsOf(single))[0]?.estCostMicroUsd ?? null);
+		expect((await rec(id, two, add(), "claude_headless")).status).toBe("replay");
+		expect((await rowsOf(id))[0]?.inputTokens).toBe(17);
+	});
+	test("an additive total is capped in SQL at the counter maximum and priced as capped", async () => {
+		const id = await seed("claude_code");
+		const near = USAGE_COUNTER_MAX - 5;
+		await rec(id, [aent("act-1", { input: near, output: 1 })], add(), "claude_headless");
+		await rec(id, [aent("act-2", { input: 100, output: 1 })], add(), "claude_headless");
+		const [row] = await rowsOf(id);
+		expect(row?.inputTokens).toBe(USAGE_COUNTER_MAX);
+		expect(row?.outputTokens).toBe(2);
+		const exact = await seed("claude_code");
+		await rec(
+			exact,
+			[aent("act-1", { input: USAGE_COUNTER_MAX, output: 2 })],
+			add(),
+			"claude_headless",
+		);
+		expect(row?.estCostMicroUsd).toBe((await rowsOf(exact))[0]?.estCostMicroUsd ?? null);
 	});
 	test("a failure after the receipt insert leaves no receipt, and the resend stores once", async () => {
 		const id = await seed("claude_code");
