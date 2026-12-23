@@ -20,6 +20,8 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 ### Changed (AGEN-163, Codex observer)
 - `AGENTPULSE_CODEX_OBSERVER` now accepts `full`, `structural` and `off` (and `on`/`true`/`1`/`yes`, `false`/`0`), trimmed and case-insensitively. **An unrecognised value now turns the observer off** (before, only the exact `off` did); the supervisor logs the value once.
 - `CODEX_HOME` is used only when it is an absolute path, in every installer, `agentpulse setup`, the relay and the supervisor. A relative or drive-relative value is ignored with a warning and `~/.codex` is used. The relay's protected-directory check follows it.
+- On Windows `CODEX_HOME` counts only as a drive path (`C:\`, `C:/`) or a UNC path; `\Codex` and `/Codex` are ignored, the same in the relay, the supervisor, `agentpulse setup` and the PowerShell installer.
+- Transcript sync refuses a file with more than one hard link (`multiple_links`), judges a `cwd` however its key is spelled, commits the rows and the cursor together, and reads at most 4 MiB in a pass.
 - Excluded transcript rows are judged again when the rules change (removing a rule re-enables sync), and rejected rows expire after 24 hours.
 
 ### Upgrade notes
