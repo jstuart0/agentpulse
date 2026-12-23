@@ -800,7 +800,7 @@ const BASELINE_STATUS: Record<string, number> = {
 	"GET /templates": 200,
 	"GET /launches": 200,
 	"POST /launches/recommendation": 500,
-	"POST /launches": 400,
+	"POST /launches": 415, // was 400 before a launch had to declare a JSON body (fork-harvest quick launch)
 	"GET /projects": 200,
 	"GET /ai/inbox": 200,
 	"GET /ai/digest": 200,

@@ -10,7 +10,11 @@ import type {
 } from "../../shared/types.js";
 import { actorFromAuthUser } from "../auth/actor.js";
 import { type AuthUser, requireAuth } from "../auth/middleware.js";
-import { getRequestActor, requireOperatorScope } from "../auth/route-scope-policy.js";
+import {
+	getRequestActor,
+	refuseUnsafeJsonMutation,
+	requireOperatorScope,
+} from "../auth/route-scope-policy.js";
 import { getDb } from "../db/client.js";
 import { launchRequests, sessionTemplates } from "../db/schema/index.js";
 import { isAiBuildEnabled } from "../services/ai/feature.js";
@@ -111,11 +115,19 @@ function createdResponse(
 }
 
 launchesRouter.post("/launches", async (c: Context) => {
+	const unsafe = refuseUnsafeJsonMutation(c);
+	if (unsafe) return unsafe;
 	try {
 		const body = await c.req.json<LaunchRequestInput & { templateId?: string | null }>();
 		// Prelaunch actions run commands on the host (clone, scaffold), so only AgentPulse's own
 		// flows (ask handlers, approved action requests) may attach them; a client never can.
-		if ((body.launchSpec?.prelaunchActions?.length ?? 0) > 0) {
+		// Anything present that isn't an empty array is refused, so a shape without `length` can't get through.
+		const prelaunch = body.launchSpec?.prelaunchActions as unknown;
+		if (
+			prelaunch !== undefined &&
+			prelaunch !== null &&
+			!(Array.isArray(prelaunch) && prelaunch.length === 0)
+		) {
 			return c.json({ error: "launchSpec.prelaunchActions can't be supplied by a client." }, 400);
 		}
 		const authUser = c.get("authUser") as AuthUser | undefined;

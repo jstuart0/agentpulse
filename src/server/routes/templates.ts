@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { LAUNCHABLE_AGENT_TYPES, isLaunchable } from "../../shared/constants.js";
 import type { LaunchMode, LaunchableAgentType, SessionTemplateInput } from "../../shared/types.js";
 import { requireAuth } from "../auth/middleware.js";
-import { requireOperatorScope } from "../auth/route-scope-policy.js";
+import { refuseUnsafeJsonMutation, requireOperatorScope } from "../auth/route-scope-policy.js";
 import { getDb } from "../db/client.js";
 import { projects, sessionTemplates } from "../db/schema/index.js";
 import { ensureProjectForCwd, getProject } from "../services/projects/projects-service.js";
@@ -210,6 +210,8 @@ templatesRouter.post("/templates/:id/duplicate", async (c) => {
 });
 
 templatesRouter.post("/templates/preview", async (c) => {
+	const unsafe = refuseUnsafeJsonMutation(c);
+	if (unsafe) return unsafe;
 	const body = await c.req.json<
 		Partial<SessionTemplateInput> & {
 			launchMode?: LaunchMode;
