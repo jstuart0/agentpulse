@@ -133,7 +133,43 @@ export function codexObserverFeatures(
 	return features;
 }
 
-const NAME_GRAMMAR = /^[A-Za-z0-9_.:/@+-]{1,128}$/;
+/**
+ * L3: the names a structural post may carry. Anything else is `other`: a tool name can be an MCP server's
+ * (`mcp__acme_billing__q` names a customer's system) and a model name a fine-tune's (`ft:gpt-4o:acme:x`), and
+ * a grammar alone would let both through.
+ */
+export const STRUCTURAL_OTHER = "other";
+export const KNOWN_CODEX_TOOLS: ReadonlySet<string> = new Set([
+	"shell",
+	"local_shell",
+	"exec_command",
+	"write_stdin",
+	"unified_exec",
+	"container.exec",
+	"apply_patch",
+	"update_plan",
+	"view_image",
+	"web_search",
+	"image_generation",
+	"read_file",
+	"list_dir",
+	"grep_files",
+	"js_repl",
+	"plan",
+]);
+/** Model families, whole-name: `gpt-5`, `gpt-5-codex`, `gpt-4.1-mini`, `o3`, `o4-mini`, `codex-mini-latest`. No `:` and so no fine-tune ids. */
+const KNOWN_MODEL =
+	/^(?:gpt-\d+(?:\.\d+)?(?:-[a-z0-9]+)*|o\d+(?:-[a-z0-9]+)*|codex-[a-z0-9]+(?:-[a-z0-9]+)*)$/;
+
+function allowedTool(name: unknown): string {
+	return typeof name === "string" && KNOWN_CODEX_TOOLS.has(name) ? name : STRUCTURAL_OTHER;
+}
+function allowedModel(name: unknown): string {
+	return typeof name === "string" && name.length <= 64 && KNOWN_MODEL.test(name)
+		? name
+		: STRUCTURAL_OTHER;
+}
+
 const ID_GRAMMAR = /^[A-Za-z0-9_.:#-]{1,200}$/;
 
 type BodyLike = {
@@ -147,7 +183,7 @@ type BodyLike = {
 
 /**
  * D14: what a structural post carries and nothing else: the thread id, the event name, and for an event that
- * has them the model (SessionStart only), the tool name, the turn id and the tool-use id, each held to its
+ * has them the model (SessionStart only), the tool name, the turn id and the tool-use id, the model and tool name from a fixed allowlist (else `other`), the ids held to their
  * grammar. No text, no directory. Built by picking keys, never by deleting them, so a field a later change adds
  * to the full body can't leak into this one.
  */
@@ -166,14 +202,9 @@ export function structuralPayload<T extends BodyLike>(
 		hook_event_name: full.hook_event_name,
 	};
 	if (full.hook_event_name === "SessionStart" && typeof full.model === "string") {
-		if (NAME_GRAMMAR.test(full.model)) body.model = full.model;
+		body.model = allowedModel(full.model);
 	}
-	if (full.tool_name !== undefined) {
-		body.tool_name =
-			typeof full.tool_name === "string" && NAME_GRAMMAR.test(full.tool_name)
-				? full.tool_name
-				: "unknown_tool";
-	}
+	if (full.tool_name !== undefined) body.tool_name = allowedTool(full.tool_name);
 	if (typeof full.turn_id === "string" && ID_GRAMMAR.test(full.turn_id))
 		body.turn_id = full.turn_id;
 	if (typeof full.tool_use_id === "string" && ID_GRAMMAR.test(full.tool_use_id)) {
