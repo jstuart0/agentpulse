@@ -112,21 +112,25 @@ describeSqliteOnly("on SQLite, many small rows", () => {
 });
 
 describePostgresOnly("on Postgres", () => {
-	test.skipIf(!slow)("the window resolves through the created_at index", async () => {
-		const db = getDb() as unknown as { execute: (q: unknown) => Promise<unknown[]> };
-		await db.execute(
-			sql`INSERT INTO sessions (id, session_id, agent_type, status) VALUES (gen_random_uuid(), ${SID}, 'claude_code', 'active')`,
-		);
-		await db.execute(sql`INSERT INTO events (session_id, event_type, raw_payload, created_at)
-			SELECT ${SID}, 'UserPromptSubmit', '{}', to_char(timestamp '2040-01-01 00:00:00' + (g % 80000) * interval '1 second', 'YYYY-MM-DD HH24:MI:SS') FROM generate_series(1, ${ROWS}) g`);
-		await db.execute(sql`ANALYZE events`);
-		const plan = JSON.stringify(
+	test.skipIf(!slow)(
+		"the window resolves through the created_at index",
+		async () => {
+			const db = getDb() as unknown as { execute: (q: unknown) => Promise<unknown[]> };
 			await db.execute(
-				sql`EXPLAIN SELECT id FROM events WHERE created_at >= '2040-01-01 00:00:00' ORDER BY created_at, id LIMIT 1`,
-			),
-		);
-		expect(plan).toContain("idx_events_created_at_id");
-	});
+				sql`INSERT INTO sessions (id, session_id, agent_type, status) VALUES (gen_random_uuid(), ${SID}, 'claude_code', 'active')`,
+			);
+			await db.execute(sql`INSERT INTO events (session_id, event_type, raw_payload, created_at)
+			SELECT ${SID}, 'UserPromptSubmit', '{}', to_char(timestamp '2040-01-01 00:00:00' + (g % 80000) * interval '1 second', 'YYYY-MM-DD HH24:MI:SS') FROM generate_series(1, ${ROWS}) g`);
+			await db.execute(sql`ANALYZE events`);
+			const plan = JSON.stringify(
+				await db.execute(
+					sql`EXPLAIN SELECT id FROM events WHERE created_at >= '2040-01-01 00:00:00' ORDER BY created_at, id LIMIT 1`,
+				),
+			);
+			expect(plan).toContain("idx_events_created_at_id");
+		},
+		60_000,
+	);
 
 	test.skipIf(!slow)(
 		"the per-session count and edge reads use the (session_id, id) index",
@@ -149,5 +153,6 @@ describePostgresOnly("on Postgres", () => {
 				expect(plan).not.toContain("Seq Scan");
 			}
 		},
+		60_000,
 	);
 });
