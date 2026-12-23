@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -45,6 +45,22 @@ function countingFs(): { fs: TranscriptFs; calls: () => number } {
 
 const claude = (path: string, sessionId = "sess-1") =>
 	openTranscript({ agentType: "claude_code", sessionId, path, roots });
+
+describe("hard links", () => {
+	test("a second link to a file outside the root is refused, and a lone file opens", async () => {
+		const target = join(outside, "secret.jsonl");
+		writeFileSync(target, "{}\n");
+		const linked = join(claudeRoot, "proj", "sess-hl.jsonl");
+		linkSync(target, linked);
+		const refused = await claude(linked, "sess-hl");
+		expect(refused).toMatchObject({ ok: false, kind: "policy", reason: "multiple_links" });
+		const lone = join(claudeRoot, "proj", "sess-lone.jsonl");
+		writeFileSync(lone, "{}\n");
+		const ok = await claude(lone, "sess-lone");
+		expect(ok.ok).toBe(true);
+		if (ok.ok) await ok.handle.close();
+	});
+});
 
 describe("lexical refusals touch no file", () => {
 	const cases: Array<[string, string, string]> = [

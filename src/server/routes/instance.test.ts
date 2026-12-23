@@ -110,11 +110,11 @@ describe("GET /instance", () => {
 		expect((await app.request("/api/v1/instance")).status).toBe(401);
 	});
 
-	test("transcriptSync: the reasons are the closed 9 + 3 and counts carry one key per reason", async () => {
+	test("transcriptSync: the reasons are the closed 10 + 3 and counts carry one key per reason", async () => {
 		const { TRANSCRIPT_OPERATIONAL_REASONS, TRANSCRIPT_POLICY_REASONS } = await import(
 			"../../shared/transcript-sync-status.js"
 		);
-		expect(TRANSCRIPT_POLICY_REASONS.length).toBe(9);
+		expect(TRANSCRIPT_POLICY_REASONS.length).toBe(10);
 		expect(TRANSCRIPT_OPERATIONAL_REASONS.length).toBe(3);
 		const admin = await seedLocalUser("in-ts-keys", "admin");
 		const res = await app.request("/api/v1/instance", {

@@ -37,6 +37,7 @@ export type StatBig = {
 	ino: bigint;
 	size: bigint;
 	uid: bigint | number;
+	nlink?: bigint | number;
 	isFile(): boolean;
 };
 
@@ -304,6 +305,11 @@ export async function openTranscript(i: {
 		if (!opened.isFile() || opened.dev !== linkStat.dev || opened.ino !== linkStat.ino) {
 			await handle.close().catch(() => undefined);
 			return operational("changed_while_opening");
+		}
+		// a second hard link may name a file outside every root: provenance can't be proved, so refuse it
+		if (opened.nlink !== undefined && BigInt(opened.nlink) > 1n) {
+			await handle.close().catch(() => undefined);
+			return policy("multiple_links");
 		}
 		// 10. the judged name still names the opened file (M2): a parent directory swapped for a link between
 		// the realpath and the open would otherwise leave us holding a file nobody judged.

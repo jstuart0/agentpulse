@@ -12,6 +12,7 @@ export const TRANSCRIPT_POLICY_REASONS = [
 	"name_mismatch",
 	"not_regular_file",
 	"not_owner",
+	"multiple_links",
 ] as const;
 export type TranscriptPolicyReason = (typeof TRANSCRIPT_POLICY_REASONS)[number];
 
