@@ -24,11 +24,9 @@ import type {
 	Session,
 	SessionEvent,
 	SessionTemplate,
-	SessionUsageDetail,
 	LabsFlag as SharedLabsFlag,
 	LabsFlags as SharedLabsFlags,
 	SupervisorRecord,
-	UsageAggregate,
 	WatcherPolicy,
 	WatcherReportTelegramStatus,
 } from "../../shared/types.js";
@@ -498,22 +496,6 @@ export const api = {
 		whenScoped(query, () =>
 			request<HostStatsResponse & { ownerScope?: unknown }>(
 				`/sessions/stats${statsQuery(query, "group_by=host")}`,
-			),
-		),
-
-	/** The stored usage rows of one session (AGEN-164). */
-	getSessionUsage: (sessionId: string, opts?: { background?: boolean }) =>
-		request<SessionUsageDetail>(`/sessions/${sessionId}/usage`, undefined, opts),
-
-	/** An admin clears a session's usage rows. */
-	resetSessionUsage: (sessionId: string) =>
-		request<{ ok: true }>(`/sessions/${sessionId}/usage`, { method: "DELETE" }),
-
-	/** Lifetime usage of the sessions in the scope, by model (AGEN-164). The caller checks the echoes. */
-	getUsageAggregate: (query: ScopedQuery, days?: number) =>
-		whenScoped(query, () =>
-			request<UsageAggregate>(
-				`/sessions/usage${statsQuery(query, days ? `days=${days}` : undefined)}`,
 			),
 		),
 

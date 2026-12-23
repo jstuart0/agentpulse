@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { UsageAggregate } from "../../shared/types.js";
-import { api } from "../lib/api.js";
 import { echoMatchesHost } from "../lib/host-scope.js";
 import { type DashboardScope, echoMatchesRequest } from "../lib/owner-scope.js";
 import { scopedQuery } from "../lib/scoped-query.js";
+import { usageApi } from "../lib/usage-api.js";
+export { default as SessionUsageChip } from "./SessionUsageChip.js";
 import { formatCost, formatTokens } from "../lib/usage-format.js";
 
 const POLL_BASE_MS = 120_000;
 const POLL_JITTER_MS = 15_000;
 
 /** Usage by model for the dashboard's scope, collapsed until asked for (AGEN-164). */
-export function UsageOverview({
+export default function UsageOverview({
 	scope,
 	viewerUserId,
 }: { scope: DashboardScope; viewerUserId: string | null }) {
@@ -22,7 +23,7 @@ export function UsageOverview({
 	const load = useCallback(async () => {
 		const mine = ++generation.current;
 		try {
-			const answer = await api.getUsageAggregate(scopedQuery(scope));
+			const answer = await usageApi.getUsageAggregate(scopedQuery(scope));
 			if (mine !== generation.current) return;
 			if (
 				!echoMatchesRequest(scope.owner, viewerUserId, answer.ownerScope) ||

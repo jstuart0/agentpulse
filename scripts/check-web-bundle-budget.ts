@@ -112,7 +112,7 @@ export const BUDGETS: Budget[] = [
 	{ chunk: "FirstRunLaunchOffer", maxGzip: 1_000, measured: 927 },
 	// AGEN-164: usage, two lazy chunks; index grew 73 bytes (three api methods), under its limit.
 	{ chunk: "SessionUsagePanel", maxGzip: 1_645, measured: 1_495 },
-	{ chunk: "UsageOverview", maxGzip: 1_229, measured: 1_118 },
+	{ chunk: "UsageOverview", maxGzip: 1_330, measured: 1_248 },
 ];
 
 /** Text only the New session dialog may carry: finding it in the entry or dashboard chunk means it went eager. */

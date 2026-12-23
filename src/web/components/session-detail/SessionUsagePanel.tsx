@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { SessionUsageDetail } from "../../../shared/types.js";
-import { api } from "../../lib/api.js";
+import { usageApi } from "../../lib/usage-api.js";
 import { formatCost, formatTokens } from "../../lib/usage-format.js";
 
 const POLL_MS = 60_000;
@@ -25,7 +25,7 @@ export function SessionUsagePanel({
 
 	const load = useCallback(async () => {
 		try {
-			setDetail(await api.getSessionUsage(sessionId, { background: true }));
+			setDetail(await usageApi.getSessionUsage(sessionId, { background: true }));
 			setFailed(false);
 		} catch {
 			setFailed(true);
@@ -42,7 +42,7 @@ export function SessionUsagePanel({
 
 	async function reset() {
 		try {
-			await api.resetSessionUsage(sessionId);
+			await usageApi.resetSessionUsage(sessionId);
 			setConfirming(false);
 			await load();
 		} catch {

@@ -14,7 +14,6 @@ import {
 import type { OwnerChipModel } from "../lib/owner-chip.js";
 import { sessionActionAccess } from "../lib/session-action-access.js";
 import { sessionHostLabel } from "../lib/session-host.js";
-import { usageChipText } from "../lib/usage-format.js";
 import {
 	canAcknowledgeSession,
 	extractProjectName,
@@ -39,6 +38,7 @@ import { useUiPrefsStore } from "../stores/ui-prefs-store.js";
 import { useUserStore } from "../stores/user-store.js";
 import { AgentTypeBadge } from "./AgentTypeBadge.js";
 import { IntelligenceBadge } from "./IntelligenceBadge.js";
+import { LazyUsageChip } from "./LazyUsage.js";
 import { OwnerChip } from "./OwnerChip.js";
 import { SessionHostTag } from "./SessionHostTag.js";
 import { StatusBadge } from "./StatusBadge.js";
@@ -736,15 +736,7 @@ export function SessionCard({ session, intelligence, ownerChip }: SessionCardPro
 				>
 					{formatDuration(session.lastActivityAt)} ago
 				</span>
-				{session.usage && (
-					<span
-						className="text-xs text-muted-foreground"
-						title="Estimated from the tokens this session used. Not a bill."
-						data-usage-chip
-					>
-						{usageChipText(session.usage)}
-					</span>
-				)}
+				{session.usage && <LazyUsageChip usage={session.usage} />}
 				<span className="text-xs text-muted-foreground ml-auto">{session.totalToolUses} tools</span>
 			</div>
 
