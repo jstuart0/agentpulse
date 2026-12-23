@@ -15,6 +15,8 @@ import {
 import { open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { createCodexUsageAccumulator } from "../../shared/agent-usage.js";
+import type { CodexUsageState } from "../../shared/agent-usage.js";
 import { type LoadExcludeRulesResult, evaluateExclusion } from "../../shared/exclude-rules.js";
 import {
 	CODEX_NATIVE_MARKER_DIR,
@@ -25,6 +27,8 @@ import {
 } from "../../shared/hook-headers.js";
 import { encodeReportedHostHeader } from "../../shared/reported-host.js";
 import { createRolloutIndex, resumeWindowMsFromEnv } from "./codex-rollout-index.js";
+import { type UsageSender, createUsageSender } from "./codex-usage-sender.js";
+import type { UsageState } from "./usage-state.js";
 
 const CODEX_SESSIONS_ROOT = join(homedir(), ".codex", "sessions");
 const STATE_FILE = join(homedir(), ".agentpulse", "codex-observer-state.json");
@@ -57,6 +61,8 @@ export type FileState = {
 	cwd?: string | null;
 	/** Set once the directory was covered by an exclude rule; never cleared. The only thing kept about such a session besides where its file was read to. */
 	excluded?: boolean;
+	/** The usage accumulator for this file's session (AGEN-164): counters and the last totals, never any text. Dropped with the session when it is excluded. */
+	usage?: CodexUsageState;
 };
 export type ObserverState = { files: Record<string, FileState> };
 
@@ -86,6 +92,13 @@ function sanitizeEntry(entry: unknown): FileState | null {
 	const clean: FileState = { offset: e.offset, sessionId: e.sessionId };
 	if (typeof e.cwd === "string" || e.cwd === null) clean.cwd = e.cwd;
 	if (e.excluded === true) clean.excluded = true;
+	// Validated and bounded by the accumulator itself; anything it can't read starts over (a cumulative report heals it).
+	if (e.usage !== undefined && !clean.excluded) {
+		const restored = createCodexUsageAccumulator(e.usage).state();
+		if (restored.sessionModel !== null || Object.keys(restored.perModel).length > 0) {
+			clean.usage = restored;
+		}
+	}
 	return clean;
 }
 
@@ -531,6 +544,23 @@ async function readPass(
 	}
 }
 
+/** What the observer needs to feed usage: the sender, and the state that says whether the server takes it. */
+export interface ObserverUsage {
+	sender: UsageSender;
+	state: UsageState;
+	/** The wall clock for lines that carry no time of their own; tests only. */
+	now?: () => number;
+}
+
+/** Throwing fails open, because a duplicate beats a loss. */
+function isHeldSafe(isHeld: ((sessionId: string) => boolean) | undefined, id: string): boolean {
+	try {
+		return isHeld?.(id) ?? false;
+	} catch {
+		return false;
+	}
+}
+
 export async function processRolloutFile(
 	filePath: string,
 	stateEntry: FileState | undefined,
@@ -546,6 +576,8 @@ export async function processRolloutFile(
 	 * Throwing fails open, because a duplicate beats a loss.
 	 */
 	isHeld?: (sessionId: string) => boolean,
+	/** Where usage goes (AGEN-164); without it the observer reads and posts no usage. */
+	usageOut?: ObserverUsage,
 ): Promise<FileState> {
 	const stat = statSync(filePath);
 	const startOffset = stateEntry?.offset ?? 0;
@@ -560,6 +592,19 @@ export async function processRolloutFile(
 			postingFor(rules?.current() ?? NO_RULES_GIVEN, stateEntry.cwd) === "excluded"
 		) {
 			return { offset: stat.size, sessionId: stateEntry.sessionId, excluded: true };
+		}
+		// A report that wasn't taken (backed off, over a pass limit) is offered again with no new lines read.
+		if (
+			usageOut &&
+			stateEntry?.usage &&
+			stateEntry.sessionId &&
+			stateEntry.cwd !== undefined &&
+			postingFor(rules?.current() ?? NO_RULES_GIVEN, stateEntry.cwd) === "post" &&
+			!isHeldSafe(isHeld, stateEntry.sessionId) &&
+			usageOut.state.offers()
+		) {
+			const saved = createCodexUsageAccumulator(stateEntry.usage);
+			usageOut.sender.offer(stateEntry.sessionId, saved.entries(), false);
 		}
 		return stateEntry ?? { offset: 0, sessionId: "" };
 	}
@@ -576,6 +621,7 @@ export async function processRolloutFile(
 			rules,
 			hostName,
 			isHeld,
+			usageOut,
 		);
 	}
 
@@ -597,14 +643,14 @@ export async function processRolloutFile(
 	// Decision 19: checked once per call (not per line) — negative results
 	// are re-evaluated on the next call; a positive result caches.
 	let covered = sessionId ? isNativeCovered(sessionId, homeDir) : false;
-	const heldNow = (id: string): boolean => {
-		try {
-			return isHeld?.(id) ?? false;
-		} catch {
-			return false;
-		}
-	};
+	const heldNow = (id: string): boolean => isHeldSafe(isHeld, id);
 	let held = sessionId ? heldNow(sessionId) : false;
+	// Usage (AGEN-164): fed while posting is allowed and the session isn't held, native-covered or not
+	// (native hooks carry no usage). The accumulator starts from the saved counters.
+	const usageOn = usageOut !== undefined;
+	const usageAcc = usageOn ? createCodexUsageAccumulator(stateEntry?.usage) : null;
+	let turnEnded = false;
+	const usageNowMs = (usageOut?.now ?? Date.now)();
 	/** Posts only while posting is allowed; while the rules are invalid the line is read and its offset advances, nothing more. */
 	const post = async (payload: HookPayload, deliveryId: string) => {
 		if (posting === "post") {
@@ -620,8 +666,9 @@ export async function processRolloutFile(
 	// additive-but-unversioned upstream format. Skipping unknown variants
 	// keeps this observer forward-compatible without an upstream schema
 	// version to key off of; there is nothing here for us to normalize.
-	// developer / reasoning / world_state / token_count all fall through
-	// here, deliberately.
+	// developer / reasoning / world_state all fall through here, deliberately.
+	// token_count is not posted as a hook either: it is read by the usage accumulator
+	// above (counters only, never text) and reported on its own route.
 	//
 	// This function and src/server/services/transcript-sync.ts's
 	// parseCodexTranscriptDelta() both parse Codex rollout files, but with
@@ -651,6 +698,7 @@ export async function processRolloutFile(
 			if (posting === "excluded") {
 				return { offset: newOffset, sessionId, excluded: true };
 			}
+			if (usageAcc && posting === "post" && !held) usageAcc.feed(entry, usageNowMs);
 			if (covered || held) continue;
 			const model = typeof p.model === "string" ? p.model : undefined;
 			if (sessionId) {
@@ -662,6 +710,7 @@ export async function processRolloutFile(
 			continue;
 		}
 
+		if (usageAcc && sessionId && posting === "post" && !held) usageAcc.feed(entry, usageNowMs);
 		if (!sessionId || covered || held) continue;
 
 		if (entry.type === "response_item") {
@@ -735,6 +784,7 @@ export async function processRolloutFile(
 			// task_completed (legacy 0.145 name some builds still emit), never
 			// per-assistant-item.
 			if (p.type === "task_complete" || p.type === "task_completed") {
+				turnEnded = true;
 				const turnId = typeof p.turn_id === "string" ? p.turn_id : undefined;
 				const lastAgentMessage =
 					typeof p.last_agent_message === "string" && p.last_agent_message.length > 0
@@ -753,7 +803,19 @@ export async function processRolloutFile(
 		}
 	}
 
-	return { offset: newOffset, sessionId, ...(cwd === undefined ? {} : { cwd }) };
+	let usage: CodexUsageState | undefined;
+	if (usageAcc && usageOut && sessionId && posting === "post" && !held) {
+		const entries = usageAcc.entries();
+		usageOut.state.publishRateLimits(usageAcc.rateLimits());
+		if (usageOut.state.offers()) usageOut.sender.offer(sessionId, entries, turnEnded);
+		if (entries.length > 0) usage = usageAcc.state();
+	}
+	return {
+		offset: newOffset,
+		sessionId,
+		...(cwd === undefined ? {} : { cwd }),
+		...(usage ? { usage } : {}),
+	};
 }
 
 export interface ScanContext {
@@ -772,6 +834,8 @@ export interface ScanContext {
 	hostName?: string | null;
 	/** Sessions being resumed by this host, which are not posted for. */
 	isHeld?: (sessionId: string) => boolean;
+	/** Usage output (AGEN-164); without it no usage is read. */
+	usage?: ObserverUsage;
 	/** Called only when an entry was added or changed. */
 	save: (state: ObserverState) => void;
 }
@@ -782,6 +846,7 @@ export interface ScanContext {
  */
 export async function scanRolloutFiles(files: string[], ctx: ScanContext): Promise<void> {
 	// One signature check for the whole scan; every file is judged against that snapshot.
+	ctx.usage?.sender.beginPass();
 	const snapshot = ctx.rules?.current();
 	const rulesView = snapshot ? { current: () => snapshot } : undefined;
 	for (const file of files) {
@@ -808,6 +873,7 @@ export async function scanRolloutFiles(files: string[], ctx: ScanContext): Promi
 				rulesView,
 				ctx.hostName,
 				ctx.isHeld,
+				ctx.usage,
 			);
 			ctx.state.files[file] = next;
 			if (!previous || JSON.stringify(previous) !== JSON.stringify(next)) ctx.save(ctx.state);
@@ -829,6 +895,9 @@ export async function startCodexObserver(options: {
 	hostName?: string | null;
 	/** Sessions being resumed by this host, which are not posted for. */
 	isHeld?: (sessionId: string) => boolean;
+	/** Where usage state lives (AGEN-164); the observer posts usage only once the server says it takes it. */
+	usageState?: UsageState;
+	fetchImpl?: FetchLike;
 }) {
 	if (!existsSync(CODEX_SESSIONS_ROOT)) {
 		console.log("[codex-observer] no ~/.codex/sessions directory; observer idle");
@@ -843,6 +912,17 @@ export async function startCodexObserver(options: {
 		resumeWindowMs: RESUME_WINDOW_MS,
 	});
 	let lastEvictionAt = 0;
+	const usage: ObserverUsage | undefined = options.usageState
+		? {
+				state: options.usageState,
+				sender: createUsageSender({
+					serverUrl: options.serverUrl,
+					apiKey: options.apiKey,
+					hostName: options.hostName,
+					fetchImpl: options.fetchImpl,
+				}),
+			}
+		: undefined;
 
 	const scan = singleFlight(async () => {
 		const listing = rolloutIndex.list();
@@ -855,6 +935,7 @@ export async function startCodexObserver(options: {
 			rules: options.rules,
 			hostName: options.hostName,
 			isHeld: options.isHeld,
+			usage,
 			save: (saved) => saveState(saved),
 		});
 

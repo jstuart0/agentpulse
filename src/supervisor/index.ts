@@ -82,6 +82,7 @@ import {
 } from "./services/session-resume.js";
 import { assertTrustedRootsExcludeAgentpulseDir } from "./services/spawn-cwd.js";
 import { createUpdateDrain } from "./services/update-drain.js";
+import { createUsageState } from "./services/usage-state.js";
 
 const REQUEST_TIMEOUT_MS = 15_000;
 /** How often the exclude rules are re-read for a changed symlink, the stamp is refreshed and sessions a new rule covers are closed. */
@@ -238,8 +239,12 @@ async function main() {
 	const threadRecord = createManagedThreadRecord({
 		path: join(home, ".agentpulse", "managed-threads.json"),
 	});
+	// What the server takes for usage and the newest Codex rate-limit windows (AGEN-164); the observer starts
+	// before registration answers, so the feature list is bound later and nothing is posted until then.
+	const usageState = createUsageState();
 	if (isCodexObserverEnabled(process.env)) {
 		void startCodexObserver({
+			usageState,
 			serverUrl: config.serverUrl,
 			apiKey: config.apiKey ?? null,
 			rules,
@@ -295,6 +300,7 @@ async function main() {
 	const approvalsWiring = wireCodexApprovals({ gate, serverFeatures: registration.serverFeatures });
 	// The same list for the Claude turn guard's renewals, kept current by every heartbeat.
 	const serverFeatures = createServerFeatures(registration.serverFeatures);
+	usageState.bindServerFeatures(serverFeatures);
 	// A launch's or prompt's last status, kept and retried until the server answers.
 	const finalReport = createFinalReporter();
 
