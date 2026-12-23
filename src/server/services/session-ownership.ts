@@ -192,6 +192,8 @@ export interface HostStateRead {
 	/** The host's own report, uncleaned: the caller reads it through the capability cleaner. */
 	capabilities: unknown;
 	trustedRoots: unknown;
+	/** What the supervisor reports as its `os.platform()`; null when the host row is gone. */
+	platform: string | null;
 }
 
 /**
@@ -212,6 +214,7 @@ export async function readHostState(
 			ownerUserId: supervisors.ownerUserId,
 			capabilities: supervisors.capabilities,
 			trustedRoots: supervisors.trustedRoots,
+			platform: supervisors.platform,
 		})
 		.from(supervisors)
 		.where(eq(supervisors.id, supervisorId))
@@ -222,6 +225,7 @@ export async function readHostState(
 		enrollmentState: row?.enrollmentState ?? null,
 		capabilities: row?.capabilities ?? null,
 		trustedRoots: row?.trustedRoots ?? null,
+		platform: row?.platform ?? null,
 	};
 }
 

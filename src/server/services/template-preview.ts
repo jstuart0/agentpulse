@@ -1,4 +1,4 @@
-import { isAbsolute, resolve } from "node:path";
+import { resolve } from "node:path";
 import { AGENT_METADATA, isLaunchable } from "../../shared/constants.js";
 import { launchEnvErrors } from "../../shared/launch-env-policy.js";
 import {
@@ -18,6 +18,7 @@ import type {
 	SessionTemplateInput,
 	TemplatePreview,
 } from "../../shared/types.js";
+import { isFullHostPath } from "./host-paths.js";
 import { PROVIDER_COMMAND, buildTemplateHostCompatibility } from "./launch-compatibility.js";
 import { listSupervisors } from "./supervisor-registry.js";
 const SUSPICIOUS_ENV_NAMES = new Set([
@@ -72,7 +73,10 @@ export function normalizeTemplateInput(input: Partial<SessionTemplateInput>): Se
 		input.agentType === undefined ? "codex_cli" : input.agentType
 	) as LaunchableAgentType;
 	const cwdInput = sanitizeString(input.cwd);
-	const cwd = cwdInput ? (isAbsolute(cwdInput) ? cwdInput : resolve(process.cwd(), cwdInput)) : "";
+	// A full path on any platform is kept as written (the host's own rules judge it); anything else is
+	// resolved against this server's directory, as a saved template's relative path always was.
+	const isFull = isFullHostPath("posix", cwdInput) || isFullHostPath("win32", cwdInput);
+	const cwd = cwdInput ? (isFull ? cwdInput : resolve(process.cwd(), cwdInput)) : "";
 	return {
 		name: sanitizeString(input.name),
 		description: sanitizeNullableString(input.description),

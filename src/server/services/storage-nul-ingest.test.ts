@@ -480,16 +480,16 @@ describe("other writers", () => {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					hostName: "nul-host",
-					platform: `lin${NUL}ux`,
-					arch: "x64",
+					platform: "linux",
+					arch: `x${NUL}64`,
 					version: "1.0.0",
 					enrollmentToken: token,
 					id: crypto.randomUUID(),
 				}),
 			});
 			expect(res.status).toBe(200);
-			const body = (await res.json()) as { supervisor: { platform: string } };
-			expect(body.supervisor.platform).toBe(`lin${MARK}ux`);
+			const body = (await res.json()) as { supervisor: { arch: string } };
+			expect(body.supervisor.arch).toBe(`x${MARK}64`);
 		});
 
 		test("(u) an id or a state word that would need repair is refused, never repaired", async () => {

@@ -355,6 +355,9 @@ const registerBodyLimit = bodyLimit({
 	onError: (c) => c.json({ error: "payload_too_large" }, 413),
 });
 
+/** What a supervisor may report as its platform (Node's `process.platform` values fit). */
+const PLATFORM_PATTERN = /^[a-z0-9]{1,32}$/;
+
 supervisorsAgentRouter.post("/supervisors/register", registerBodyLimit, async (c) => {
 	// Malformed JSON is the caller's mistake to report; an oversized read is stopped by the body limit.
 	const body = parseJsonObject(await c.req.text()) as SupervisorRegistrationInput | null;
@@ -370,6 +373,12 @@ supervisorsAgentRouter.post("/supervisors/register", registerBodyLimit, async (c
 		!registrationInput.version
 	) {
 		return c.json({ error: "Missing required supervisor fields" }, 400);
+	}
+	if (
+		typeof registrationInput.platform !== "string" ||
+		!PLATFORM_PATTERN.test(registrationInput.platform)
+	) {
+		return c.json({ error: "Invalid supervisor platform" }, 400);
 	}
 	registrationInput.hostName = cleanedHostName;
 

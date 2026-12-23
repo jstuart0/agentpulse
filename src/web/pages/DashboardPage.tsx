@@ -15,7 +15,10 @@ import {
 import type { Session } from "../../shared/types.js";
 import { ConnectMachineCard } from "../components/ConnectMachineCard.js";
 import { DashboardViewControls, ScratchToggle } from "../components/DashboardViewControls.js";
+import { PRIMARY_BUTTON } from "../components/DialogParts.js";
+import { FirstRunLaunchCard } from "../components/FirstRunLaunchCard.js";
 import { FirstRunWelcome } from "../components/FirstRunWelcome.js";
+import { LazyNewSessionDialog, PendingLaunchReminder } from "../components/LazyNewSessionDialog.js";
 import { OwnerSelect } from "../components/OwnerSelect.js";
 import { ScopeSwitch } from "../components/ScopeSwitch.js";
 import { SelectedSessionActions } from "../components/SelectedSessionActions.js";
@@ -39,6 +42,7 @@ import { browserStorage } from "../lib/id-set-storage.js";
 import { ownerChipVisible } from "../lib/owner-chip.js";
 import { ownerLabel } from "../lib/owner-label.js";
 import { type DashboardScope, OWNER_ALL, OWNER_ME, personOwnerId } from "../lib/owner-scope.js";
+import { hasPendingQuickLaunch } from "../lib/quick-launch-pending-check.js";
 import { canAcknowledgeSession, cn, formatDuration } from "../lib/utils.js";
 import { useConnectionStore } from "../stores/connection-store.js";
 import { useSessionStore } from "../stores/session-store.js";
@@ -225,6 +229,13 @@ export function DashboardPage() {
 	const gridRef = useRef<HTMLDivElement>(null);
 	const ownerSelectRef = useRef<HTMLSelectElement>(null);
 	const headingRef = useRef<HTMLHeadingElement>(null);
+	const [newSessionOpen, setNewSessionOpen] = useState(false);
+	// A launch from before a reload that may not have started; re-read whenever the dialog closes.
+	const launchMayBePending = useMemo(
+		() => hasPendingQuickLaunch(viewerUserId ?? "anon"),
+		// biome-ignore lint/correctness/useExhaustiveDependencies: newSessionOpen is the signal to read storage again
+		[viewerUserId, newSessionOpen],
+	);
 	const listHeadingRef = useRef<HTMLHeadingElement>(null);
 	/** Where focus goes when the control the person used is about to disappear (Retry, mark all). */
 	const focusList = useCallback(() => {
@@ -676,11 +687,18 @@ export function DashboardPage() {
 		return (
 			<div className="p-3 md:p-6 max-w-3xl">
 				<div className="mb-4">
-					<h1 className="text-xl md:text-2xl font-bold text-foreground">Dashboard</h1>
+					<h1
+						id="dashboard-heading"
+						tabIndex={-1}
+						className="text-xl md:text-2xl font-bold text-foreground focus:outline-none"
+					>
+						Dashboard
+					</h1>
 					<p className="text-sm text-muted-foreground mt-0.5">
 						No sessions yet — follow the steps below to wire up your first agent.
 					</p>
 				</div>
+				<FirstRunLaunchCard fallbackFocusId="dashboard-heading" />
 				<FirstRunWelcome serverUrl={window.location.origin} />
 			</div>
 		);
@@ -769,13 +787,23 @@ export function DashboardPage() {
 				}
 			>
 				<div>
-					<h1
-						ref={headingRef}
-						tabIndex={-1}
-						className="text-xl md:text-2xl font-bold text-foreground focus:outline-none"
-					>
-						Dashboard
-					</h1>
+					<div className="flex items-start justify-between gap-3">
+						<h1
+							ref={headingRef}
+							id="dashboard-heading"
+							tabIndex={-1}
+							className="text-xl md:text-2xl font-bold text-foreground focus:outline-none"
+						>
+							Dashboard
+						</h1>
+						<button
+							type="button"
+							onClick={() => setNewSessionOpen(true)}
+							className={PRIMARY_BUTTON}
+						>
+							New session
+						</button>
+					</div>
 					<p
 						className={cn(
 							"text-sm mt-0.5 max-w-xl",
@@ -786,6 +814,15 @@ export function DashboardPage() {
 							? "Mine is a filter. Everyone who can sign in sees every session."
 							: "Your AI coding agents, all in one place"}
 					</p>
+					{launchMayBePending && !newSessionOpen && (
+						<PendingLaunchReminder className="mt-2" onReview={() => setNewSessionOpen(true)} />
+					)}
+					{newSessionOpen && (
+						<LazyNewSessionDialog
+							onClose={() => setNewSessionOpen(false)}
+							fallbackFocusId="dashboard-heading"
+						/>
+					)}
 				</div>
 				{ui.showScope && (
 					<div className="flex w-full flex-col gap-2 md:w-auto md:flex-row md:items-center md:gap-3">

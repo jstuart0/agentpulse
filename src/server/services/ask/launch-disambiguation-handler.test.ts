@@ -393,7 +393,7 @@ describe("end-to-end: numeric reply produces an action_request", async () => {
 			.values({
 				id: crypto.randomUUID(),
 				hostName: "test-host",
-				platform: "macos",
+				platform: "darwin",
 				arch: "x64",
 				version: "1.0",
 				capabilities: {
@@ -527,7 +527,7 @@ describe("workspace scaffold flow (Slice 5d)", async () => {
 			.values({
 				id: crypto.randomUUID(),
 				hostName: opts.hostName ?? "test-host",
-				platform: "macos",
+				platform: "darwin",
 				arch: "x64",
 				version: "1.0",
 				capabilities: {
@@ -821,7 +821,7 @@ describe("workspace clone flow (Slice 6d)", async () => {
 			.values({
 				id: crypto.randomUUID(),
 				hostName: opts.hostName ?? "test-host",
-				platform: "macos",
+				platform: "darwin",
 				arch: "x64",
 				version: "1.0",
 				capabilities: {

@@ -549,6 +549,60 @@ export function refuseBadOrigin(c: Context): Response | null {
 }
 
 /**
+ * The check for a route that starts something and takes a JSON body: a prompt typed into a running agent, a
+ * launch. In order: a foreign Origin is refused; with authentication off the Host must be a loopback address,
+ * an IP address or an allowlisted name (a page reached by DNS rebinding has Origin equal to Host; a request
+ * with no Host header, which no browser makes, passes); a caller that isn't an API key (so a browser riding on
+ * a cookie) is refused when `Sec-Fetch-Site` is present and is neither `same-origin` nor `none`; and the body
+ * must be declared JSON, which a form post or `text/plain` from another page can't be. A client with a key and
+ * no Origin passes, and a key is not judged on `Sec-Fetch-Site`.
+ */
+export function refuseUnsafeJsonMutation(c: Context): Response | null {
+	const refused = refuseUnsafeOriginOrHost(c);
+	if (refused) return refused;
+	if (!isJsonContentType(c.req.header("Content-Type"))) {
+		return c.json({ error: "unsupported_media_type" }, 415);
+	}
+	return null;
+}
+
+/**
+ * The same check for a write that takes no body (stop, retry, delete, duplicate): there is no Content-Type
+ * to require, so a caller riding on a cookie or forwardauth (a browser) must instead prove the request is the
+ * page's own: an allowed Origin, or `Sec-Fetch-Site: same-origin`. A key with no Origin passes. With
+ * authentication off there is no cookie to ride on; the Host rule above covers rebinding.
+ */
+export function refuseUnsafeBodylessMutation(c: Context): Response | null {
+	const refused = refuseUnsafeOriginOrHost(c);
+	if (refused) return refused;
+	const authUser = c.get("authUser") as AuthUser | undefined;
+	if (config.disableAuth || authUser?.source === "api_key") return null;
+	const ownPage =
+		c.req.header("Origin") !== undefined || c.req.header("Sec-Fetch-Site") === "same-origin";
+	return ownPage ? null : c.json({ error: "bad_origin" }, 403);
+}
+
+function refuseUnsafeOriginOrHost(c: Context): Response | null {
+	const foreign = refuseBadOrigin(c);
+	if (foreign) return foreign;
+	const host = c.req.header("Host");
+	if (config.disableAuth && host !== undefined && !isTrustedHostWhenAuthOff(host)) {
+		return c.json({ error: "bad_origin" }, 403);
+	}
+	const authUser = c.get("authUser") as AuthUser | undefined;
+	const fetchSite = c.req.header("Sec-Fetch-Site");
+	if (
+		authUser?.source !== "api_key" &&
+		fetchSite !== undefined &&
+		fetchSite !== "same-origin" &&
+		fetchSite !== "none"
+	) {
+		return c.json({ error: "bad_origin" }, 403);
+	}
+	return null;
+}
+
+/**
  * The browser origin gate, step 1 of the check order of every route a page could be tricked into sending that starts something (approval decisions, taking a session over). A foreign Origin is refused for everyone. A cookie
  * or forwardauth caller (a browser, so one the page could be tricked into
  * sending for) must also prove the request is the page's own: an allowed Origin,

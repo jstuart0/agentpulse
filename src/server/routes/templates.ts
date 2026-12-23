@@ -3,7 +3,11 @@ import { Hono } from "hono";
 import { LAUNCHABLE_AGENT_TYPES, isLaunchable } from "../../shared/constants.js";
 import type { LaunchMode, LaunchableAgentType, SessionTemplateInput } from "../../shared/types.js";
 import { requireAuth } from "../auth/middleware.js";
-import { requireOperatorScope } from "../auth/route-scope-policy.js";
+import {
+	refuseUnsafeBodylessMutation,
+	refuseUnsafeJsonMutation,
+	requireOperatorScope,
+} from "../auth/route-scope-policy.js";
 import { getDb } from "../db/client.js";
 import { projects, sessionTemplates } from "../db/schema/index.js";
 import { ensureProjectForCwd, getProject } from "../services/projects/projects-service.js";
@@ -106,6 +110,8 @@ templatesRouter.get("/templates/:id", async (c) => {
 });
 
 templatesRouter.post("/templates", async (c) => {
+	const unsafe = refuseUnsafeJsonMutation(c);
+	if (unsafe) return unsafe;
 	const body = await c.req.json<
 		SessionTemplateInput & { projectId?: string | null; overriddenFields?: string[] }
 	>();
@@ -151,6 +157,8 @@ templatesRouter.post("/templates", async (c) => {
 });
 
 templatesRouter.put("/templates/:id", async (c) => {
+	const unsafe = refuseUnsafeJsonMutation(c);
+	if (unsafe) return unsafe;
 	const id = c.req.param("id");
 	const body = await c.req.json<
 		SessionTemplateInput & { projectId?: string | null; overriddenFields?: string[] }
@@ -168,6 +176,8 @@ templatesRouter.put("/templates/:id", async (c) => {
 });
 
 templatesRouter.delete("/templates/:id", async (c) => {
+	const unsafe = refuseUnsafeBodylessMutation(c);
+	if (unsafe) return unsafe;
 	const id = c.req.param("id");
 	const result = await deleteTemplate(id);
 	if (!result.ok) return c.json({ error: result.error }, result.status);
@@ -175,6 +185,8 @@ templatesRouter.delete("/templates/:id", async (c) => {
 });
 
 templatesRouter.post("/templates/:id/duplicate", async (c) => {
+	const unsafe = refuseUnsafeBodylessMutation(c);
+	if (unsafe) return unsafe;
 	const id = c.req.param("id");
 	const [existing] = await getDb()
 		.select()
@@ -210,6 +222,8 @@ templatesRouter.post("/templates/:id/duplicate", async (c) => {
 });
 
 templatesRouter.post("/templates/preview", async (c) => {
+	const unsafe = refuseUnsafeJsonMutation(c);
+	if (unsafe) return unsafe;
 	const body = await c.req.json<
 		Partial<SessionTemplateInput> & {
 			launchMode?: LaunchMode;
