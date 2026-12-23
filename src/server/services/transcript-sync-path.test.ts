@@ -428,6 +428,21 @@ describe("the exclude rules of this machine", () => {
 		expect(await texts("l-1")).toEqual([]);
 		expect((await cursor("l-1"))?.state).toBe("excluded");
 	});
+
+	test("(l2) a cwd spelled \\u0063wd is judged like a literal one: nothing is stored and the session is excluded", async () => {
+		mkdirSync(excluded(), { recursive: true });
+		writeRules(excluded());
+		await seed({ id: "l2-1" });
+		const line = claudeAssistantLine("never-l2", { cwd: join(excluded(), "deep") }).replace(
+			'"cwd"',
+			'"c\\u0077d"',
+		);
+		expect(line).toContain("\\u0077");
+		writeLines(fx.claudeFile("l2-1"), line);
+		await worker().tick();
+		expect(await texts("l2-1")).toEqual([]);
+		expect((await cursor("l2-1"))?.state).toBe("excluded");
+	});
 });
 
 describe("roots, rejections and the backoff", () => {

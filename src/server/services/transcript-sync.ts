@@ -168,12 +168,13 @@ export function parseTranscriptDelta(agentType: AgentType, lines: string[]): Nor
 
 /**
  * The working directories the lines name (Claude: a top-level `cwd`; Codex: `payload.cwd`), so each can be
- * judged against the exclude rules before anything is stored (D9). Lines without the word `cwd` are not parsed.
+ * judged against the exclude rules before anything is stored (D9). A line is parsed when it holds `"cwd"` or any
+ * `\u` escape (the only way to spell the key another way, e.g. `"c\u0077d"`), so no spelling escapes the judge.
  */
 export function transcriptCwds(lines: string[], limit = MAX_DISTINCT_LINE_CWDS + 1): string[] {
 	const found = new Set<string>();
 	for (const line of lines) {
-		if (!line.includes('"cwd"')) continue;
+		if (!line.includes('"cwd"') && !line.includes("\\u")) continue;
 		try {
 			const entry = JSON.parse(line) as Record<string, unknown>;
 			const payload = entry.payload as Record<string, unknown> | undefined;
