@@ -649,8 +649,14 @@ export class TranscriptSyncWorker {
 		if (this.backoff.size === 0) return;
 		const ids = [...this.backoff.keys()];
 		if (this.backoffScan >= ids.length) this.backoffScan = 0;
-		const slice = ids.slice(this.backoffScan, this.backoffScan + BACKOFF_SCAN_IDS);
+		const rotating = ids.slice(this.backoffScan, this.backoffScan + BACKOFF_SCAN_IDS);
 		this.backoffScan += BACKOFF_SCAN_IDS;
+		// The sessions about to be served are always checked, whatever the rotation reached: with more
+		// backed-off sessions than one slice, a newly active one must not wait for its turn in the scan.
+		const queued = new Set<string>();
+		for (const r of this.hot) queued.add(r.sessionId);
+		for (const r of this.sweep) queued.add(r.sessionId);
+		const slice = [...new Set([...rotating, ...ids.filter((id) => queued.has(id))])];
 		const rows = await getDb()
 			.select({ sessionId: sessions.sessionId, lastActivityAt: sessions.lastActivityAt })
 			.from(sessions)

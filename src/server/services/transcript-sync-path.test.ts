@@ -547,6 +547,47 @@ describe("roots, rejections and the backoff", () => {
 	});
 });
 
+describe("backoff release beyond one scan slice", () => {
+	test("(o3) with 205 backed-off sessions, one whose activity moved is released on the next tick", async () => {
+		await seedMany("o3", 205, () => null);
+		await seed({ id: "o3-target", path: undefined });
+		const w = worker();
+		await w.tick();
+		const entries = w as unknown as {
+			backoff: Map<string, { until: number; delay: number; lastActivityAt: string | null }>;
+			backoffScan: number;
+		};
+		const rows = await getDb().select().from(sessions);
+		entries.backoff.clear();
+		// The target goes in last, so it sits past the first 200 entries a scan slice covers.
+		const ordered = rows.filter(
+			(r) => r.sessionId.startsWith("o3-") && r.sessionId !== "o3-target",
+		);
+		for (const r of ordered) {
+			entries.backoff.set(r.sessionId, {
+				until: now + 3_600_000,
+				delay: 5_000,
+				lastActivityAt: r.lastActivityAt,
+			});
+		}
+		const t = rows.find((r) => r.sessionId === "o3-target");
+		entries.backoff.set("o3-target", {
+			until: now + 3_600_000,
+			delay: 5_000,
+			lastActivityAt: t?.lastActivityAt ?? null,
+		});
+		entries.backoffScan = 0;
+		expect(entries.backoff.size).toBeGreaterThan(200);
+		writeLines(fx.claudeFile("o3-target"), claudeAssistantLine("sentinel-o3"));
+		await getDb()
+			.update(sessions)
+			.set({ lastActivityAt: new Date(now + 500).toISOString() })
+			.where(eq(sessions.sessionId, "o3-target"));
+		await w.tick();
+		expect(await texts("o3-target")).toEqual(["sentinel-o3"]);
+	});
+});
+
 describe("the cursor and its resets", () => {
 	test("(p1) a replacement with a different head (new inode) resets to 0", async () => {
 		await seed({ id: "p1-1" });
