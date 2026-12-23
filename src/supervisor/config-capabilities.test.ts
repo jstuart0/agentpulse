@@ -177,3 +177,37 @@ describe("claude_fork_subagents (AGEN-120)", () => {
 		expect(missing).not.toContain(CLAUDE_FORK_SUBAGENTS);
 	});
 });
+
+describe("codex observer features (AGEN-163, D18)", () => {
+	const OBSERVER = ["codex_observer_full", "codex_observer_structural", "codex_observer_off"];
+	const saved = process.env.AGENTPULSE_CODEX_OBSERVER;
+	afterEach(() => {
+		if (saved === undefined) {
+			Reflect.deleteProperty(process.env, "AGENTPULSE_CODEX_OBSERVER");
+		} else process.env.AGENTPULSE_CODEX_OBSERVER = saved;
+	});
+
+	test("the default list carries exactly one observer feature, following the variable", () => {
+		for (const [raw, want] of [
+			[undefined, "codex_observer_full"],
+			["structural", "codex_observer_structural"],
+			["off", "codex_observer_off"],
+		] as const) {
+			if (raw === undefined) Reflect.deleteProperty(process.env, "AGENTPULSE_CODEX_OBSERVER");
+			else process.env.AGENTPULSE_CODEX_OBSERVER = raw;
+			const got = buildDefaultConfig().capabilities.features.filter((f) => OBSERVER.includes(f));
+			expect(got).toEqual([want]);
+		}
+	});
+
+	test("the detected list carries it too, whether or not Codex resolved", async () => {
+		process.env.AGENTPULSE_CODEX_OBSERVER = "structural";
+		const without = await withExecutableCapabilities({
+			...buildDefaultConfig(),
+			codexCommand: join(scratch, "no-such-codex"),
+		});
+		expect(without.capabilities.features.filter((f) => OBSERVER.includes(f))).toEqual([
+			"codex_observer_structural",
+		]);
+	});
+});

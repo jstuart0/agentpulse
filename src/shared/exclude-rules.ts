@@ -224,9 +224,18 @@ export function excludeRulesSignature(
 	home: string,
 	fs: ExcludeProbeFs = { statSync, lstatSync },
 ): string {
+	return trustedFileSignature(home, EXCLUDE_RULES_RELATIVE_PATH, fs);
+}
+
+/** `excludeRulesSignature` for any file under the home's `.agentpulse` directory (the enrollment file shares it). */
+export function trustedFileSignature(
+	home: string,
+	relativePath: string,
+	fs: ExcludeProbeFs = { statSync, lstatSync },
+): string {
 	const code = (err: unknown) => (err as { code?: string }).code ?? "ERR";
-	const rulesPath = join(home, EXCLUDE_RULES_RELATIVE_PATH);
-	const dirPath = dirname(rulesPath);
+	const filePath = join(home, relativePath);
+	const dirPath = dirname(filePath);
 	let dirPart: string;
 	try {
 		const st = fs.statSync(dirPath);
@@ -240,7 +249,7 @@ export function excludeRulesSignature(
 		return dirPart;
 	}
 	try {
-		const st = fs.lstatSync(rulesPath);
+		const st = fs.lstatSync(filePath);
 		return `${dirPart}|f:${st.dev}:${st.ino}:${st.mode}:${st.uid}:${st.nlink}:${st.size}:${st.mtimeMs}`;
 	} catch (err) {
 		return `${dirPart}|f!${code(err)}`;
@@ -341,14 +350,57 @@ export function isSkipHeaderValue(value: string | null | undefined): boolean {
 	return isSkipValue(value);
 }
 
-export function loadExcludeRules(
+/** The words the trust check puts around one file: what to call it, how to recreate it, and its size limit. */
+export interface TrustedFileWording {
+	/** "rules file": the file's name in a sentence ("the rules file is a symlink"). */
+	noun: string;
+	/** What to run to make the file again, as it appears after "recreate it with". */
+	recreateHint: string;
+	/** The limit as a person reads it ("64 KiB"). */
+	sizeLabel: string;
+	maxBytes: number;
+}
+
+export type TrustedFileRead =
+	| { state: "none" }
+	| {
+			state: "invalid";
+			reason: string;
+			/** Set when the fault is the file's (not the directory's). */
+			file?: { stat: StatLike; resolvedPath: string };
+	  }
+	| { state: "ok"; content: string; stat: StatLike; resolvedPath: string };
+
+const RULES_FILE_WORDING: TrustedFileWording = {
+	noun: "rules file",
+	recreateHint: "`agentpulse exclude add`",
+	sizeLabel: "64 KiB",
+	maxBytes: MAX_RULES_FILE_BYTES,
+};
+
+/**
+ * Reads one file under the account's `.agentpulse` directory, trusting it only if the directory and the file
+ * are the caller's own, not writable by others, not links, and not too big. Missing is `none`; anything
+ * doubtful is `invalid` with a sentence for a person. The rules file and the Codex enrollment file both go
+ * through this, so they are judged the same way. `relativePath` is `.agentpulse/<name>`.
+ */
+export function readTrustedAgentpulseFile(
 	home: string,
+	relativePath: string,
+	wording: TrustedFileWording,
 	provider: ExcludeRulesFsProvider = {},
-): LoadExcludeRulesResult {
+): TrustedFileRead {
 	const p = mergeProvider(provider);
-	const path = join(home, EXCLUDE_RULES_RELATIVE_PATH);
+	const path = join(home, relativePath);
 	const dirPath = dirname(path);
 	const currentUid = p.getuid();
+	const { noun, recreateHint } = wording;
+	const invalidDir = (reason: string): TrustedFileRead => ({ state: "invalid", reason });
+	const invalidAt = (reason: string, stat: StatLike, resolvedPath: string): TrustedFileRead => ({
+		state: "invalid",
+		reason,
+		file: { stat, resolvedPath },
+	});
 
 	let realDir: string;
 	try {
@@ -358,73 +410,51 @@ export function loadExcludeRules(
 			// realpath fails "not found" for a link whose target is missing as
 			// well as for a path that isn't there; only the second is "no rules".
 			if (isDanglingLink(dirPath, p)) {
-				return {
-					state: "invalid",
-					rules: [],
-					reason: "the .agentpulse path is a link that points nowhere",
-				};
+				return invalidDir("the .agentpulse path is a link that points nowhere");
 			}
-			return { state: "none", rules: [] };
+			return { state: "none" };
 		}
-		return { state: "invalid", rules: [], reason: "could not resolve the .agentpulse directory" };
+		return invalidDir("could not resolve the .agentpulse directory");
 	}
 
-	// Only "not found" means "no rules". The file is looked up before the
-	// directory is judged, so an untrusted directory with no rules file is
+	// Only "not found" means "no file". The file is looked up before the
+	// directory is judged, so an untrusted directory with no file is
 	// still "none" (the shell never lists such a directory either), while
 	// any other lookup failure — an unsearchable directory, an I/O error —
 	// is invalid, never silently "none".
-	const resolvedPath = join(realDir, "exclude");
+	const resolvedPath = join(realDir, basename(path));
 	let initialLstat: StatLike;
 	try {
 		initialLstat = p.lstat(path);
 	} catch (err) {
-		if (isNotFound(err)) return { state: "none", rules: [] };
-		return {
-			state: "invalid",
-			rules: [],
-			reason: "the rules file could not be looked up (is the .agentpulse directory searchable?)",
-		};
+		if (isNotFound(err)) return { state: "none" };
+		return invalidDir(
+			`the ${noun} could not be looked up (is the .agentpulse directory searchable?)`,
+		);
 	}
 
 	let dirStat: StatLike;
 	try {
 		dirStat = p.lstat(realDir);
 	} catch {
-		return { state: "invalid", rules: [], reason: "could not inspect the .agentpulse directory" };
+		return invalidDir("could not inspect the .agentpulse directory");
 	}
-	if (!dirStat.isDirectory()) {
-		return { state: "invalid", rules: [], reason: "the .agentpulse path is not a directory" };
-	}
+	if (!dirStat.isDirectory()) return invalidDir("the .agentpulse path is not a directory");
 	if (process.platform === "win32") {
 		const windowsDirReason = checkWindowsSecurityAt(realDir);
-		if (windowsDirReason) {
-			return {
-				state: "invalid",
-				rules: [],
-				reason: `the .agentpulse directory ${windowsDirReason}`,
-			};
-		}
+		if (windowsDirReason) return invalidDir(`the .agentpulse directory ${windowsDirReason}`);
 	} else {
 		if (currentUid !== undefined && dirStat.uid !== currentUid) {
-			return {
-				state: "invalid",
-				rules: [],
-				reason: "the .agentpulse directory is not owned by you",
-			};
+			return invalidDir("the .agentpulse directory is not owned by you");
 		}
 		if ((dirStat.mode & 0o022) !== 0) {
-			return {
-				state: "invalid",
-				rules: [],
-				reason: "the .agentpulse directory is group- or world-writable",
-			};
+			return invalidDir("the .agentpulse directory is group- or world-writable");
 		}
 	}
 
 	if (initialLstat.isSymbolicLink()) {
-		return invalidFile(
-			"the rules file is a symlink; recreate it with `agentpulse exclude add`",
+		return invalidAt(
+			`the ${noun} is a symlink; recreate it with ${recreateHint}`,
 			initialLstat,
 			resolvedPath,
 		);
@@ -436,81 +466,97 @@ export function loadExcludeRules(
 	} catch (err) {
 		const code = (err as NodeJS.ErrnoException).code;
 		if (code === "EACCES" || code === "EPERM") {
-			return invalidFile("the rules file is unreadable", initialLstat, resolvedPath);
+			return invalidAt(`the ${noun} is unreadable`, initialLstat, resolvedPath);
 		}
-		return invalidFile(
-			"the rules file changed while it was being opened",
-			initialLstat,
-			resolvedPath,
-		);
+		return invalidAt(`the ${noun} changed while it was being opened`, initialLstat, resolvedPath);
 	}
 
 	try {
 		const opened = p.fstat(fd);
 		if (opened.dev !== initialLstat.dev || opened.ino !== initialLstat.ino) {
-			return invalidFile("the rules file changed while it was being opened", opened, resolvedPath);
+			return invalidAt(`the ${noun} changed while it was being opened`, opened, resolvedPath);
 		}
 		if (!opened.isFile()) {
-			return invalidFile("the rules file is not a regular file", opened, resolvedPath);
+			return invalidAt(`the ${noun} is not a regular file`, opened, resolvedPath);
 		}
 		if (opened.nlink > 1) {
-			return invalidFile(
-				"the rules file is a hardlink; recreate it with `agentpulse exclude add`",
+			return invalidAt(
+				`the ${noun} is a hardlink; recreate it with ${recreateHint}`,
 				opened,
 				resolvedPath,
 			);
 		}
 
 		if (process.platform === "win32") {
-			const windowsReason = checkWindowsRulesFileSecurity(path, p, initialLstat);
-			if (windowsReason) {
-				return invalidFile(`the rules file ${windowsReason}`, opened, resolvedPath);
-			}
+			const windowsReason = checkWindowsFileSecurity(path, p, initialLstat, recreateHint);
+			if (windowsReason) return invalidAt(`the ${noun} ${windowsReason}`, opened, resolvedPath);
 		} else {
 			if (currentUid !== undefined && opened.uid !== currentUid) {
-				return invalidFile(
-					"the rules file is not owned by you; recreate it with `agentpulse exclude add`",
+				return invalidAt(
+					`the ${noun} is not owned by you; recreate it with ${recreateHint}`,
 					opened,
 					resolvedPath,
 				);
 			}
 			if ((opened.mode & 0o022) !== 0) {
-				return invalidFile(
-					"the rules file is group- or world-writable; run `chmod 600` on it, or recreate it with `agentpulse exclude add`",
+				return invalidAt(
+					`the ${noun} is group- or world-writable; run \`chmod 600\` on it, or recreate it with ${recreateHint}`,
 					opened,
 					resolvedPath,
 				);
 			}
 		}
 
-		if (opened.size > MAX_RULES_FILE_BYTES) {
-			return invalidFile("the rules file is larger than 64 KiB", opened, resolvedPath);
+		if (opened.size > wording.maxBytes) {
+			return invalidAt(`the ${noun} is larger than ${wording.sizeLabel}`, opened, resolvedPath);
 		}
 
 		let content: string;
 		try {
 			content = p.readFd(fd);
 		} catch {
-			return invalidFile("the rules file is unreadable", opened, resolvedPath);
+			return invalidAt(`the ${noun} is unreadable`, opened, resolvedPath);
 		}
-
-		const parsed = parseRulesContent(content, home, p);
-		if (parsed.invalidLine) {
-			return invalidFile(parsed.invalidLine.message, opened, resolvedPath, parsed.invalidLine.line);
-		}
-		if (parsed.rules.length === 0) {
-			return { state: "none", rules: [] };
-		}
-		return {
-			state: "ok",
-			rules: parsed.rules,
-			mode: opened.mode & 0o777,
-			mtimeMs: opened.mtimeMs,
-			resolvedPath,
-		};
+		return { state: "ok", content, stat: opened, resolvedPath };
 	} finally {
 		p.close(fd);
 	}
+}
+
+export function loadExcludeRules(
+	home: string,
+	provider: ExcludeRulesFsProvider = {},
+): LoadExcludeRulesResult {
+	const read = readTrustedAgentpulseFile(
+		home,
+		EXCLUDE_RULES_RELATIVE_PATH,
+		RULES_FILE_WORDING,
+		provider,
+	);
+	if (read.state === "none") return { state: "none", rules: [] };
+	if (read.state === "invalid") {
+		if (!read.file) return { state: "invalid", rules: [], reason: read.reason };
+		return invalidFile(read.reason, read.file.stat, read.file.resolvedPath);
+	}
+
+	const p = mergeProvider(provider);
+	const parsed = parseRulesContent(read.content, home, p);
+	if (parsed.invalidLine) {
+		return invalidFile(
+			parsed.invalidLine.message,
+			read.stat,
+			read.resolvedPath,
+			parsed.invalidLine.line,
+		);
+	}
+	if (parsed.rules.length === 0) return { state: "none", rules: [] };
+	return {
+		state: "ok",
+		rules: parsed.rules,
+		mode: read.stat.mode & 0o777,
+		mtimeMs: read.stat.mtimeMs,
+		resolvedPath: read.resolvedPath,
+	};
 }
 
 /** True when `path` is itself a symbolic link (whatever it points at): called only after realpath said "not found", so the link's target is what's missing. */
@@ -1243,13 +1289,14 @@ export function checkWindowsSecurityAt(targetPath: string): string | null {
  * already-opened descriptor, so a swap during the query needs its own
  * guard.
  */
-function checkWindowsRulesFileSecurity(
+function checkWindowsFileSecurity(
 	path: string,
 	p: ResolvedProvider,
 	beforeStat: StatLike,
+	recreateHint: string,
 ): string | null {
 	const reason = checkWindowsSecurityAt(path);
-	if (reason) return `${reason}; recreate it with \`agentpulse exclude add\`, or take ownership`;
+	if (reason) return `${reason}; recreate it with ${recreateHint}, or take ownership`;
 
 	let afterStat: StatLike;
 	try {

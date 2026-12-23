@@ -559,12 +559,19 @@ describe("O10 isCodexObserverEnabled", () => {
 	test('"on" enables', () => {
 		expect(isCodexObserverEnabled({ AGENTPULSE_CODEX_OBSERVER: "on" })).toBe(true);
 	});
-	test('"OFF" (wrong case) still enables — the check is case-sensitive', () => {
-		expect(isCodexObserverEnabled({ AGENTPULSE_CODEX_OBSERVER: "OFF" })).toBe(true);
+	test('"OFF" (any case) disables since AGEN-163 D15 (it used to enable)', () => {
+		expect(isCodexObserverEnabled({ AGENTPULSE_CODEX_OBSERVER: "OFF" })).toBe(false);
 	});
-	test("supervisor/index.ts gates startCodexObserver on it", () => {
+	test("an unrecognised value disables (fail closed)", () => {
+		expect(isCodexObserverEnabled({ AGENTPULSE_CODEX_OBSERVER: "maybe" })).toBe(false);
+	});
+	test('"structural" is enabled', () => {
+		expect(isCodexObserverEnabled({ AGENTPULSE_CODEX_OBSERVER: "structural" })).toBe(true);
+	});
+	test("supervisor/index.ts gates startCodexObserver on the parsed mode", () => {
 		const src = readFileSync(join(import.meta.dir, "..", "index.ts"), "utf8");
-		expect(src).toMatch(/isCodexObserverEnabled\(process\.env\)/);
+		expect(src).toMatch(/observerOptionsFromEnv\(process\.env, home\)/);
+		expect(src).toMatch(/observer\.mode !== "off"/);
 	});
 });
 

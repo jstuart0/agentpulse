@@ -7,6 +7,12 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ## [Unreleased]
 
+### Changed (AGEN-163, Codex observer)
+- `AGENTPULSE_CODEX_OBSERVER` now accepts `full`, `structural` and `off` (and `on`/`true`/`1`/`yes`, `false`/`0`), trimmed and case-insensitively. **An unrecognised value now turns the observer off** (before, only the exact `off` did); the supervisor logs the value once.
+- New `structural` mode: only threads listed in `~/.agentpulse/codex-observer-enroll` are reported, and only their ids, event names, tool names and turn ids. No text, directories or transcript paths leave the machine.
+- `CODEX_HOME` is used only when it is an absolute path, in every installer, `agentpulse setup`, the relay and the supervisor. A relative value is ignored with a warning and `~/.codex` is used.
+- Hosts advertise `codex_observer_full|structural|off` (and `codex_native_hooks_seen`); the Hosts page shows what the observer reports, as of the supervisor's start.
+
 ### Upgrade notes
 
 - Migration `0023_transcript_cursors` (both dialects) adds the `transcript_cursors` table. Upgrade the server first.

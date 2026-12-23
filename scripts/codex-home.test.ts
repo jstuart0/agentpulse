@@ -1,0 +1,137 @@
+/**
+ * The one Codex home rule (AGEN-163, D16) at every site that resolves it: `CODEX_HOME` counts only when it is
+ * non-empty and absolute, else `<home>/.codex`. The three shell sites run under `sh` in a throwaway HOME; the
+ * PowerShell site is checked by its text (PowerShell is not executed here); the TypeScript sites share the
+ * resolver; the relay carries `relayCodexHome`, held equal to it by a table.
+ */
+import { afterAll, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { codexHomeIgnored, resolveCodexHome } from "../src/shared/codex-home.js";
+import { relayCodexHome, resolveRelayPaths } from "./relay.ts?module";
+
+const ROOT = join(import.meta.dir, "..");
+const read = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
+const SCRATCH = realpathSync(mkdtempSync(join(tmpdir(), "ap-codex-home-")));
+afterAll(() => rmSync(SCRATCH, { recursive: true, force: true }));
+
+/** The sh `case ... esac` block that resolves CODEX_DIR, from a script or from the setup.ts template. */
+function shBlock(source: string): string {
+	const start = source.indexOf('case "${CODEX_HOME:-}" in');
+	const end = source.indexOf("esac", start);
+	if (start === -1 || end === -1) throw new Error("no CODEX_HOME case block");
+	return source.slice(start, end + 4);
+}
+
+const SH_SITES: Array<[string, () => string]> = [
+	["scripts/setup-hooks.sh", () => shBlock(read("scripts/setup-hooks.sh"))],
+	["scripts/setup-relay.sh", () => shBlock(read("scripts/setup-relay.sh"))],
+	[
+		"src/server/routes/setup.ts",
+		// The template escapes `$` and `${` for the surrounding JavaScript template literal.
+		() => shBlock(read("src/server/routes/setup.ts").replace(/\\\$/g, "$").replace(/\\`/g, "`")),
+	],
+];
+
+function runSh(block: string, codexHome: string | undefined) {
+	const env: Record<string, string> = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: SCRATCH };
+	if (codexHome !== undefined) env.CODEX_HOME = codexHome;
+	const result = spawnSync("sh", ["-c", `${block}\nprintf '%s' "$CODEX_DIR"`], {
+		env,
+		encoding: "utf8",
+	});
+	return { dir: result.stdout, stderr: result.stderr, status: result.status };
+}
+
+const TABLE: Array<[string, string | undefined, "home" | "value"]> = [
+	["unset", undefined, "home"],
+	["empty", "", "home"],
+	["relative", "rel", "home"],
+	["dot-relative", "./rel", "home"],
+	["absolute", "/abs", "value"],
+	["absolute with trailing slash", "/abs/", "value"],
+];
+
+describe("the shell sites", () => {
+	for (const [site, block] of SH_SITES) {
+		for (const [name, value, expects] of TABLE) {
+			test(`${site}: CODEX_HOME ${name}`, () => {
+				const { dir, stderr, status } = runSh(block(), value);
+				expect(status).toBe(0);
+				expect(dir).toBe(expects === "value" ? (value as string) : join(SCRATCH, ".codex"));
+				const warned = stderr.includes("CODEX_HOME is not an absolute path; using ~/.codex");
+				expect(warned).toBe(value === "rel" || value === "./rel");
+			});
+		}
+	}
+});
+
+describe("the other sites", () => {
+	test("seven sites were found, one per file or call", () => {
+		const found = [
+			read("src/server/routes/setup.ts").includes('case "\\${CODEX_HOME:-}" in'),
+			read("scripts/setup-hooks.sh").includes('case "${CODEX_HOME:-}" in'),
+			read("scripts/setup-relay.sh").includes('case "${CODEX_HOME:-}" in'),
+			read("scripts/install-local.ps1").includes("IsPathRooted($env:CODEX_HOME)"),
+			read("bin/cli.ts").includes("const codexDir = resolveCodexHome(process.env, home);"),
+			read("bin/cli.ts").includes('join(resolveCodexHome(process.env, home), "hooks.json")'),
+			read("scripts/relay.ts").includes("const codexHome = relayCodexHome(env, home);"),
+		];
+		expect(found).toHaveLength(7);
+		expect(found.every(Boolean)).toBe(true);
+	});
+
+	test("the PowerShell site tests for a rooted path and warns for a relative one (text only)", () => {
+		const ps = read("scripts/install-local.ps1");
+		expect(ps).toContain(
+			'$codexDir = if ($env:CODEX_HOME -and [System.IO.Path]::IsPathRooted($env:CODEX_HOME)) { $env:CODEX_HOME } else { Join-Path $HOME ".codex" }',
+		);
+		expect(ps).toContain("CODEX_HOME is not an absolute path; using ~/.codex");
+	});
+
+	test("no site still reads CODEX_HOME with the old `or default` form", () => {
+		for (const rel of [
+			"scripts/setup-hooks.sh",
+			"scripts/setup-relay.sh",
+			"src/server/routes/setup.ts",
+			"bin/cli.ts",
+			"scripts/relay.ts",
+		]) {
+			expect(read(rel)).not.toMatch(/CODEX_HOME:-\$|CODEX_HOME \|\|/);
+		}
+	});
+});
+
+describe("the TypeScript resolver and the relay's copy", () => {
+	for (const [name, value, expects] of TABLE) {
+		test(`resolveCodexHome and relayCodexHome agree: ${name}`, () => {
+			const want = expects === "value" ? (value as string) : join("/h", ".codex");
+			expect(resolveCodexHome({ CODEX_HOME: value }, "/h")).toBe(want);
+			expect(relayCodexHome({ CODEX_HOME: value }, "/h")).toBe(want);
+		});
+	}
+
+	test("codexHomeIgnored is true only for a non-empty relative value", () => {
+		expect(codexHomeIgnored({})).toBe(false);
+		expect(codexHomeIgnored({ CODEX_HOME: "" })).toBe(false);
+		expect(codexHomeIgnored({ CODEX_HOME: "rel" })).toBe(true);
+		expect(codexHomeIgnored({ CODEX_HOME: "/abs" })).toBe(false);
+	});
+
+	test("the relay's index file follows the rule: a relative CODEX_HOME is ignored", () => {
+		const paths = resolveRelayPaths(
+			{ stateDir: "/s" } as never,
+			{ HOME: "/h", CODEX_HOME: "rel" },
+			"/r.ts",
+		);
+		expect(paths.codexIndexFile).toBe("/h/.codex/session_index.jsonl");
+		const abs = resolveRelayPaths(
+			{ stateDir: "/s" } as never,
+			{ HOME: "/h", CODEX_HOME: "/c" },
+			"/r.ts",
+		);
+		expect(abs.codexIndexFile).toBe("/c/session_index.jsonl");
+	});
+});

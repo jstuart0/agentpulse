@@ -24,9 +24,20 @@ import {
 	ORIGIN_HEADER,
 } from "../../shared/hook-headers.js";
 import { encodeReportedHostHeader } from "../../shared/reported-host.js";
+import {
+	type ObserverOptions,
+	codexObserverMode,
+	nativeMarkerMaxAgeMs,
+	structuralPayload,
+} from "./codex-observer-mode.js";
 import { createRolloutIndex, resumeWindowMsFromEnv } from "./codex-rollout-index.js";
 
-const CODEX_SESSIONS_ROOT = join(homedir(), ".codex", "sessions");
+export {
+	codexObserverMode,
+	observerOptionsFromEnv,
+	structuralPayload,
+} from "./codex-observer-mode.js";
+
 const STATE_FILE = join(homedir(), ".agentpulse", "codex-observer-state.json");
 const SCAN_INTERVAL_MS = 5_000;
 // Eviction (Decision 19) runs at most once an hour, from inside the 5s scan
@@ -47,8 +58,7 @@ const RESUME_WINDOW_MS = resumeWindowMsFromEnv(process.env);
 // The observer only ever tails today's files plus BACKFILL_DAYS, or files
 // written within the resume window, so a marker older than the larger of those
 // plus a small margin is safe to evict.
-const NATIVE_MARKER_MAX_AGE_MS =
-	(Math.max(BACKFILL_DAYS, Math.ceil(RESUME_WINDOW_MS / 86_400_000)) + 2) * 24 * 60 * 60 * 1000;
+const NATIVE_MARKER_MAX_AGE_MS = nativeMarkerMaxAgeMs(process.env);
 
 export type FileState = {
 	offset: number;
@@ -463,11 +473,17 @@ export function evictNativeMarkers(home: string, now: number, maxAgeMs: number):
 	}
 }
 
-/** F73 seam: `env.AGENTPULSE_CODEX_OBSERVER === "off"` (case-sensitive) is
- * the only way to disable the observer. Everything else — unset, "", "on",
- * or any other casing — leaves it enabled. */
+/** F73 seam, as D15 changed it: the mode parses trimmed and case-insensitively, and a value that is not
+ * recognised turns the observer off (fail closed) instead of leaving it on. */
 export function isCodexObserverEnabled(env: NodeJS.ProcessEnv): boolean {
-	return env.AGENTPULSE_CODEX_OBSERVER !== "off";
+	return codexObserverMode(env.AGENTPULSE_CODEX_OBSERVER).mode !== "off";
+}
+
+/** What a post is shaped by (D14): in structural mode only enrolled threads are posted, with the structural body. */
+export interface ObserverShape {
+	mode: "full" | "structural";
+	/** Structural mode: the enrollment, read once per file pass. */
+	enrollment?: { current(): { ids: ReadonlySet<string> } };
 }
 
 /**
@@ -546,6 +562,7 @@ export async function processRolloutFile(
 	 * Throwing fails open, because a duplicate beats a loss.
 	 */
 	isHeld?: (sessionId: string) => boolean,
+	shape?: ObserverShape,
 ): Promise<FileState> {
 	const stat = statSync(filePath);
 	const startOffset = stateEntry?.offset ?? 0;
@@ -576,6 +593,7 @@ export async function processRolloutFile(
 			rules,
 			hostName,
 			isHeld,
+			shape,
 		);
 	}
 
@@ -606,10 +624,25 @@ export async function processRolloutFile(
 	};
 	let held = sessionId ? heldNow(sessionId) : false;
 	/** Posts only while posting is allowed; while the rules are invalid the line is read and its offset advances, nothing more. */
+	// Structural mode (D14): the enrollment as it is now, asked for once per pass.
+	const enrolledIds =
+		shape?.mode === "structural" ? (shape.enrollment?.current().ids ?? null) : null;
 	const post = async (payload: HookPayload, deliveryId: string) => {
-		if (posting === "post") {
-			await postHook(fetchImpl, serverUrl, apiKey, payload, deliveryId, hostName);
+		if (posting !== "post") return;
+		if (shape?.mode === "structural") {
+			// A thread nobody enrolled, or no enrollment at all: read and skipped, the offset still advances.
+			if (!enrolledIds?.has(payload.session_id)) return;
+			await postHook(
+				fetchImpl,
+				serverUrl,
+				apiKey,
+				structuralPayload(payload) as HookPayload,
+				deliveryId,
+				hostName,
+			);
+			return;
 		}
+		await postHook(fetchImpl, serverUrl, apiKey, payload, deliveryId, hostName);
 	};
 
 	// Rollout lines whose `type` isn't one of the cases handled below fall
@@ -772,6 +805,8 @@ export interface ScanContext {
 	hostName?: string | null;
 	/** Sessions being resumed by this host, which are not posted for. */
 	isHeld?: (sessionId: string) => boolean;
+	/** How posts are shaped; absent means full. */
+	shape?: ObserverShape;
 	/** Called only when an entry was added or changed. */
 	save: (state: ObserverState) => void;
 }
@@ -808,6 +843,7 @@ export async function scanRolloutFiles(files: string[], ctx: ScanContext): Promi
 				rulesView,
 				ctx.hostName,
 				ctx.isHeld,
+				ctx.shape,
 			);
 			ctx.state.files[file] = next;
 			if (!previous || JSON.stringify(previous) !== JSON.stringify(next)) ctx.save(ctx.state);
@@ -823,22 +859,32 @@ export async function scanRolloutFiles(files: string[], ctx: ScanContext): Promi
 export async function startCodexObserver(options: {
 	serverUrl: string;
 	apiKey: string | null;
+	/** How this host is configured: the mode, where Codex keeps its files and the enrollment (see observerOptionsFromEnv). Required, so a caller can't start the full observer by forgetting it. */
+	observer: ObserverOptions;
 	/** The exclude rules, shared with the report gate. The observer does not see AGENTPULSE_SKIP; path rules are what cover it. */
 	rules?: ObserverRules;
 	/** This machine's name, reported on every hook posted so the dashboard can show where a Codex session ran. */
 	hostName?: string | null;
 	/** Sessions being resumed by this host, which are not posted for. */
 	isHeld?: (sessionId: string) => boolean;
+	/** Test seams: where the state is kept, the network, and the scan interval. */
+	stateFile?: string;
+	fetchImpl?: FetchLike;
+	scanIntervalMs?: number;
 }) {
-	if (!existsSync(CODEX_SESSIONS_ROOT)) {
-		console.log("[codex-observer] no ~/.codex/sessions directory; observer idle");
+	const { observer } = options;
+	if (observer.mode === "off") return;
+	if (!existsSync(observer.sessionsRoot)) {
+		console.log("[codex-observer] no Codex sessions directory; observer idle");
 		return;
 	}
+	const stateFile = options.stateFile ?? STATE_FILE;
+	const shape: ObserverShape = { mode: observer.mode, enrollment: observer.enrollment };
 
-	const state = loadState();
+	const state = loadState(stateFile);
 	const callMapsByFile = new Map<string, CallMap>();
 	const rolloutIndex = createRolloutIndex({
-		root: CODEX_SESSIONS_ROOT,
+		root: observer.sessionsRoot,
 		backfillDays: BACKFILL_DAYS,
 		resumeWindowMs: RESUME_WINDOW_MS,
 	});
@@ -855,17 +901,23 @@ export async function startCodexObserver(options: {
 			rules: options.rules,
 			hostName: options.hostName,
 			isHeld: options.isHeld,
-			save: (saved) => saveState(saved),
+			shape,
+			fetchImpl: options.fetchImpl,
+			homeDir: observer.home,
+			save: (saved) => saveState(saved, stateFile),
 		});
 
 		const now = Date.now();
 		if (now - lastEvictionAt >= EVICTION_INTERVAL_MS) {
 			lastEvictionAt = now;
-			evictNativeMarkers(homedir(), now, NATIVE_MARKER_MAX_AGE_MS);
+			evictNativeMarkers(observer.home, now, NATIVE_MARKER_MAX_AGE_MS);
 		}
 	});
 
-	console.log("[codex-observer] scanning ~/.codex/sessions every", SCAN_INTERVAL_MS / 1000, "s");
+	const intervalMs = options.scanIntervalMs ?? SCAN_INTERVAL_MS;
+	console.log(
+		`[codex-observer] scanning the Codex sessions directory every ${intervalMs / 1000} s (${observer.mode})`,
+	);
 	await scan();
-	setInterval(scan, SCAN_INTERVAL_MS).unref();
+	setInterval(scan, intervalMs).unref();
 }

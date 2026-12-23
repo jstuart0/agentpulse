@@ -41,7 +41,32 @@ const CALL_SPECS: Record<string, number> = {
 	writePrivateFileAtomicNoFollow: 2,
 	writeConfigFileAtomicNoFollow: 2,
 	acquireExcludeLock: 1,
+	// AGEN-163: the trust check shared by the rules file and the Codex enrollment file; the provider and
+	// the probe fs are positional test seams (the fourth and the third argument).
+	readTrustedAgentpulseFile: 3,
+	trustedFileSignature: 2,
 };
+
+const RELAY_REL = join("scripts", "relay.ts");
+const RELAY_BLOCK_START = "// >>> exclude-rules";
+const RELAY_BLOCK_END = "// <<< exclude-rules";
+
+/**
+ * The relay carries a generated copy of src/shared/exclude-rules.ts, whose own internal calls pass the
+ * provider on. Like that module itself, the copy is skipped; line numbers are kept by leaving the newlines.
+ */
+function withoutGeneratedBlock(rel: string, content: string): string {
+	if (rel !== RELAY_REL) return content;
+	const start = content.indexOf(RELAY_BLOCK_START);
+	const end = content.indexOf(RELAY_BLOCK_END);
+	if (start < 0 || end < start) return content;
+	const blockEnd = end + RELAY_BLOCK_END.length;
+	return (
+		content.slice(0, start) +
+		content.slice(start, blockEnd).replace(/[^\n]/g, "") +
+		content.slice(blockEnd)
+	);
+}
 
 /** env var name -> max number of non-test files allowed to reference it (always 1: its designated production read site). */
 const SINGLE_READ_SITE_ENV_VARS: Record<string, number> = {
@@ -131,7 +156,8 @@ function isFunctionDeclaration(content: string, matchIndex: number): boolean {
 }
 
 /** Every call in `content` that passes more arguments than its documented ceiling, as one error line each. */
-export function findCallOffences(rel: string, content: string): string[] {
+export function findCallOffences(rel: string, source: string): string[] {
+	const content = withoutGeneratedBlock(rel, source);
 	const errors: string[] = [];
 	for (const [name, maxArgs] of Object.entries(CALL_SPECS)) {
 		const callRe = new RegExp(`\\b${name}\\s*\\(`, "g");

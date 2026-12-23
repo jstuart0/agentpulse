@@ -4274,7 +4274,9 @@ function Configure-Hooks {
 
   # D12 (r6, Phase 0 fact 5): Codex 0.145 loads hooks only from
   # $CODEX_HOME/hooks.json — a project-level .codex/hooks.json is never read.
-  $codexDir = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME ".codex" }
+  # D16: CODEX_HOME counts only when it is an absolute (rooted) path.
+  $codexDir = if ($env:CODEX_HOME -and [System.IO.Path]::IsPathRooted($env:CODEX_HOME)) { $env:CODEX_HOME } else { Join-Path $HOME ".codex" }
+  if ($env:CODEX_HOME -and -not [System.IO.Path]::IsPathRooted($env:CODEX_HOME)) { Write-Host "CODEX_HOME is not an absolute path; using ~/.codex" }
   Ensure-Dir $codexDir
   $codexHooksFile = Join-Path $codexDir "hooks.json"
 

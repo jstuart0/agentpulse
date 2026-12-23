@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { codexHomeIgnored } from "../shared/codex-home.js";
 import { DELIVERY_ID_HEADER, REPLAY_HEADER } from "../shared/hook-headers.js";
 import type { ControlAction, LaunchRequest, ManagedSession } from "../shared/types.js";
 import {
@@ -41,7 +42,7 @@ import { createClaimLoops } from "./services/claim-loops.js";
 import { createClaudeForkRecord } from "./services/claude-fork-record.js";
 import { createClaudeTakeover } from "./services/claude-takeover.js";
 import { executeCleanupWorkArea } from "./services/cleanup-workarea.js";
-import { isCodexObserverEnabled, startCodexObserver } from "./services/codex-observer.js";
+import { observerOptionsFromEnv, startCodexObserver } from "./services/codex-observer.js";
 import {
 	createRulesWatch,
 	resolveAccountHome,
@@ -238,10 +239,20 @@ async function main() {
 	const threadRecord = createManagedThreadRecord({
 		path: join(home, ".agentpulse", "managed-threads.json"),
 	});
-	if (isCodexObserverEnabled(process.env)) {
+	const observer = observerOptionsFromEnv(process.env, home);
+	if (observer.badValue !== undefined) {
+		console.warn(
+			`[codex-observer] AGENTPULSE_CODEX_OBSERVER="${observer.badValue}" is not recognised; the observer is off. Use full, structural or off.`,
+		);
+	}
+	if (codexHomeIgnored(process.env)) {
+		console.warn("[codex-observer] CODEX_HOME is not an absolute path; using ~/.codex");
+	}
+	if (observer.mode !== "off") {
 		void startCodexObserver({
 			serverUrl: config.serverUrl,
 			apiKey: config.apiKey ?? null,
+			observer,
 			rules,
 			hostName: config.hostName,
 			isHeld: (id) => isObserverHeld(resumingSessions, hasManagedCodexRuntime, id),
@@ -249,7 +260,7 @@ async function main() {
 			console.error("[codex-observer] failed to start:", error);
 		});
 	} else {
-		console.log("[codex-observer] disabled via AGENTPULSE_CODEX_OBSERVER=off");
+		console.log("[codex-observer] disabled via AGENTPULSE_CODEX_OBSERVER");
 	}
 
 	// One tripwire serves every place a rejected credential can show up (the heartbeat, the report gate, the

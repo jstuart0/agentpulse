@@ -762,7 +762,14 @@ ap_require_curl_755
 
 # D12 (r6, Phase 0 fact 5): Codex 0.145 loads hooks only from
 # \$CODEX_HOME/hooks.json — a project-level .codex/hooks.json is never read.
-CODEX_DIR="\${CODEX_HOME:-\$HOME/.codex}"
+# D16: CODEX_HOME counts only when it is an absolute path.
+case "\${CODEX_HOME:-}" in
+  /*) CODEX_DIR="\$CODEX_HOME" ;;
+  *)
+    CODEX_DIR="\$HOME/.codex"
+    if [ -n "\${CODEX_HOME:-}" ]; then echo "CODEX_HOME is not an absolute path; using ~/.codex" >&2; fi
+    ;;
+esac
 mkdir -p "\$CODEX_DIR"
 
 if [[ -n "\$API_KEY" ]]; then
