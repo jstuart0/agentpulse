@@ -1,9 +1,15 @@
 /** AGEN-69 phase 8b: the web bundle budget check, and its self-test with a shrunk threshold. */
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BUDGETS, HEADROOM, checkBudget } from "./check-web-bundle-budget.js";
+import {
+	BUDGETS,
+	DIALOG_MARKERS,
+	HEADROOM,
+	checkBudget,
+	dialogLeaks,
+} from "./check-web-bundle-budget.js";
 
 describe("checkBudget", () => {
 	const budgets = [
@@ -37,6 +43,8 @@ describe("checkBudget", () => {
 			"index",
 			"SetupPage",
 			"OpenCodePluginFiles",
+			"NewSessionDialog",
+			"FirstRunLaunchOffer",
 		]);
 		for (const b of BUDGETS) expect(b.maxGzip).toBeGreaterThan(0);
 	});
@@ -134,5 +142,23 @@ describe("T-6 main(), run as a script against a fixture build", () => {
 			expect(b.maxGzip, b.chunk).toBeGreaterThanOrEqual(b.measured);
 			expect(b.maxGzip, b.chunk).toBeLessThanOrEqual(Math.ceil(b.measured * (1 + HEADROOM)));
 		}
+	});
+});
+
+describe("the New session dialog stays lazy (AGEN-162)", () => {
+	const marker = DIALOG_MARKERS[0] as string;
+
+	test("a marker in the entry or dashboard chunk is a leak; the dialog's own chunk is not", () => {
+		expect(dialogLeaks({ index: `x ${marker} y`, DashboardPage: "ok" })).toEqual(["index"]);
+		expect(dialogLeaks({ index: "ok", DashboardPage: marker })).toEqual(["DashboardPage"]);
+		expect(dialogLeaks({ index: "ok", DashboardPage: "ok", NewSessionDialog: marker })).toEqual([]);
+	});
+
+	test("the real marker is a sentence the dialog renders", () => {
+		const dialog = readFileSync(
+			join(import.meta.dir, "..", "src", "web", "components", "NewSessionDialog.tsx"),
+			"utf8",
+		);
+		expect(dialog).toContain(marker);
 	});
 });

@@ -8,6 +8,9 @@ import {
 	SANDBOX_MODES,
 	type SandboxMode,
 	type SessionTemplateInput,
+	type SupervisorRecord,
+	type TemplateHostCompatibility,
+	type TemplatePreview,
 } from "../../../shared/types.js";
 
 export type AgentFilter = "all" | AgentType;
@@ -130,3 +133,28 @@ export function formatLaunchTime(value: string | null | undefined) {
 // and are surfaced via TemplatePreview.hostCompatibility. Do not
 // reintroduce rule computation on the browser — render preview results
 // only.
+
+/**
+ * Each supervisor with the server's verdict for it: the preview's own row (its `ok`, `errors` and `warnings`
+ * unchanged), or a "Preview unavailable" row for a host the preview didn't name. No rule is computed here.
+ */
+export function joinHostCompatibility(
+	supervisors: readonly SupervisorRecord[],
+	preview: Pick<TemplatePreview, "hostCompatibility"> | null,
+): Array<{ supervisor: SupervisorRecord; compatibility: TemplateHostCompatibility }> {
+	const byId = new Map((preview?.hostCompatibility ?? []).map((row) => [row.supervisorId, row]));
+	return supervisors.map((supervisor) => ({
+		supervisor,
+		compatibility: byId.get(supervisor.id) ?? {
+			supervisorId: supervisor.id,
+			hostName: supervisor.hostName,
+			status: supervisor.status,
+			platform: supervisor.platform,
+			arch: supervisor.arch,
+			ok: false,
+			errors: ["Preview unavailable for this host."],
+			warnings: [],
+			executablePath: null,
+		},
+	}));
+}

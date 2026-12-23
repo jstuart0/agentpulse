@@ -123,3 +123,48 @@ describe("POST /launches: server-only metadata", () => {
 		).toBe("claude_stream");
 	});
 });
+
+describe("POST /launches: prelaunchActions shapes", () => {
+	beforeEach(async () => {
+		await setStoredMode("solo");
+		await seedHost();
+	});
+
+	async function postSpec(prelaunchActions: unknown, spec: Record<string, unknown> = {}) {
+		const user = await seedLocalUser("rm-pre");
+		const headers = new Headers(await cookieHeadersFor(user.id));
+		headers.set("Content-Type", "application/json");
+		const base = JSON.parse(payload({}));
+		const launchSpec = { ...base.launchSpec, ...spec };
+		if (prelaunchActions !== undefined) launchSpec.prelaunchActions = prelaunchActions;
+		return app.request("/api/v1/launches", {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ ...base, launchSpec }),
+		});
+	}
+
+	test("a present value that isn't an empty array is refused and writes nothing", async () => {
+		const shapes: unknown[] = [
+			{ "0": { kind: "clone_repo", repoUrl: "x" } },
+			"clone",
+			{ length: 0 },
+			[{ kind: "scaffold_workspace" }],
+			0,
+			false,
+		];
+		for (const shape of shapes) {
+			const res = await postSpec(shape);
+			expect(res.status).toBe(400);
+		}
+		expect(await getDb().select().from(launchRequests)).toHaveLength(0);
+	});
+
+	test("null, an empty array and an absent field are accepted", async () => {
+		expect((await postSpec(null)).status).toBe(201);
+		await getDb().delete(launchRequests);
+		expect((await postSpec([])).status).toBe(201);
+		await getDb().delete(launchRequests);
+		expect((await postSpec(undefined)).status).toBe(201);
+	});
+});

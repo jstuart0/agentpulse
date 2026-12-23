@@ -234,7 +234,10 @@ export async function settleClaudeTakeover(
 	}
 
 	const roots = readTrustedRoots(host.trustedRoots);
-	if (!isWithinTrustedRoot(proved, roots) || !insideOrEqual(candidate, proved)) {
+	if (
+		!isWithinTrustedRoot(proved, roots, host.platform ?? "") ||
+		!insideOrEqual(candidate, proved)
+	) {
 		return { ok: false, kind: "cwd_mismatch" };
 	}
 

@@ -1,4 +1,3 @@
-import { relative, resolve } from "node:path";
 import { AGENT_METADATA, LAUNCHABLE_AGENT_TYPES } from "../../shared/constants.js";
 import { privilegeCliArgs } from "../../shared/launch-privileges.js";
 import type {
@@ -10,6 +9,13 @@ import type {
 	SupervisorRecord,
 	TemplateHostCompatibility,
 } from "../../shared/types.js";
+import {
+	differsFromRootOnlyByCase,
+	hostPathFamily,
+	isFullHostPath,
+	isWithinRoots,
+	notFullPathMessage,
+} from "./host-paths.js";
 
 /** The supervisor feature that says it applies approvalPolicy / sandboxMode. */
 export const ENFORCES_LAUNCH_PRIVILEGES = "enforces_launch_privileges";
@@ -21,20 +27,12 @@ export const PROVIDER_COMMAND: Record<LaunchableAgentType, string> = {
 	codex_cli: "codex",
 };
 
-export function isWithinTrustedRoot(cwd: string, roots: string[]) {
-	// `resolve` folds `..` away lexically, but the operating system follows a symlink first.
-	if (cwd.split(/[\\/]/).includes("..")) return false;
-	const resolvedCwd = resolve(cwd);
-	for (const root of roots.map((value) => resolve(value))) {
-		const rel = relative(root, resolvedCwd);
-		if (
-			!rel ||
-			(!rel.startsWith("..") && !rel.includes(`..${process.platform === "win32" ? "\\" : "/"}`))
-		) {
-			return true;
-		}
-	}
-	return false;
+export const OUTSIDE_TRUSTED_ROOTS = "Working directory is outside the supervisor's trusted roots.";
+export const MATCH_CAPITALISATION = "Match the trusted folder's capitalisation exactly.";
+
+/** Is `cwd` under one of `roots`, judged by the rules of the machine they're on. The platform is never defaulted to this server's own. */
+export function isWithinTrustedRoot(cwd: string, roots: string[], platform: string) {
+	return isWithinRoots(platform, cwd, roots);
 }
 
 export function validateAgainstSupervisor(
@@ -90,8 +88,17 @@ export function validateAgainstSupervisor(
 			`${supervisor.hostName} is running an older supervisor that doesn't apply approval policy or sandbox mode, so this launch would run without them. Update the supervisor on that host, or clear both settings.`,
 		);
 	}
-	if (!isWithinTrustedRoot(template.cwd, supervisor.trustedRoots)) {
-		errors.push("Working directory is outside the supervisor's trusted roots.");
+	const pathFamily = hostPathFamily(supervisor.platform);
+	if (typeof pathFamily === "object") {
+		errors.push(pathFamily.refused);
+	} else if (!isFullHostPath(pathFamily, template.cwd)) {
+		errors.push(notFullPathMessage(pathFamily, supervisor.hostName, template.cwd));
+	} else if (!isWithinTrustedRoot(template.cwd, supervisor.trustedRoots, supervisor.platform)) {
+		errors.push(
+			differsFromRootOnlyByCase(supervisor.platform, template.cwd, supervisor.trustedRoots)
+				? `${OUTSIDE_TRUSTED_ROOTS} ${MATCH_CAPITALISATION}`
+				: OUTSIDE_TRUSTED_ROOTS,
+		);
 	}
 	if (!template.model) {
 		warnings.push("No explicit model selected. The provider default will be used.");

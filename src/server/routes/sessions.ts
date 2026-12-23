@@ -36,6 +36,8 @@ import {
 	getRequestMode,
 	isHumanCaller,
 	refuseBadOrigin,
+	refuseUnsafeBodylessMutation,
+	refuseUnsafeJsonMutation,
 	requireBrowserOriginGate,
 	requireOperatorScope,
 } from "../auth/route-scope-policy.js";
@@ -952,6 +954,8 @@ function hostRefusalResponse(c: Context, error: unknown) {
 }
 
 sessionsRouter.post("/sessions/:sessionId/stop", async (c: Context) => {
+	const unsafe = refuseUnsafeBodylessMutation(c);
+	if (unsafe) return unsafe;
 	const refusal = await refuseUnlessMayChange(c, c.req.param("sessionId") ?? "");
 	if (refusal) return refusal;
 	try {
@@ -1016,28 +1020,8 @@ sessionsRouter.post("/sessions/:sessionId/interrupt", async (c: Context) => {
 	}
 });
 
-/**
- * A prompt types into a running agent, so the request has to be the dashboard's own or a script's: a
- * foreign Origin is refused, with authentication off the Host must be a loopback address, an IP address or an allowlisted
- * name, which the app-level gate (AGEN-92) also enforces first (a page reached by DNS rebinding has Origin equal to Host; a browser always sends a Host, so only a
- * request without one, which no page can make, is let through), and the body must be declared JSON
- * (a form post or `text/plain` from another page can't be). A client with a key and no Origin passes.
- */
-function refuseUnsafePromptRequest(c: Context): Response | null {
-	const foreign = refuseBadOrigin(c);
-	if (foreign) return foreign;
-	const host = c.req.header("Host");
-	if (config.disableAuth && host !== undefined && !isTrustedHostWhenAuthOff(host)) {
-		return c.json({ error: "bad_origin" }, 403);
-	}
-	if (!isJsonContentType(c.req.header("Content-Type"))) {
-		return c.json({ error: "unsupported_media_type" }, 415);
-	}
-	return null;
-}
-
 sessionsRouter.post("/sessions/:sessionId/prompt", async (c: Context) => {
-	const unsafe = refuseUnsafePromptRequest(c);
+	const unsafe = refuseUnsafeJsonMutation(c);
 	if (unsafe) return unsafe;
 	const refusal = await refuseUnlessMayChange(c, c.req.param("sessionId") ?? "");
 	if (refusal) return refusal;
@@ -1141,6 +1125,8 @@ sessionsRouter.post(
 );
 
 sessionsRouter.post("/sessions/:sessionId/retry", async (c: Context) => {
+	const unsafe = refuseUnsafeBodylessMutation(c);
+	if (unsafe) return unsafe;
 	// A retry clones the session's launch (its env, prompt and host), so it is the owner's or an admin's.
 	const refusal = await refuseUnlessMayChange(c, c.req.param("sessionId") ?? "");
 	if (refusal) return refusal;

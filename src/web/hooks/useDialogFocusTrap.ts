@@ -1,5 +1,5 @@
 import { type RefObject, useEffect, useState } from "react";
-import { initialFocusTarget, returnFocusTarget, tabAction } from "../lib/dialog-focus.js";
+import { initialFocusTarget, returnFocusTarget, tabAction, tabEnds } from "../lib/dialog-focus.js";
 
 const FOCUSABLE =
 	"a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
@@ -85,17 +85,24 @@ export function useDialogFocusTrap(
 			if (e.key !== "Tab" || !panel) return;
 			const focusable = visibleFocusables(panel);
 			const active = document.activeElement;
+			const infos = focusable.map((el) => ({
+				el,
+				type: el instanceof HTMLInputElement ? el.type : null,
+				name: el instanceof HTMLInputElement ? el.name : null,
+				checked: el instanceof HTMLInputElement ? el.checked : false,
+			}));
+			const ends = tabEnds(infos, infos.find((info) => info.el === active) ?? null);
 			const action = tabAction({
 				focusableCount: focusable.length,
 				activeInside: panel.contains(active),
 				shift: e.shiftKey,
-				onFirst: active === focusable[0],
-				onLast: active === focusable[focusable.length - 1],
+				onFirst: ends.onFirst,
+				onLast: ends.onLast,
 			});
 			if (action === "native") return;
 			e.preventDefault();
-			if (action === "first") focusable[0]?.focus();
-			else if (action === "last") focusable[focusable.length - 1]?.focus();
+			if (action === "first") ends.first?.el.focus();
+			else if (action === "last") ends.last?.el.focus();
 			else focusProgrammatically(panel);
 		}
 		document.addEventListener("keydown", onKeyDown);
