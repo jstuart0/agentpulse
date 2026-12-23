@@ -153,6 +153,21 @@ type Fetcher = { request(path: string, init?: RequestInit): Response | Promise<R
  * The status each (route, caller) answers with. The forwardauth secret and the
  * DISABLE_AUTH switch are set for the duration and restored afterwards.
  */
+/** Routes that refuse a cookie request not marked as the page's own (the other routes are judged by their bodies or an origin gate the sweep records as it stood). */
+const OWN_PAGE_ROUTES: ReadonlySet<string> = new Set([
+	"POST /sessions/:sessionId/stop",
+	"POST /sessions/:sessionId/retry",
+	"DELETE /templates/:id",
+	"POST /templates/:id/duplicate",
+]);
+
+/** The probe stands in for the dashboard's own page, so a cookie or SSO request says it is same-origin. */
+function sameOrigin(headers: Headers): Headers {
+	const copy = new Headers(headers);
+	copy.set("Sec-Fetch-Site", "same-origin");
+	return copy;
+}
+
 export async function probeStatuses(
 	app: Fetcher,
 	routes: readonly string[],
@@ -180,7 +195,9 @@ export async function probeStatuses(
 					headers:
 						caller === "authDisabled"
 							? new Headers({ "Content-Type": "application/json" })
-							: await headersFor(caller, ids),
+							: OWN_PAGE_ROUTES.has(entry)
+								? sameOrigin(await headersFor(caller, ids))
+								: await headersFor(caller, ids),
 					body: hasBody ? "{}" : undefined,
 				});
 				statuses[caller] = res.status;

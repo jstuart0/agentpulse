@@ -844,7 +844,9 @@ describe("Row 34 — manageKey/forwardauth/DISABLE_AUTH regression sweep vs capt
 			const method = key.slice(0, spaceIdx);
 			const path = key.slice(spaceIdx + 1);
 			for (const mount of MOUNTS) {
-				const res = await app.request(`${mount}${path}`, { method, headers: forwardauthHeaders() });
+				const headers = forwardauthHeaders();
+				headers.set("Sec-Fetch-Site", "same-origin");
+				const res = await app.request(`${mount}${path}`, { method, headers });
 				expect(res.status).toBe(expectedStatus);
 			}
 		}
