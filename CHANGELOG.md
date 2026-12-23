@@ -7,6 +7,19 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- `POST /api/v1/launches` and `POST /api/v1/templates/preview` now require a JSON body: a script that posts without `Content-Type: application/json` gets `415`. The dashboard and the MCP package already send JSON.
+
+### Added
+
+- **New session dialog.** Start a Claude Code or Codex session from the dashboard, or from the first-run screen once a host is connected. Pick the agent, the host, the directory and an optional first prompt; the name, launch mode and privileges are under Advanced. It uses the Templates page's server preview. Approvals are on by default (headless Claude is a restricted run, where anything your Claude or project settings don't allow is refused; Codex asks before commands and keeps edits inside the directory), and what will run is shown before you press Start. Pressing Start twice, or again after a lost answer, starts one session. Idea from the ChenLiangzai97 fork. (AGEN-162)
+
+### Changed
+
+- `POST /api/v1/launches` and `POST /api/v1/templates/preview` refuse a foreign Origin (`403 bad_origin`) and a body not sent as `application/json` (`415 unsupported_media_type`); a browser request marked cross-site by `Sec-Fetch-Site` is refused too. They refuse a `launchSpec.prelaunchActions` that is present and not an empty list (`null` counts as absent). A Windows host's `C:\…` directory is now kept as written and judged by Windows path rules. A directory that isn't a full path on the target host is refused ("Use a full path"); on Windows that means a drive path (`C:\…`) or a `\\server\share` path. A host reporting `cygwin` or an unknown platform is refused for launches and takeovers. Taking over a Codex session on a Windows host now judges its directory by Windows rules.
+- Global keyboard shortcuts (`/`, Cmd+K) no longer fire while a dialog is open, and Tab wraps correctly around radio groups inside dialogs.
+
 ## [0.13.0] — 2026-12-19
 
 ### Upgrade notes
