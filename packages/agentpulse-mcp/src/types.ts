@@ -282,6 +282,41 @@ export interface Session {
 		name: string | null;
 		state: "available" | "archived" | "deleted";
 	};
+	/** Token usage and an estimated cost (AGEN-164): a brief on list rows, the summary on the detail. Absent when none, unreadable, or from an older server. */
+	usage?: SessionUsageBrief | SessionUsageSummary;
+}
+
+/** Usage on a list or card row. `estCostUsd` is null when no row could be priced. */
+export interface SessionUsageBrief {
+	totalTokens: number;
+	estCostUsd: number | null;
+	costLowerBound: boolean;
+}
+
+/** Usage on the session detail. `unpricedTokens` is the billable tokens of rows with no price. */
+export interface SessionUsageSummary extends SessionUsageBrief {
+	inputTokens: number;
+	cacheReadTokens: number;
+	cacheWriteTokens: number;
+	outputTokens: number;
+	unpricedTokens: number;
+	models: string[];
+	updatedAt: string;
+	contextTokens?: number;
+	contextWindow?: number;
+}
+
+/** One Codex rate-limit window. `resetsAt` is ISO or null. */
+export interface SupervisorRateLimitWindow {
+	windowMinutes: number;
+	usedPercent: number;
+	resetsAt: string | null;
+}
+
+/** A host's Codex 5-hour and weekly windows as it last reported them. */
+export interface SupervisorRateLimits {
+	observedAt: string;
+	windows: SupervisorRateLimitWindow[];
 }
 
 export interface SessionEvent {
@@ -552,6 +587,8 @@ export interface SupervisorRecord {
 	excludeRulesState?: "invalid" | null;
 	/** What the host last said about its offline outbox; absent when it holds nothing to show (or an older supervisor). */
 	outbox?: SupervisorOutboxState;
+	/** The host's Codex rate-limit windows as it last reported them; absent when none known (AGEN-164). */
+	codexRateLimits?: SupervisorRateLimits;
 	enrollmentState?: "pending" | "active" | "revoked";
 	createdAt: string;
 	updatedAt: string;

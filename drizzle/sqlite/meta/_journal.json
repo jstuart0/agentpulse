@@ -162,6 +162,13 @@
 			"when": 1794120565862,
 			"tag": "0022_fork_tool_calls",
 			"breakpoints": true
+		},
+		{
+			"idx": 23,
+			"version": "6",
+			"when": 1798041300383,
+			"tag": "0023_session_usage",
+			"breakpoints": true
 		}
 	]
 }

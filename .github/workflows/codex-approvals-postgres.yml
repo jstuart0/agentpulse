@@ -59,6 +59,10 @@ on:
       - "src/server/services/fork-tool-detail*"
       - "src/server/routes/fork-tool-calls*"
       - "src/server/services/retention-service.ts"
+      # AGEN-164: usage and cost
+      - "src/server/services/session-usage*"
+      - "src/server/routes/ingest.ts"
+      - "src/server/routes/ingest-usage*"
       - ".github/workflows/codex-approvals-postgres.yml"
 
 concurrency:
@@ -134,6 +138,10 @@ jobs:
           src/server/routes/fork-tool-calls.test.ts
           src/server/routes/fork-tool-calls-leak.test.ts
           src/server/services/retention-service.test.ts
+          src/server/services/session-usage.test.ts
+          src/server/services/session-usage-concurrency.test.ts
+          src/server/routes/ingest-usage.test.ts
+          src/server/db/session-usage-migration.test.ts
           src/server/services/codex-approvals-sweep-hold.test.ts
           src/server/services/codex-approvals-plans.test.ts
 

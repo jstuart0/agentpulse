@@ -740,6 +740,23 @@ export async function judgeForeignKeyWrite(
 }
 
 /**
+ * May this key write usage counters for this session (AGEN-164, Decision 21)? The hook rule
+ * (`judgeForeignKeyWrite`) accepting **without binding a key**, plus, in team mode, an owned session needs the
+ * owner's key or the session's own recorded key (a null key never matches a null recorded key). Solo accepts
+ * every key. Equivalent to that composition but never reads the host or the service-key lists: the cheap
+ * accepts cost no statement, and only a foreign-looking key reads the mode.
+ */
+export async function judgeUsageWrite(
+	session: HookTargetSession,
+	posting: WriteAttribution,
+): Promise<"accept" | "drop"> {
+	if (session.ownerUserId === null) return "accept";
+	if (posting.ownerUserId !== null && posting.ownerUserId === session.ownerUserId) return "accept";
+	if (posting.ingestKeyId !== null && posting.ingestKeyId === session.ingestKeyId) return "accept";
+	return (await getMode()) === "team" ? "drop" : "accept";
+}
+
+/**
  * May this poster's first event create the session for a pending launch (and
  * be recorded as its ingest key)? Team mode: the requester's keys, the keys of
  * the owner of the launch's target host, and service keys. A write with no key

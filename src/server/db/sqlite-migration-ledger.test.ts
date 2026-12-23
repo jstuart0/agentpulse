@@ -123,9 +123,9 @@ describe("sqlite migration ledger: the legacy-built database, changed", () => {
 			forced: "gap",
 		},
 		{
-			name: "the last entry's table dropped (0022)",
-			sql: "DROP TABLE fork_tool_calls",
-			through: "0021_control_actions_session_index",
+			name: "the last entry's table dropped (0023)",
+			sql: "DROP TABLE session_usage_runs; DROP TABLE session_usage; DROP INDEX idx_managed_sessions_provider_thread_id; ALTER TABLE supervisors DROP COLUMN codex_rate_limits",
+			through: "0022_fork_tool_calls",
 			forced: "none",
 		},
 		{
@@ -167,7 +167,7 @@ describe("sqlite migration ledger: the legacy-built database, changed", () => {
 		{
 			name: "the FTS table dropped (not a migration's object)",
 			sql: "DROP TABLE search_events_fts",
-			through: "0022_fork_tool_calls",
+			through: "0023_session_usage",
 			forced: "none",
 		},
 		{

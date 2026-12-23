@@ -894,6 +894,7 @@ is applied to exactly these 6 paths:
 **Explicitly excluded** from rate limiting:
 - `/api/v1/hooks` — in-process per-key limiter (P7); always-200 contract
 - `/api/v1/hooks/status` — same
+- `/api/v1/hooks/usage` — per-key and per-session in-process limiters (429 with `Retry-After`)
 
 **Also without an edge rate limit**: `/api/v1/auth/change-password` and
 `/app-api/v1/auth/change-password`, exempt from forwardauth for the reason
@@ -1062,7 +1063,7 @@ configuration, middleware ordering rationale, and secret rotation procedure.
 
 **Public routes that bypass forwardauth**: the IngressRoute defines unprotected rules for paths that
 must be reachable without an SSO session: `/api/v1/health`, `/api/v1/ready`, `/api/v1/hooks`,
-`/api/v1/hooks/status`, `/assets/*`, `/api/v1/auth/{me,login,logout,signup}`, Telegram webhook,
+`/api/v1/hooks/status`, `/api/v1/hooks/usage`, `/assets/*`, `/api/v1/auth/{me,login,logout,signup}`, Telegram webhook,
 setup scripts, and `/api/v1/supervisors/*`. The supervisor surface bypasses SSO because
 supervisor agents run on remote machines and cannot hold an SSO session — per-endpoint
 `requireSupervisorAuth()` is the auth boundary there.

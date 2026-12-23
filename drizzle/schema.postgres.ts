@@ -17,6 +17,10 @@ export { eventsPg as events } from "../src/server/db/schema/core/events";
 export { managedDeliveryReceiptsPg as managedDeliveryReceipts } from "../src/server/db/schema/core/managed-delivery-receipts";
 export { forkToolCallsPg as forkToolCalls } from "../src/server/db/schema/core/fork-tool-calls";
 export {
+	sessionUsagePg as sessionUsage,
+	sessionUsageRunsPg as sessionUsageRuns,
+} from "../src/server/db/schema/core/session-usage";
+export {
 	codexApprovalsPg as codexApprovals,
 	codexApprovalAuditPg as codexApprovalAudit,
 } from "../src/server/db/schema/core/codex-approvals";

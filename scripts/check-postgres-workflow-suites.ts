@@ -31,6 +31,11 @@ export const EXPECTED_SUITES: readonly string[] = [
 	"src/server/routes/fork-tool-calls-leak.test.ts",
 	"src/server/services/retention-service.test.ts",
 	"src/server/db/fork-tool-calls-migration.test.ts",
+	// AGEN-164: the usage writer, its races, the ingest route and the migration.
+	"src/server/services/session-usage.test.ts",
+	"src/server/services/session-usage-concurrency.test.ts",
+	"src/server/routes/ingest-usage.test.ts",
+	"src/server/db/session-usage-migration.test.ts",
 	// AGEN-121: an MCP tool call's report, card and answer end to end.
 	"src/server/services/claude-mcp-approval-e2e.test.ts",
 	// AGEN-120

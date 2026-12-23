@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { Context, Next } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { SESSION_USAGE_SERVER_FEATURE } from "../../shared/agent-usage.js";
 import { cleanHostText } from "../../shared/clean-host-text.js";
 import {
 	CLAUDE_APPROVALS_SERVER_FEATURE,
@@ -263,6 +264,7 @@ const SERVER_FEATURES = [
 	CODEX_APPROVALS_SERVER_FEATURE,
 	CLAUDE_APPROVALS_SERVER_FEATURE,
 	CLAUDE_TURN_CONTROL,
+	SESSION_USAGE_SERVER_FEATURE,
 ] as const;
 
 /**

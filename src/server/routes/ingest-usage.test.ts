@@ -1,0 +1,179 @@
+/** POST /api/v1/hooks/usage: auth, limits, attribution (Decision 21), the quiet refusals and statement budgets. */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import "../db/__test_db.js";
+import { resetIdentityState } from "../test-utils/identity-reset.js";
+import {
+	bearerHeaders,
+	clearInstanceSettings,
+	seedKey,
+	seedLocalUser,
+	setStoredMode,
+} from "../test-utils/team-fixtures.js";
+
+const { initializeDatabase, getDb } = await import("../db/client.js");
+const { sessions, sessionUsage, managedSessions } = await import("../db/schema/index.js");
+const { app } = await import("../app.js");
+const { config } = await import("../config.js");
+const { _resetUsageLimitersForTest } = await import("./ingest.js");
+const { getIngestUsageCounters, resetUsageCountersForTest } = await import(
+	"../services/session-usage-counters.js"
+);
+const { countDbCalls } = await import("../test-utils/db-call-counter.js");
+
+afterAll(async () => {
+	(await import("../routes/health.js"))._resetDbReadyForTest(false);
+});
+beforeAll(async () => {
+	await initializeDatabase();
+	(await import("../routes/health.js")).markDbReady();
+});
+async function reset() {
+	await resetIdentityState();
+	await clearInstanceSettings();
+	await getDb().delete(sessionUsage);
+	await getDb().delete(managedSessions);
+	await getDb().delete(sessions);
+	_resetUsageLimitersForTest();
+	resetUsageCountersForTest();
+}
+beforeEach(reset);
+afterEach(reset);
+
+const ENTRY = { model: "gpt-5.5", runKey: "thread", input: 1000, cachedInput: 400, output: 200 };
+const usageBody = (sessionId: string, over: Record<string, unknown> = {}) => ({
+	session_id: sessionId,
+	usage: {
+		v: 1,
+		agent: "codex_cli",
+		accounting: "openai",
+		merge: "cumulative",
+		models: [ENTRY],
+		...over,
+	},
+});
+function post(key: string, body: unknown, origin: string | null = "codex-observer") {
+	const h = bearerHeaders(key, { "Content-Type": "application/json" });
+	if (origin) h.set("X-AgentPulse-Origin", origin);
+	return app.request("/api/v1/hooks/usage", {
+		method: "POST",
+		headers: h,
+		body: typeof body === "string" ? body : JSON.stringify(body),
+	});
+}
+async function seedSession(id: string, over: Record<string, unknown> = {}) {
+	await getDb()
+		.insert(sessions)
+		.values({ sessionId: id, agentType: "codex_cli", cwd: "/w", ...over });
+}
+const rows = (id: string) =>
+	getDb().select().from(sessionUsage).where(eq(sessionUsage.sessionId, id));
+
+describe("auth and limits", () => {
+	test("no key is 401 and an ingest-less key is 403", async () => {
+		const res = await app.request("/api/v1/hooks/usage", { method: "POST", body: "{}" });
+		expect(res.status).toBe(401);
+		const k = await seedKey("usage-observe", ["observe"]);
+		expect((await post(k.key, usageBody("x"))).status).toBe(403);
+	});
+	test("a 16 KiB+ body is 413, and the per-session limit answers 429 with Retry-After", async () => {
+		const k = await seedKey("usage-ingest", ["ingest"]);
+		await seedSession("lim-1");
+		const big = await post(k.key, `{"pad":"${"x".repeat(17 * 1024)}"}`);
+		expect(big.status).toBe(413);
+		for (let i = 0; i < 6; i++) expect((await post(k.key, usageBody("lim-1"))).status).toBe(200);
+		const limited = await post(k.key, usageBody("lim-1"));
+		expect(limited.status).toBe(429);
+		expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
+		expect(getIngestUsageCounters().sessionRateLimited).toBe(1);
+	});
+});
+
+describe("answers", () => {
+	test("a recorded report is 200 recorded:1, and a smaller resend changes nothing", async () => {
+		const k = await seedKey("usage-ingest", ["ingest"]);
+		await seedSession("ok-1");
+		const res = await post(k.key, usageBody("ok-1"));
+		expect(await res.json()).toEqual({ ok: true, recorded: 1, retry: false });
+		const row = (await rows("ok-1"))[0];
+		expect([row?.inputTokens, row?.cacheReadTokens, row?.outputTokens, row?.source]).toEqual([
+			600,
+			400,
+			200,
+			"codex_observer",
+		]);
+		await post(k.key, usageBody("ok-1", { models: [{ ...ENTRY, input: 10, cachedInput: 0 }] }));
+		expect((await rows("ok-1"))[0]?.inputTokens).toBe(600);
+	});
+	test("an unknown session is retry:true; invalid bodies are quiet 200s", async () => {
+		const k = await seedKey("usage-ingest", ["ingest"]);
+		expect(await (await post(k.key, usageBody("nope"))).json()).toEqual({
+			ok: true,
+			recorded: 0,
+			retry: true,
+		});
+		expect(await (await post(k.key, "not json")).json()).toEqual({
+			ok: true,
+			recorded: 0,
+			retry: false,
+		});
+		expect(await (await post(k.key, { session_id: "x" })).json()).toMatchObject({ recorded: 0 });
+		expect(getIngestUsageCounters().invalidBody).toBe(2);
+	});
+	test("a fork, a managed session, a non-observer origin and a non-codex report store nothing", async () => {
+		const k = await seedKey("usage-ingest", ["ingest"]);
+		await seedSession("fork-1", { metadata: { forkedFromSessionId: "src" } });
+		await seedSession("man-1");
+		await getDb()
+			.insert(managedSessions)
+			.values({ sessionId: "man-1", launchRequestId: "l", supervisorId: "h" });
+		await seedSession("plain-1");
+		await post(k.key, usageBody("fork-1"));
+		await post(k.key, usageBody("man-1"));
+		await post(k.key, usageBody("plain-1"), null);
+		await post(k.key, usageBody("plain-1", { agent: "claude_code", accounting: "anthropic" }));
+		for (const id of ["fork-1", "man-1", "plain-1"]) expect(await rows(id)).toEqual([]);
+		const c = getIngestUsageCounters();
+		expect([c.fork, c.managed, c.agentNotAccepted]).toEqual([1, 1, 2]);
+	});
+});
+
+describe("team mode attribution", () => {
+	test("an owned session takes its owner's key and its recorded key, not a stranger's or an unrelated service key", async () => {
+		await setStoredMode("team");
+		const owner = await seedLocalUser("usage-owner");
+		const stranger = await seedLocalUser("usage-stranger");
+		const ownerKey = await seedKey("usage-owner-key", ["ingest"], owner.id);
+		const strangerKey = await seedKey("usage-stranger-key", ["ingest"], stranger.id);
+		const serviceKey = await seedKey("usage-service", ["ingest"]);
+		await seedSession("team-1", { ownerUserId: owner.id, ingestKeyId: null });
+		await post(strangerKey.key, usageBody("team-1"));
+		await post(serviceKey.key, usageBody("team-1"));
+		expect(await rows("team-1")).toEqual([]);
+		expect(getIngestUsageCounters().foreignKey).toBe(2);
+		await post(ownerKey.key, usageBody("team-1"));
+		expect((await rows("team-1")).length).toBe(1);
+		await seedSession("team-2", { ownerUserId: owner.id, ingestKeyId: serviceKey.id });
+		await post(serviceKey.key, usageBody("team-2"));
+		expect((await rows("team-2")).length).toBe(1);
+	});
+});
+
+describe("statement budget", () => {
+	test("a solo post from the session's own key stays within 5 statements beyond auth", async () => {
+		const k = await seedKey("usage-ingest", ["ingest"]);
+		await seedSession("bud-1");
+		const auth = await countDbCalls(async () => {
+			await app.request("/api/v1/hooks/usage", {
+				method: "POST",
+				headers: bearerHeaders(k.key),
+				body: "x",
+			});
+		});
+		_resetUsageLimitersForTest();
+		const n = await countDbCalls(async () => {
+			await post(k.key, usageBody("bud-1"));
+		});
+		expect(n - auth).toBeLessThanOrEqual(config.dialect === "postgres" ? 6 : 5);
+	});
+});

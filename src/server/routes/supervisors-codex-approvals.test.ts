@@ -142,6 +142,7 @@ describe("what register and heartbeat say", () => {
 			"codex_approvals",
 			"claude_approvals",
 			"claude_turn_control",
+			"session_usage",
 			// AGEN-123: offered while the secrets key is set (the test environment sets one).
 			"fork_tool_detail",
 		]);
@@ -153,6 +154,7 @@ describe("what register and heartbeat say", () => {
 			"codex_approvals",
 			"claude_approvals",
 			"claude_turn_control",
+			"session_usage",
 			// AGEN-123: offered while the secrets key is set (the test environment sets one).
 			"fork_tool_detail",
 		]);
@@ -170,6 +172,7 @@ describe("what register and heartbeat say", () => {
 			"codex_approvals",
 			"claude_approvals",
 			"claude_turn_control",
+			"session_usage",
 			// AGEN-123: offered while the secrets key is set (the test environment sets one).
 			"fork_tool_detail",
 		]);
@@ -194,6 +197,7 @@ describe("what register and heartbeat say", () => {
 			"codex_approvals",
 			"claude_approvals",
 			"claude_turn_control",
+			"session_usage",
 			// AGEN-123: offered while the secrets key is set (the test environment sets one).
 			"fork_tool_detail",
 		]);

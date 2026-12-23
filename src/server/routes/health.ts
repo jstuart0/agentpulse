@@ -11,6 +11,7 @@ import {
 import { getIngestRedactionCounters } from "../services/ingest-redaction.js";
 import { getRetentionStatus } from "../services/retention-service.js";
 import { getSearchIndexStatus } from "../services/search/search-index-status.js";
+import { getIngestUsageCounters } from "../services/session-usage-counters.js";
 import { getSignedEnvelope, getUpdateStatus } from "../services/update-check.js";
 import { computeChecksum } from "../util/checksum.js";
 import {
@@ -200,6 +201,7 @@ health.get("/health", async (c) => {
 		eventsDeduplicated: getEventsDeduplicatedCounts(),
 		legacyObserverDeliveries: getLegacyObserverDeliveries(),
 		ingestRedaction: getIngestRedactionCounters(),
+		ingestUsage: getIngestUsageCounters(),
 		retention: getRetentionStatus(),
 		searchIndexes: getSearchIndexStatus(),
 		instance: { dbFingerprint, dialect: config.dialect },

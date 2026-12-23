@@ -85,6 +85,7 @@ import {
 	apiKeys,
 	managedDeliveryReceipts,
 	pairingCodes,
+	sessionUsageRuns,
 	settings,
 } from "../db/schema/index.js";
 import { withTransaction } from "../db/with-transaction.js";
@@ -139,6 +140,8 @@ export interface RetentionRunResult {
 	summariesDeleted: number;
 	/** Managed-delivery receipts (AGEN-83) deleted by this pass. Pruned whether or not event retention is on. */
 	receiptsDeleted: number;
+	/** Session-usage receipts (AGEN-164) deleted by this pass. Pruned whether or not event retention is on. */
+	usageReceiptsDeleted: number;
 	/** Closed Codex approval rows (AGEN-87) deleted by this pass; 0 when skipped or disabled. Their audit is never touched. */
 	approvalsDeleted: number;
 	/** Fork tool-call detail (AGEN-123) deleted by this pass. Pruned whether or not event retention is on. */
@@ -431,6 +434,38 @@ export async function pruneExpiredReceipts(now: Date = new Date()): Promise<numb
 	return deleted;
 }
 
+/**
+ * Deletes session-usage receipts (AGEN-164) older than RECEIPT_RETENTION_MS: a receipt only has to outlive
+ * the longest a sender can hold a report (the 24 h outbox age plus margin). Batched like the delivery
+ * receipts, independent of the events retention setting; a replay after the prune is the only way a report
+ * counts twice, and it is bounded by that window.
+ */
+export async function pruneUsageReceipts(now: Date = new Date()): Promise<number> {
+	const cutoff = toDbTimestamp(new Date(now.getTime() - RECEIPT_RETENTION_MS));
+	const db = getDb();
+	let deleted = 0;
+	for (let i = 0; i < MAX_BATCHES_PER_PASS; i++) {
+		const rows: Array<{ sessionId: string; runKey: string }> = await db
+			.select({ sessionId: sessionUsageRuns.sessionId, runKey: sessionUsageRuns.runKey })
+			.from(sessionUsageRuns)
+			.where(lt(sessionUsageRuns.createdAt, cutoff))
+			.orderBy(asc(sessionUsageRuns.createdAt))
+			.limit(batchSize);
+		if (rows.length === 0) break;
+		for (const r of rows) {
+			await db
+				.delete(sessionUsageRuns)
+				.where(
+					and(eq(sessionUsageRuns.sessionId, r.sessionId), eq(sessionUsageRuns.runKey, r.runKey)),
+				);
+		}
+		deleted += rows.length;
+		if (rows.length < batchSize) break;
+		await new Promise((resolve) => setTimeout(resolve, 0));
+	}
+	return deleted;
+}
+
 /** How long an unredeemed pairing code is kept after it expired. */
 export const PAIRING_CODE_GRACE_MS = 24 * 60 * 60 * 1000;
 
@@ -484,6 +519,7 @@ export async function runRetentionPass(now: Date = new Date()): Promise<Retentio
 			rowsDeleted: 0,
 			summariesDeleted: 0,
 			receiptsDeleted: 0,
+			usageReceiptsDeleted: 0,
 			approvalsDeleted: 0,
 			forkToolCallsDeleted: 0,
 			batches: 0,
@@ -508,6 +544,10 @@ export async function runRetentionPass(now: Date = new Date()): Promise<Retentio
 			console.error("[retention] delivery receipt prune failed:", err);
 			return 0;
 		});
+		const usageReceiptsDeleted = await pruneUsageReceipts(now).catch((err) => {
+			console.error("[retention] usage receipt prune failed:", err);
+			return 0;
+		});
 		const days = await readRetentionDays();
 		// Also before the disabled return: detail is kept 7 days (sooner when event retention is shorter).
 		const forkToolCallsDeleted = await pruneForkToolCalls(now, days).catch((err) => {
@@ -522,6 +562,7 @@ export async function runRetentionPass(now: Date = new Date()): Promise<Retentio
 				rowsDeleted: 0,
 				summariesDeleted: 0,
 				receiptsDeleted,
+				usageReceiptsDeleted,
 				approvalsDeleted: 0,
 				forkToolCallsDeleted,
 				batches: 0,
@@ -581,6 +622,7 @@ export async function runRetentionPass(now: Date = new Date()): Promise<Retentio
 			rowsDeleted,
 			summariesDeleted,
 			receiptsDeleted,
+			usageReceiptsDeleted,
 			approvalsDeleted,
 			forkToolCallsDeleted,
 			batches,
