@@ -44,14 +44,17 @@ export async function rejudgeRunAuthority(
 	const mode = await getModeOn(tx);
 	let userId = run.requestedByUserId;
 	let role: "admin" | "member" | null = null;
-	if (userId === null && run.requestedByKeyId !== null) {
+	if (run.requestedByKeyId !== null) {
+		// A key that started the run must still be active, whoever it now speaks for: revoking it stops the run.
 		const [key] = await tx
 			.select({ active: apiKeys.isActive, owner: apiKeys.ownerUserId, scopes: apiKeys.scopes })
 			.from(apiKeys)
 			.where(eq(apiKeys.id, run.requestedByKeyId))
 			.limit(1);
 		if (!key || !key.active) return false;
-		if (key.owner) userId = key.owner;
+		if (userId !== null) {
+			// A person's own run: the key was only the way in.
+		} else if (key.owner) userId = key.owner;
 		else {
 			const manage = String(key.scopes).includes('"manage"') || String(key.scopes).includes('"*"');
 			if (mode === "solo") role = manage ? "admin" : "member";

@@ -38,7 +38,7 @@ import {
 	zoneForDate,
 } from "./day-window.js";
 import { analysisHasHeadroom } from "./executor.js";
-import { capDateOf } from "./runs-store.js";
+import { capDateFor } from "./runs-store.js";
 import { WorklogError, enqueueWorklogRun } from "./worklog.js";
 
 export const WORKLOG_TICK_MS = 15 * 60_000;
@@ -261,13 +261,13 @@ export async function runWorklogTick(options: TickOptions = {}): Promise<TickRes
 		return { skipped: "no_headroom", due: due.length, enqueued: 0 };
 
 	const usable = await usableUsers(due.flatMap((d) => (d.state.userId ? [d.state.userId] : [])));
-	const capDay = capDateOf(now);
 	let enqueued = 0;
 	for (const { state, date } of due.slice(0, MAX_DUE_PER_TICK)) {
 		const person = state.userId !== null;
 		// With auth on, the anonymous `local` log has no one to read it; with auth off, only it exists.
 		if (!person && !config.disableAuth) continue;
 		if (person && !usable.has(state.userId ?? "")) continue;
+		const capDay = await capDateFor(state.subject, now);
 		if (capBlocked.get(state.subject) === capDay) continue;
 		if (await slotHeld(state.subject)) continue;
 		try {

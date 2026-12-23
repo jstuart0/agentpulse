@@ -29,7 +29,11 @@ import {
 import { startTelegramPolling } from "./services/channels/telegram-poller.js";
 import { sweepApprovals } from "./services/codex-approvals.js";
 import { normalizeStoredMachineNamesSafely, stampMachine } from "./services/effective-machine.js";
-import { assertBootable, warnAboutRiskySubjectSourceAdmins } from "./services/instance-mode.js";
+import {
+	assertBootable,
+	voidSoloEraConsentAtBoot,
+	warnAboutRiskySubjectSourceAdmins,
+} from "./services/instance-mode.js";
 import { ensureBootstrapAdmin } from "./services/local-auth-bootstrap.js";
 import { reapExpiredSessions } from "./services/local-auth-service.js";
 import { sessionBus } from "./services/notifier.js";
@@ -189,6 +193,7 @@ await normalizeStoredMachineNamesSafely();
 // listening.
 try {
 	await assertBootable();
+	await voidSoloEraConsentAtBoot();
 } catch (err) {
 	console.error(`[boot] ${err instanceof Error ? err.message : String(err)}`);
 	process.exit(1);

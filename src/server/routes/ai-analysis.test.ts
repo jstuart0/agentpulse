@@ -208,6 +208,35 @@ describe("analysis routes", () => {
 		}
 	});
 
+	test("a run started with an owned key stops when that key is revoked over HTTP", async () => {
+		const t = await team();
+		const key = await seedKey("an-revoke", ["manage"], t.a.id);
+		const s = await seedConsented({
+			ownerUserId: t.a.id,
+			actor: { userId: t.a.id, label: "user", role: "member", mode: "team" },
+		});
+		const started = await post("/runs", bearerHeaders(key.key), {
+			sessionIds: [s.sessionId],
+			...window(),
+		});
+		expect(started.status).toBe(202);
+		const { id } = (await started.json()) as { id: string };
+		await worker.stopAnalysisWorker(50);
+		const row = await store.getRunRow(id);
+		if (!row) throw new Error("run missing");
+		expect(row.requestedByUserId).toBe(t.a.id);
+		expect(row.requestedByKeyId).toBe(key.id);
+		const { withTransaction } = await import("../db/with-transaction.js");
+		const { rejudgeRunAuthority } = await import("../services/ai/analysis/authority.js");
+		expect(await withTransaction((tx) => rejudgeRunAuthority(row, [s.sessionId], tx))).toBe(true);
+		const revoked = await app.request(`/api/v1/api-keys/${key.id}`, {
+			method: "DELETE",
+			headers: await browser(t.a.id),
+		});
+		expect(revoked.status).toBeLessThan(300);
+		expect(await withTransaction((tx) => rejudgeRunAuthority(row, [s.sessionId], tx))).toBe(false);
+	});
+
 	test("daily run limit", async () => {
 		const user = await seedLocalUser("an-daily");
 		const id = await seedConsentedSession();

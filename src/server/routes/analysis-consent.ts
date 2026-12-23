@@ -32,6 +32,10 @@ import {
 	grantConsent,
 	withdrawConsent,
 } from "../services/ai/analysis/consent.js";
+import {
+	consentRetryAfterSeconds,
+	tryConsumeAnalysisConsentWrite,
+} from "../services/analysis-request-limit.js";
 import { logAdminAction } from "../services/audit-log.js";
 import {
 	NotOwnerError,
@@ -125,6 +129,16 @@ analysisConsentRouter.put("/sessions/:sessionId/analysis-consent", limitBody, as
 	const actor = await getRequestActor(c);
 	const session = await sessionOwner(sessionId);
 	if (!session || !canReadSession(actor, session)) return c.json(SESSION_NOT_FOUND, 404);
+
+	// Before the admin lock: a runaway caller can't queue grants and withdrawals behind it.
+	const callerKey = actor.userId
+		? `user:${actor.userId}`
+		: `key:${authUserOf(c)?.keyId ?? "local"}`;
+	if (!tryConsumeAnalysisConsentWrite(callerKey)) {
+		const retryAfterSeconds = consentRetryAfterSeconds(callerKey);
+		c.header("Retry-After", String(retryAfterSeconds));
+		return c.json({ error: "rate_limited", retryAfterSeconds }, 429);
+	}
 
 	try {
 		if (!wanted) {

@@ -279,17 +279,25 @@ export async function enqueueWorklogRun(input: EnqueueInput): Promise<EnqueueRes
 	const timeTo = new Date(window.end).toISOString();
 	const range = await resolveWindowRange(new Date(window.start), new Date(window.end));
 	const mode = await getMode();
-	const candidates = range
-		? await listWorklogCandidates({
-				onlyOwnerUserId: mode === "team" ? input.userId : null,
-				startDb: toDbTimestamp(new Date(window.start)),
-				lo: range.lo,
-				hi: range.hi,
-				limit: WORKLOG_CANDIDATE_LIMIT,
-			})
-		: [];
+	// Team mode with no user id has no owner to filter by: it reads nothing (never everyone's sessions).
+	const candidates =
+		range && !(mode === "team" && input.userId === null)
+			? await listWorklogCandidates({
+					onlyOwnerUserId: mode === "team" ? input.userId : null,
+					startDb: toDbTimestamp(new Date(window.start)),
+					lo: range.lo,
+					hi: range.hi,
+					limit: WORKLOG_CANDIDATE_LIMIT,
+				})
+			: [];
 	if (candidates.length === 0) {
+		// A manual attempt is counted like any other: it takes the next manual key.
+		const manualKey =
+			input.trigger === "manual"
+				? `worklog:${input.subject}:${input.date}:manual:${(await countKeyed(input.subject, input.date, "manual")) + 1}`
+				: undefined;
 		await createNoSessionsRun({
+			...(manualKey ? { scheduleKey: manualKey } : {}),
 			subject: input.subject,
 			requestedByUserId: input.userId,
 			date: input.date,

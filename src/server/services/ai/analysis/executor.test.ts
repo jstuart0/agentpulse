@@ -386,3 +386,79 @@ describe("consent and authority", () => {
 		expect((await A.runRow(id))?.lastErrorCode).toBe("not_authorized");
 	});
 });
+
+describe("authority fixes (review batch)", () => {
+	test("a run whose own key was revoked stops, even though a person owns the key", async () => {
+		const owner = await T.seedLocalUser("revoke-own");
+		await T.setStoredMode("team");
+		const key = await T.seedKey("an-revoked", ["manage"], owner.id);
+		const s = await A.seedConsented({
+			ownerUserId: owner.id,
+			actor: { userId: owner.id, label: "user", role: "member", mode: "team" },
+		});
+		// Both ids set, as the route records a request made with an owned key.
+		const id = await A.queueRun([s.sessionId], { userId: owner.id, keyId: key.id });
+		await getDb()
+			.update((await import("../../../db/schema/index.js")).apiKeys)
+			.set({ isActive: false })
+			.where(eq((await import("../../../db/schema/index.js")).apiKeys.id, key.id));
+		await A.drain();
+		expect(calls()).toBe(0);
+		expect((await A.runRow(id))?.lastErrorCode).toBe("not_authorized");
+	});
+
+	test("an owner change between the consent check and dispatch stops the send", async () => {
+		const a = await T.seedLocalUser("race-a");
+		const b = await T.seedLocalUser("race-b");
+		await T.setStoredMode("team");
+		const s = await A.seedConsented({
+			ownerUserId: a.id,
+			actor: { userId: a.id, label: "user", role: "member", mode: "team" },
+		});
+		const id = await A.queueRun([s.sessionId], { userId: a.id });
+		const claimed = await store.claimNextRun(60);
+		expect(claimed?.row.id).toBe(id);
+		const token = claimed?.leaseToken ?? "";
+		// Consent is valid: the renewal goes through.
+		expect(await store.renewLeaseIfConsented(id, token, 60)).toBe("ok");
+		// The owner changes after every earlier check: the same call now refuses, and says why.
+		await getDb()
+			.update(sessions)
+			.set({ ownerUserId: b.id })
+			.where(eq(sessions.sessionId, s.sessionId));
+		expect(await store.renewLeaseIfConsented(id, token, 60)).toBe("consent_lost");
+		expect(await store.renewLeaseIfConsented(id, "not-the-token", 60)).toBe("lost");
+	});
+
+	test("a withdrawal aborts the call in flight without waiting for the provider", async () => {
+		const { id, seeded } = await oneRun();
+		const gate = stub.createGate();
+		script({ ...ok([`S1E${seeded[0]?.editId}`]), gate });
+		const done = A.drain();
+		await gate.arrived;
+		await consent.withdrawConsent(seeded[0]?.sessionId ?? "");
+		// The gate is never released: the run must end by itself.
+		await done;
+		const row = await A.runRow(id);
+		expect(row?.status).toBe("failed");
+		expect(row?.lastErrorCode).toBe("consent_withdrawn");
+		expect(row?.report).toBeNull();
+	});
+
+	test("an env-locked team boot removes a grant made in solo", async () => {
+		const s = await A.seedConsented();
+		expect((await consent.getConsentState(s.sessionId)).valid).toBe(true);
+		const { voidSoloEraConsentAtBoot } = await import("../../instance-mode.js");
+		expect(await voidSoloEraConsentAtBoot()).toBe(0); // solo: nothing to do
+		expect((await consent.getConsentState(s.sessionId)).valid).toBe(true);
+		const previous = process.env.AGENTPULSE_MODE;
+		process.env.AGENTPULSE_MODE = "team";
+		try {
+			expect(await voidSoloEraConsentAtBoot()).toBe(1);
+		} finally {
+			if (previous === undefined) delete process.env.AGENTPULSE_MODE;
+			else process.env.AGENTPULSE_MODE = previous;
+		}
+		expect((await consent.getConsentState(s.sessionId)).valid).toBe(false);
+	});
+});

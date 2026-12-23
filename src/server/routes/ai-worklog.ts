@@ -226,8 +226,8 @@ aiWorklogRouter.get("/ai/worklog/days", async (c) => {
 			.toISOString()
 			.slice(0, 10);
 	try {
-		const days = await listWorklogDays(target.subject, from, to);
 		await auditForeignRead(c, caller, target.subject, { list: true });
+		const days = await listWorklogDays(target.subject, from, to);
 		return c.json({ days });
 	} catch (error) {
 		return refuseWorklog(c, error);
@@ -244,8 +244,8 @@ aiWorklogRouter.get("/ai/worklog/days/:date", async (c) => {
 	const date = c.req.param("date");
 	if (!isDateString(date)) return refuse(c, { error: "invalid_date" });
 	try {
-		const view = await worklogDayView(target.subject, date, caller.viewer);
 		await auditForeignRead(c, caller, target.subject, { date });
+		const view = await worklogDayView(target.subject, date, caller.viewer);
 		return c.json(view);
 	} catch (error) {
 		return refuseWorklog(c, error);

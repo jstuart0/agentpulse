@@ -11,7 +11,7 @@
  *    matches no row.
  *  - `buildRunView` is the only producer of what a viewer sees: hidden or purged runs are tombstones.
  */
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type {
 	AnalysisCoverage,
 	AnalysisErrorCode,
@@ -31,12 +31,14 @@ import {
 	aiAnalysisQuota,
 	aiAnalysisRunSessions,
 	aiAnalysisRuns,
+	analysisWorklogZones,
 	sessions,
 } from "../../../db/schema/index.js";
 import { executeRows } from "../../../db/sql-helpers.js";
 import { withTransaction } from "../../../db/with-transaction.js";
 import { canReadSession } from "../../authorization.js";
 import { registerConsentWithdrawalHook, validConsentCondition } from "./consent.js";
+import { type ZoneRow, todayAndYesterday } from "./day-window.js";
 
 export const ANALYSIS_DAILY_RUN_LIMIT = 20;
 export const ANALYSIS_MAX_ATTEMPTS = 2;
@@ -56,6 +58,28 @@ export function subjectOf(who: { userId: string | null; keyId: string | null }):
 /** The cap-day of a run: the UTC date (until the work log's zone history exists, UTC for everyone). */
 export function capDateOf(now: Date): string {
 	return now.toISOString().slice(0, 10);
+}
+
+/**
+ * The cap-day of a run for a subject: the date "today" is in their work-log zone (the zone history decides, so a
+ * pending change is honoured), and the UTC date for a key or anyone who has never set a zone. Stored on the run and
+ * on the quota row, so a release finds the row it took the unit from.
+ */
+export async function capDateFor(
+	subject: string,
+	now: Date,
+	// biome-ignore lint/suspicious/noExplicitAny: a database or a transaction handle
+	db: any = getDb(),
+): Promise<string> {
+	if (subject.startsWith("key:")) return capDateOf(now);
+	const zones = (await db
+		.select({
+			effectiveFrom: analysisWorklogZones.effectiveFrom,
+			timezone: analysisWorklogZones.timezone,
+		})
+		.from(analysisWorklogZones)
+		.where(eq(analysisWorklogZones.subject, subject))) as ZoneRow[];
+	return todayAndYesterday(zones, now.getTime())?.today ?? capDateOf(now);
 }
 
 export interface RunViewer {
@@ -137,10 +161,10 @@ class CreateRefused extends Error {
 export async function createRun(input: CreateRunInput): Promise<CreateRunResult> {
 	const now = input.now ?? new Date();
 	const stamp = now.toISOString();
-	const capDate = capDateOf(now);
 	const id = crypto.randomUUID();
 	try {
 		await withTransaction(async (tx) => {
+			const capDate = await capDateFor(input.subject, now, tx);
 			const inserted = await tx
 				.insert(aiAnalysisRuns)
 				.values({
@@ -221,6 +245,8 @@ export interface NoSessionsRunInput {
 	timezone: string;
 	timeFrom: string;
 	timeTo: string;
+	/** A manual attempt names its own key, so it counts toward the date's attempt allowance. */
+	scheduleKey?: string;
 	now?: Date;
 }
 
@@ -252,7 +278,7 @@ export async function createNoSessionsRun(input: NoSessionsRunInput): Promise<bo
 			worklogDate: input.date,
 			worklogTimezone: input.timezone,
 			noSessions: true,
-			scheduleKey: `worklog:${input.subject}:${input.date}:none`,
+			scheduleKey: input.scheduleKey ?? `worklog:${input.subject}:${input.date}:none`,
 			priority: 1,
 		})
 		.onConflictDoNothing()
@@ -406,6 +432,56 @@ export async function renewLease(
 		)
 		.returning({ id: aiAnalysisRuns.id });
 	return renewed.length > 0;
+}
+
+/**
+ * The last renewal before a model call: the same guarded lease update, which also requires valid consent for every
+ * linked session that still exists, in the one statement. A session whose owner changed or whose consent was
+ * withdrawn after the earlier checks therefore stops the call from being sent.
+ */
+export async function renewLeaseIfConsented(
+	runId: string,
+	leaseToken: string,
+	leaseSeconds: number,
+	now = new Date(),
+): Promise<"ok" | "lost" | "consent_lost"> {
+	const renewed = await getDb()
+		.update(aiAnalysisRuns)
+		.set({ leaseExpiresAt: new Date(now.getTime() + leaseSeconds * 1000).toISOString() })
+		.where(
+			and(
+				eq(aiAnalysisRuns.id, runId),
+				eq(aiAnalysisRuns.status, "running"),
+				eq(aiAnalysisRuns.leaseToken, leaseToken),
+				sql`NOT EXISTS (SELECT 1 FROM ${aiAnalysisRunSessions} WHERE ${aiAnalysisRunSessions.runId} = ${aiAnalysisRuns.id} AND EXISTS (SELECT 1 FROM ${sessions} WHERE ${sessions.sessionId} = ${aiAnalysisRunSessions.sessionId}) AND NOT ${validConsentCondition(aiAnalysisRunSessions.sessionId, aiAnalysisRuns.createdAt)})`,
+			),
+		)
+		.returning({ id: aiAnalysisRuns.id });
+	if (renewed.length > 0) return "ok";
+	const [still] = await getDb()
+		.select({ id: aiAnalysisRuns.id })
+		.from(aiAnalysisRuns)
+		.where(
+			and(
+				eq(aiAnalysisRuns.id, runId),
+				eq(aiAnalysisRuns.status, "running"),
+				eq(aiAnalysisRuns.leaseToken, leaseToken),
+			),
+		)
+		.limit(1);
+	return still ? "consent_lost" : "lost";
+}
+
+/** Does this run read this session? */
+export async function runIncludes(runId: string, sessionId: string): Promise<boolean> {
+	const [row] = await getDb()
+		.select({ id: aiAnalysisRunSessions.runId })
+		.from(aiAnalysisRunSessions)
+		.where(
+			and(eq(aiAnalysisRunSessions.runId, runId), eq(aiAnalysisRunSessions.sessionId, sessionId)),
+		)
+		.limit(1);
+	return row !== undefined;
 }
 
 /** Records that the run reserved spend, so its quota unit stays used. Guarded by the lease token. */
@@ -681,18 +757,36 @@ async function onConsentWithdrawn(
 	tx: any,
 	sessionId: string,
 ): Promise<void> {
-	const named = await tx
-		.select({
-			id: aiAnalysisRuns.id,
-			status: aiAnalysisRuns.status,
-			leaseToken: aiAnalysisRuns.leaseToken,
-			purgedAt: aiAnalysisRuns.purgedAt,
-		})
-		.from(aiAnalysisRunSessions)
-		.innerJoin(aiAnalysisRuns, eq(aiAnalysisRuns.id, aiAnalysisRunSessions.runId))
-		.where(eq(aiAnalysisRunSessions.sessionId, sessionId))
-		.limit(RUNS_PER_WITHDRAWAL);
 	const now = new Date();
+	// Every run that names the session, in bounded batches by id (no cap: a session in thousands of day logs
+	// loses all of them), each ended through `endRun` so its slot and quota unit come back.
+	let after = "";
+	for (;;) {
+		const named = await tx
+			.select({
+				id: aiAnalysisRuns.id,
+				status: aiAnalysisRuns.status,
+				leaseToken: aiAnalysisRuns.leaseToken,
+				purgedAt: aiAnalysisRuns.purgedAt,
+			})
+			.from(aiAnalysisRunSessions)
+			.innerJoin(aiAnalysisRuns, eq(aiAnalysisRuns.id, aiAnalysisRunSessions.runId))
+			.where(and(eq(aiAnalysisRunSessions.sessionId, sessionId), gt(aiAnalysisRuns.id, after)))
+			.orderBy(asc(aiAnalysisRuns.id))
+			.limit(RUNS_PER_WITHDRAWAL);
+		if (named.length === 0) return;
+		await settleWithdrawnBatch(tx, named, now);
+		after = (named as Array<{ id: string }>).at(-1)?.id ?? after;
+		if (named.length < RUNS_PER_WITHDRAWAL) return;
+	}
+}
+
+async function settleWithdrawnBatch(
+	// biome-ignore lint/suspicious/noExplicitAny: dialect-portable transaction handle
+	tx: any,
+	named: unknown,
+	now: Date,
+): Promise<void> {
 	for (const run of named as Array<{
 		id: string;
 		status: string;

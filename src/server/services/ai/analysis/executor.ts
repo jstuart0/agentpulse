@@ -79,6 +79,7 @@ import {
 	failRun,
 	markSpendReserved,
 	renewLease,
+	renewLeaseIfConsented,
 	requeueRun,
 } from "./runs-store.js";
 import { verifyAnalysis } from "./verify.js";
@@ -102,7 +103,7 @@ export interface ExecuteOptions {
 	/** Aborted by the worker's watchdog (lease expiry) or by graceful exit. */
 	signal: AbortSignal;
 	/** Why the signal fired; read after it does. */
-	abortReason: () => "lease" | "shutdown" | null;
+	abortReason: () => "lease" | "shutdown" | "consent" | null;
 	leaseSeconds?: number;
 	callTimeoutMs?: number;
 }
@@ -382,7 +383,6 @@ export async function executeRun(run: ClaimedRun, options: ExecuteOptions): Prom
 				assembled.links.filter((l) => l.included).map((l) => l.sessionId),
 			);
 			if (denial) return denial;
-			if (!(await renewLease(runId, run.leaseToken, leaseSeconds))) return "interrupted";
 			const request = buildAnalysisLlmRequest(built, provider.model, {
 				...(repair ? { repair } : {}),
 				signal: options.signal,
@@ -414,6 +414,13 @@ export async function executeRun(run: ClaimedRun, options: ExecuteOptions): Prom
 				estimated: true,
 			});
 			held.pendingMaxCents = maxCents;
+			// The last thing before the send: a guarded renewal that also needs valid consent for every included session.
+			const renewed = await renewLeaseIfConsented(runId, run.leaseToken, leaseSeconds);
+			if (renewed !== "ok") {
+				held.pendingInputCents = 0;
+				held.pendingMaxCents = 0;
+				return renewed === "lost" ? "interrupted" : "consent_missing";
+			}
 			const response = await adapter.complete(request);
 			breaker.recordSuccess(subject);
 			const inputTokens = response.usage.estimated ? worstInput : response.usage.inputTokens;

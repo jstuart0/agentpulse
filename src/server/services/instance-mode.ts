@@ -216,6 +216,22 @@ export async function assertBootable(): Promise<void> {
 }
 
 /**
+ * Boot, team mode (stored or locked by env): analysis consents granted in solo, by no one or by anyone but the
+ * session's owner, are removed, as the solo-to-team switch removes them. An env-locked switch never goes through
+ * that switch, so without this a solo-era grant would keep working in team mode. Returns how many were removed.
+ */
+export async function voidSoloEraConsentAtBoot(): Promise<number> {
+	if ((await getMode()) !== "team") return 0;
+	const removed = await withAdminLock((tx) => voidGrantsNotByOwner(tx));
+	if (removed > 0) {
+		console.warn(
+			`[boot] removed ${removed} analysis consent(s) not granted by the session's owner`,
+		);
+	}
+	return removed;
+}
+
+/**
  * Some way to get an admin: the bootstrap env (username and password both
  * set; the bootstrap itself runs after the server starts, so the env counts),
  * a listed SSO subject, or an active admin row (local, or an SSO admin an

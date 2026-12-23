@@ -5,8 +5,9 @@
  */
 import { isShuttingDown } from "../../../drain-state.js";
 import { summaryLeaseSeconds } from "../session-summary/service-limits.js";
+import { registerConsentWithdrawnListener } from "./consent.js";
 import { executeRun } from "./executor.js";
-import { claimNextRun, getRunRow, reclaimExpiredRuns } from "./runs-store.js";
+import { claimNextRun, getRunRow, reclaimExpiredRuns, runIncludes } from "./runs-store.js";
 
 const POLL_MS = 5000;
 const STOP_WAIT_MS = 2000;
@@ -14,11 +15,22 @@ const STOP_WAIT_MS = 2000;
 interface Active {
 	runId: string;
 	controller: AbortController;
-	reason: "lease" | "shutdown" | null;
+	reason: "lease" | "shutdown" | "consent" | null;
 	done: Promise<void>;
 }
 
 let active: Active | null = null;
+
+// A withdrawal that touches the session the active run reads stops the call now, not at its next check.
+registerConsentWithdrawnListener((sessionId) => {
+	const running = active;
+	if (!running) return;
+	void runIncludes(running.runId, sessionId).then((reads) => {
+		if (!reads || active !== running) return;
+		running.reason = running.reason ?? "consent";
+		running.controller.abort();
+	});
+});
 let timer: ReturnType<typeof setInterval> | null = null;
 let ticking = false;
 

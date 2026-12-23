@@ -136,6 +136,28 @@ describe("candidates", () => {
 });
 
 describe("creating a run for a date", () => {
+	test("team mode with no user id reads no one's sessions", async () => {
+		const subject = await fx.enableLog();
+		await fx.seedLogSession({ at: fx.stamp(DAY) });
+		await (await import("../../../test-utils/team-fixtures.js")).setStoredMode("team");
+		const result = await wl.enqueueWorklogRun({
+			subject,
+			userId: null,
+			date: DAY,
+			trigger: "auto",
+			now: NOW,
+		});
+		expect(result).toEqual({ ok: true, noSessions: true });
+	});
+
+	test("manual no-session attempts count toward the five-attempt allowance", async () => {
+		const subject = await fx.enableLog();
+		const manual = () =>
+			wl.enqueueWorklogRun({ subject, userId: null, date: DAY, trigger: "manual", now: NOW });
+		for (let i = 0; i < 5; i++) expect(await manual()).toEqual({ ok: true, noSessions: true });
+		await expect(manual()).rejects.toMatchObject({ code: "worklog_manual_limit" });
+	});
+
 	test("no_sessions writes one terminal row and reserves nothing", async () => {
 		const subject = await fx.enableLog();
 		const result = await wl.enqueueWorklogRun({

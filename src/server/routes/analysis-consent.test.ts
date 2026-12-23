@@ -97,6 +97,23 @@ describe("analysis-consent routes", () => {
 		expect((await stateOf(second)).grantedAt).toBe(first.grantedAt);
 	});
 
+	test("consent writes are throttled per caller before the admin lock", async () => {
+		const { _resetAnalysisLimitsForTest, ANALYSIS_CONSENT_LIMIT_PER_MINUTE } = await import(
+			"../services/analysis-request-limit.js"
+		);
+		_resetAnalysisLimitsForTest();
+		const user = await seedLocalUser("ac-throttle");
+		const id = await seedSession(null);
+		for (let i = 0; i < ANALYSIS_CONSENT_LIMIT_PER_MINUTE; i++) {
+			expect((await put(id, await browser(user.id), { consented: false })).status).toBe(200);
+		}
+		const refused = await put(id, await browser(user.id), { consented: false });
+		expect(refused.status).toBe(429);
+		expect(await errorOf(refused)).toBe("rate_limited");
+		expect(Number(refused.headers.get("Retry-After"))).toBeGreaterThan(0);
+		_resetAnalysisLimitsForTest();
+	});
+
 	test("grant by an API key is human_required", async () => {
 		const user = await seedLocalUser("ac-key-owner");
 		const key = await seedKey("ac-key", ["manage"], user.id);

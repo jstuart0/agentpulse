@@ -32,7 +32,8 @@ function filesMatching(pattern: RegExp, roots: string[]): string[] {
 	for (const root of roots) {
 		for (const file of walk(join(SERVER, root))) {
 			const rel = file.slice(SERVER.length + 1);
-			if (/\.test\.ts$/.test(rel) || rel.startsWith("test-utils/") || rel.startsWith("db/")) continue;
+			if (/\.test\.ts$/.test(rel) || rel.startsWith("test-utils/") || rel.startsWith("db/"))
+				continue;
 			if (pattern.test(strip(readFileSync(file, "utf8")))) hits.push(rel);
 		}
 	}
@@ -68,10 +69,10 @@ describe("work log structure", () => {
 			"services/ai/analysis/worklog-scheduler.ts",
 			"services/ai/analysis/worklog.ts",
 		]);
-		const writers = filesMatching(
-			/\.(insert|update|delete)\(\s*analysisWorklogSettings\b/,
-			["services", "routes"],
-		);
+		const writers = filesMatching(/\.(insert|update|delete)\(\s*analysisWorklogSettings\b/, [
+			"services",
+			"routes",
+		]);
 		expect(writers).toEqual([
 			"services/ai/analysis/runs-retention.ts",
 			"services/ai/analysis/worklog.ts",

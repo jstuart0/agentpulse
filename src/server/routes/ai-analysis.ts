@@ -368,16 +368,15 @@ aiAnalysisRouter.post("/ai/analysis/runs", limitBody, async (c) => {
 // ── reads ───────────────────────────────────────────────────────────────────
 
 /** An admin reading someone else's run is on the record (xander F3): ids and subject, never content. */
-function auditAdminRead(
+async function auditAdminRead(
 	c: Context,
 	viewer: RunViewer,
 	subject: string,
 	fields: Record<string, unknown>,
 ) {
 	if (viewer.mode !== "team" || viewer.role !== "admin") return;
-	void getRequestActor(c).then((actor) =>
-		logAdminAction("analysis_admin_read", actor, { ...fields, readerSubject: subject }),
-	);
+	const actor = await getRequestActor(c);
+	logAdminAction("analysis_admin_read", actor, { ...fields, readerSubject: subject });
 }
 
 aiAnalysisRouter.get("/ai/analysis/runs", async (c) => {
@@ -391,7 +390,7 @@ aiAnalysisRouter.get("/ai/analysis/runs", async (c) => {
 	if (kind !== "report" && kind !== "worklog") return refuse(c, { error: "invalid_body" });
 	const runs = await listRunsForViewer(viewer, limit, kind);
 	const others = runs.filter((r) => !r.mine).length;
-	if (others > 0) auditAdminRead(c, viewer, subject, { list: true, others });
+	if (others > 0) await auditAdminRead(c, viewer, subject, { list: true, others });
 	return c.json({ runs });
 });
 
@@ -411,7 +410,7 @@ aiAnalysisRouter.get("/ai/analysis/runs/:id", async (c) => {
 	const view = await getRunForViewer(runId, viewer);
 	if (!view) return refuse(c, { error: "run_not_found" });
 	if (row.subject !== subject) {
-		auditAdminRead(c, viewer, subject, {
+		await auditAdminRead(c, viewer, subject, {
 			runId,
 			subject: row.subject,
 			view: meta ? "meta" : "full",

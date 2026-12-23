@@ -184,9 +184,16 @@ export function registerConsentWithdrawalHook(hook: WithdrawalHook): void {
 	if (!withdrawalHooks.includes(hook)) withdrawalHooks.push(hook);
 }
 
+const withdrawnListeners: Array<(sessionId: string) => void> = [];
+
+/** Registers work to do after a withdrawal has committed (the worker aborts a call that read the session). */
+export function registerConsentWithdrawnListener(listener: (sessionId: string) => void): void {
+	if (!withdrawnListeners.includes(listener)) withdrawnListeners.push(listener);
+}
+
 /** Withdraws consent: deletes the row and runs the registered hooks, all under the admin lock. Idempotent. */
 export async function withdrawConsent(sessionId: string): Promise<{ removed: boolean }> {
-	return withAdminLock(async (tx) => {
+	const result = await withAdminLock(async (tx) => {
 		const gone = await tx
 			.delete(analysisConsents)
 			.where(eq(analysisConsents.sessionId, sessionId))
@@ -194,6 +201,14 @@ export async function withdrawConsent(sessionId: string): Promise<{ removed: boo
 		for (const hook of withdrawalHooks) await hook(tx, sessionId);
 		return { removed: gone.length > 0 };
 	});
+	for (const listener of withdrawnListeners) {
+		try {
+			listener(sessionId);
+		} catch {
+			// A listener only hastens a stop that the guarded writes already enforce.
+		}
+	}
+	return result;
 }
 
 /**

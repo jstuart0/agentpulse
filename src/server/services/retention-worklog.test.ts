@@ -26,25 +26,49 @@ describe("work log retention", () => {
 	test("orphan settings and zone history older than the cutoff are pruned", async () => {
 		const person = await seedLocalUser("wr-retain");
 		const live = `user:${person.id}`;
-		await getDb().insert(analysisWorklogSettings).values([
-			{ subject: live, userId: person.id, enabled: true, enabledOn: "2033-01-01", updatedAt: stamp },
-			// Its person no longer exists.
-			{ subject: "user:gone", userId: "gone", enabled: true, enabledOn: "2033-01-01", updatedAt: stamp },
-			// The anonymous log has no person to lose.
-			{ subject: "local", userId: null, enabled: true, enabledOn: "2033-01-01", updatedAt: stamp },
-		]);
-		await getDb().insert(analysisWorklogZones).values([
-			// Cutoff is 90 days before NOW: 2033-04-01. The newest row at or before it stays; older ones go.
-			{ subject: live, effectiveFrom: "2033-01-01", timezone: "UTC" },
-			{ subject: live, effectiveFrom: "2033-02-01", timezone: "Europe/Berlin" },
-			{ subject: live, effectiveFrom: "2033-05-01", timezone: "Asia/Tokyo" },
-			{ subject: "user:gone", effectiveFrom: "2033-01-01", timezone: "UTC" },
-			// An orphan zone row with no settings row at all.
-			{ subject: "user:stray", effectiveFrom: "2033-01-01", timezone: "UTC" },
-		]);
+		await getDb()
+			.insert(analysisWorklogSettings)
+			.values([
+				{
+					subject: live,
+					userId: person.id,
+					enabled: true,
+					enabledOn: "2033-01-01",
+					updatedAt: stamp,
+				},
+				// Its person no longer exists.
+				{
+					subject: "user:gone",
+					userId: "gone",
+					enabled: true,
+					enabledOn: "2033-01-01",
+					updatedAt: stamp,
+				},
+				// The anonymous log has no person to lose.
+				{
+					subject: "local",
+					userId: null,
+					enabled: true,
+					enabledOn: "2033-01-01",
+					updatedAt: stamp,
+				},
+			]);
+		await getDb()
+			.insert(analysisWorklogZones)
+			.values([
+				// Cutoff is 90 days before NOW: 2033-04-01. The newest row at or before it stays; older ones go.
+				{ subject: live, effectiveFrom: "2033-01-01", timezone: "UTC" },
+				{ subject: live, effectiveFrom: "2033-02-01", timezone: "Europe/Berlin" },
+				{ subject: live, effectiveFrom: "2033-05-01", timezone: "Asia/Tokyo" },
+				{ subject: "user:gone", effectiveFrom: "2033-01-01", timezone: "UTC" },
+				// An orphan zone row with no settings row at all.
+				{ subject: "user:stray", effectiveFrom: "2033-01-01", timezone: "UTC" },
+			]);
 		const removed = await pruneWorklogRows(NOW, 0);
 		expect(removed).toBe(1 + 2 + 1);
-		const settingsLeft = (await getDb().select().from(analysisWorklogSettings)).map((r) => r.subject);
+		const settingsLeft = (await getDb().select().from(analysisWorklogSettings)).map(
+			(r) => r.subject,
+		);
 		expect(settingsLeft.sort()).toEqual(["local", live].sort());
 		const zonesLeft = (await getDb().select().from(analysisWorklogZones))
 			.filter((z) => z.subject === live)
