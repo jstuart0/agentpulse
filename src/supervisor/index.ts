@@ -286,6 +286,7 @@ async function main() {
 		version: config.version,
 		rules,
 		outbox,
+		usage: usageState,
 		isBridgeActive: (sessionId) => bridgeSpool.isBridgeActive(sessionId),
 		credentialTripwire,
 		onCredentialRejected: disposeRuntimesAndExit,

@@ -1747,6 +1747,8 @@ const SESSION_DATA_FRAGMENTS: [string, RegExp][] = [
 	["approvals/sync", /approvals\/sync/],
 	// AGEN-123
 	["managed-sessions/<id>/tool-calls", /managed-sessions\/[^\n"'`]*tool-calls/],
+	// AGEN-164
+	["managed-sessions/<id>/usage", /managed-sessions\/[^\n"'`]*usage/],
 	["control-actions/<id>/status", /control-actions\/[^\n"'`]*status/],
 	["launches/<id>/status", /launches\/[^\n"'`]*status/],
 ];
@@ -1902,6 +1904,8 @@ describe("nothing else sends session data (drift guards)", () => {
 			const code = stripComments(raw);
 			const isTransport = file === "/index.ts";
 			const isObserver = file === "/services/codex-observer.ts";
+			// AGEN-164: the observer's usage post is its own sender (the observer posts hooks; this posts usage), same rules.
+			const isUsageSender = file === "/services/codex-usage-sender.ts";
 
 			// a call of fetch: the one in the transport function, and nowhere else
 			let transportCalls = 0;
@@ -1915,7 +1919,7 @@ describe("nothing else sends session data (drift guards)", () => {
 			for (const m of code.matchAll(/(?<![\w$.])fetch\b(?!\s*\()/g)) {
 				const at = m.index ?? 0;
 				if (
-					isObserver &&
+					(isObserver || isUsageSender) &&
 					/=\s*$/.test(code.slice(Math.max(0, at - 4), at)) &&
 					++observerDefaults === 1
 				)
@@ -1930,9 +1934,10 @@ describe("nothing else sends session data (drift guards)", () => {
 			for (const m of code.matchAll(/\bfetchImpl\b(?=\s*\()/g)) {
 				const at = m.index ?? 0;
 				if (isObserver && enclosing(code, at) === "postHook" && ++observerPosts === 1) continue;
+				if (isUsageSender && enclosing(code, at) === "send" && ++observerPosts === 1) continue;
 				offenders.push(`${file}: a call of fetchImpl in ${enclosing(code, at)}: ${near(code, at)}`);
 			}
-			if (!isObserver) {
+			if (!isObserver && !isUsageSender) {
 				for (const m of code.matchAll(/\bfetchImpl\b/g)) {
 					offenders.push(`${file}: fetchImpl outside the observer: ${near(code, m.index ?? 0)}`);
 				}
@@ -1954,6 +1959,7 @@ describe("nothing else sends session data (drift guards)", () => {
 		expect(Object.keys(real).length).toBeGreaterThanOrEqual(15);
 		expect(real["/index.ts"]).toMatch(/\bfetch\(/);
 		expect(real["/services/codex-observer.ts"]).toMatch(/\bfetchImpl\(/);
+		expect(real["/services/codex-usage-sender.ts"]).toMatch(/\bfetchImpl\(/);
 	});
 
 	test("the scan sees a fetch anywhere else: another file, a second call in the transport function, a concatenated URL, a global or a stored fetch, a network module", () => {

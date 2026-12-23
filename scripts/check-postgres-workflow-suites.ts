@@ -34,6 +34,7 @@ export const EXPECTED_SUITES: readonly string[] = [
 	// AGEN-164: the usage writer, its races, the ingest route and the migration.
 	"src/server/services/session-usage.test.ts",
 	"src/server/services/session-usage-concurrency.test.ts",
+	"src/server/routes/supervisors-usage.test.ts",
 	"src/server/routes/ingest-usage.test.ts",
 	"src/server/db/session-usage-migration.test.ts",
 	// AGEN-121: an MCP tool call's report, card and answer end to end.

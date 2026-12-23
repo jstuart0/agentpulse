@@ -61,6 +61,7 @@ on:
       - "src/server/services/retention-service.ts"
       # AGEN-164: usage and cost
       - "src/server/services/session-usage*"
+      - "src/server/routes/supervisors-usage*"
       - "src/server/routes/ingest.ts"
       - "src/server/routes/ingest-usage*"
       - ".github/workflows/codex-approvals-postgres.yml"
@@ -140,6 +141,7 @@ jobs:
           src/server/services/retention-service.test.ts
           src/server/services/session-usage.test.ts
           src/server/services/session-usage-concurrency.test.ts
+          src/server/routes/supervisors-usage.test.ts
           src/server/routes/ingest-usage.test.ts
           src/server/db/session-usage-migration.test.ts
           src/server/services/codex-approvals-sweep-hold.test.ts

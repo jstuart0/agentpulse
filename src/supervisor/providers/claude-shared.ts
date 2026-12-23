@@ -1,3 +1,4 @@
+import type { UsageRouteBody } from "../../shared/agent-usage.js";
 import { launchEnvErrors } from "../../shared/launch-env-policy.js";
 import { LaunchPrivilegeError, requireLaunchPrivileges } from "../../shared/launch-privileges.js";
 import type {
@@ -34,6 +35,8 @@ export type LaunchCallbacks = {
 		outcome?: "sent" | "queued" | "excluded" | "blocked";
 	}>;
 	reportEvents: (events: ManagedSessionEventInput[]) => Promise<ReportOutcome>;
+	/** Token usage for the session (AGEN-164). Optional and never awaited by a turn; the gate swallows every failure. */
+	reportUsage?: (body: UsageRouteBody) => Promise<void>;
 	/**
 	 * An interactive launch tells the bridge-spool drain which directory its terminal bridge will write
 	 * reports into, once the bridge's config is on disk. Optional: only the dispatcher supplies it.

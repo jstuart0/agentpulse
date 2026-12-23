@@ -40,6 +40,7 @@ import {
 	sanitizeCliText,
 	summarizeStreamLine,
 } from "./claude-shared.js";
+import { claudeUsageBody } from "./claude-usage.js";
 
 type HeadlessLaunchMetadata = LaunchMetadata & {
 	executionState: "running" | "completed" | "failed" | "stopped";
@@ -323,7 +324,19 @@ export async function streamHeadlessClaude(opts: {
 		await callbacks.reportEvents([opts.startEvent]);
 	}
 
+	// One process is one additive run: a retry of the same body carries the same key, so the server's
+	// receipt makes it a no-op (AGEN-164).
+	const usageRunKey = crypto.randomUUID();
+	let usageResult: unknown = null;
 	const stdoutTask = readTextStream(proc.stdout as ReadableStream<Uint8Array>, async (line) => {
+		if (callbacks?.reportUsage && line.includes('"modelUsage"')) {
+			try {
+				const parsed = JSON.parse(line) as Record<string, unknown>;
+				if (parsed.type === "result") usageResult = parsed;
+			} catch {
+				// not a frame
+			}
+		}
 		const summarized = summarizeStreamLine(line);
 		if (!summarized) return;
 		metadata.output.rawEventCount += 1;
@@ -364,6 +377,10 @@ export async function streamHeadlessClaude(opts: {
 			new Date(metadata.completedAt as string).getTime() - new Date(metadata.startedAt).getTime();
 
 		if (callbacks) {
+			if (callbacks.reportUsage && usageResult !== null) {
+				const body = claudeUsageBody(sessionId, usageResult, "additive", usageRunKey);
+				if (body) void callbacks.reportUsage(body).catch(() => undefined);
+			}
 			if (metadata.output.activity.length > emittedActivityCount) {
 				const newActivity = metadata.output.activity.slice(emittedActivityCount);
 				emittedActivityCount = metadata.output.activity.length;

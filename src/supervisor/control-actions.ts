@@ -530,6 +530,7 @@ export function createControlActionHandler(
 		const callbacks: LaunchCallbacks = {
 			reportState: (body) => gate.reportState(body),
 			reportEvents: (events) => gate.reportEvents(sessionId, events),
+			reportUsage: (body) => gate.reportUsage(sessionId, body),
 		};
 
 		if (agentType === "codex_cli") {

@@ -80,6 +80,7 @@ import {
 	refusedTurnText,
 	unaskedTurnText,
 } from "./claude-turn-rows.js";
+import { claudeUsageBody } from "./claude-usage.js";
 import {
 	CLAUDE_CANCEL,
 	CLAUDE_CAN_USE_TOOL,
@@ -449,6 +450,8 @@ export class ClaudeStreamRuntime {
 	private stopRequested = false;
 	private sourceBefore: { size: number; mtimeMs: number } | null = null;
 	private readonly callbacks: LaunchCallbacks;
+	/** Names this process's cumulative usage; a new process starts again from zero under a new key. */
+	private readonly usageRunKey = crypto.randomUUID();
 	private readonly log: (line: string) => void;
 	private readonly listAgents: typeof listClaudeAgentEntries;
 	private readonly port: ClaudeApprovalPort | null;
@@ -1015,6 +1018,11 @@ export class ClaudeStreamRuntime {
 
 	private onResult(turn: Turn, result: ClaudeMessage): void {
 		turn.resultSeen = true;
+		// Running totals for this process: the server max-merges them under this process's own key (AGEN-164).
+		const usageBody = claudeUsageBody(this.sessionId, result, "cumulative", this.usageRunKey);
+		if (usageBody && this.callbacks.reportUsage) {
+			void this.callbacks.reportUsage(usageBody).catch(() => undefined);
+		}
 		if (this.stopRequested) {
 			// The interrupt of a person's Stop ends the turn: the Stop reports `stopped`, and an idle report here would undo it.
 			this.port?.turnEnded();

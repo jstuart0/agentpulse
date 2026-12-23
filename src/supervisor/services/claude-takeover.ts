@@ -299,6 +299,7 @@ export function createClaudeTakeover(deps: ClaudeTakeoverDeps): ClaudeTakeover {
 				callbacks: {
 					reportState: (body) => gate.reportState(body),
 					reportEvents: (events) => gate.reportEvents(input.sessionId, events),
+					reportUsage: (body) => gate.reportUsage(input.sessionId, body),
 				},
 				configDir: configDir ?? undefined,
 				approvals,
