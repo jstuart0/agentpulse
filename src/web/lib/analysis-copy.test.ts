@@ -8,6 +8,7 @@ import {
 	ANALYSIS_VALIDATION_OUTCOMES,
 	ANALYSIS_VERIFICATION_STATUSES,
 } from "../../shared/analysis-report.js";
+import { WORKLOG_DAY_STATES, WORKLOG_REFUSAL_CODES } from "../../shared/analysis-worklog.js";
 import {
 	EXCLUSION_LABEL,
 	PURGE_REASON_LABEL,
@@ -16,6 +17,9 @@ import {
 	RUN_STATUS_LABEL,
 	VALIDATION_OUTCOME_LABEL,
 	VERIFICATION_LABEL,
+	WORKLOG_DAY_BODY,
+	WORKLOG_DAY_STATE_LABEL,
+	WORKLOG_REFUSAL_LABEL,
 } from "./analysis-copy.js";
 
 const keys = (o: object) => Object.keys(o).sort();
@@ -33,6 +37,19 @@ describe("analysis copy covers every code", () => {
 	test("run error codes and refusal codes", () => {
 		expect(keys(RUN_ERROR_LABEL)).toEqual(sorted(ANALYSIS_ERROR_CODES));
 		expect(keys(REFUSAL_LABEL)).toEqual(sorted(ANALYSIS_REFUSAL_CODES));
+	});
+
+	test("work log day states and refusal codes", () => {
+		expect(keys(WORKLOG_DAY_STATE_LABEL)).toEqual(sorted(WORKLOG_DAY_STATES));
+		expect(keys(WORKLOG_DAY_BODY)).toEqual(sorted(WORKLOG_DAY_STATES));
+		expect(keys(WORKLOG_REFUSAL_LABEL)).toEqual(sorted(WORKLOG_REFUSAL_CODES));
+		for (const text of [
+			...Object.values(WORKLOG_DAY_STATE_LABEL),
+			...Object.values(WORKLOG_REFUSAL_LABEL),
+		]) {
+			expect(text.length).toBeGreaterThan(3);
+			expect(text).not.toMatch(/[<>]/);
+		}
 	});
 
 	test("no sentence is empty or carries markup", () => {

@@ -68,6 +68,12 @@ import type {
 	AnalysisRunListEntry,
 	AnalysisRunResponse,
 } from "../../shared/analysis-report.js";
+import type {
+	WorklogDayView,
+	WorklogDaysResponse,
+	WorklogSettings,
+	WorklogSettingsInput,
+} from "../../shared/analysis-worklog.js";
 import type { ForkToolCallDto, ForkToolCallIndexList } from "../../shared/fork-tool-calls.js";
 import type { ForkOptionsRequest } from "../../shared/session-resume.js";
 import type { UpdateStatusWire } from "../../shared/update-status.js";
@@ -1114,6 +1120,20 @@ export const api = {
 	listAnalysisRuns: () => request<{ runs: AnalysisRunListEntry[] }>("/ai/analysis/runs"),
 	getAnalysisRun: (runId: string) =>
 		request<AnalysisRunResponse>(`/ai/analysis/runs/${encodeURIComponent(runId)}`),
+	getWorklogSettings: () => request<WorklogSettings>("/ai/worklog/settings"),
+	saveWorklogSettings: (body: WorklogSettingsInput) =>
+		request<WorklogSettings>("/ai/worklog/settings", {
+			method: "PUT",
+			body: JSON.stringify(body),
+		}),
+	getWorklogDays: () => request<WorklogDaysResponse>("/ai/worklog/days"),
+	getWorklogDay: (date: string) =>
+		request<WorklogDayView>(`/ai/worklog/days/${encodeURIComponent(date)}`),
+	generateWorklogDay: (date: string) =>
+		request<{ id: string; status: "queued" } | { noSessions: true }>(
+			`/ai/worklog/days/${encodeURIComponent(date)}/generate`,
+			{ method: "POST", body: "{}" },
+		),
 	cancelAnalysisRun: (runId: string) =>
 		request<AnalysisRunResponse>(`/ai/analysis/runs/${encodeURIComponent(runId)}/cancel`, {
 			method: "POST",

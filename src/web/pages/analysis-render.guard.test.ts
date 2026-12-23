@@ -10,6 +10,8 @@ const WEB = join(import.meta.dir, "..");
 const FILES = [
 	"pages/AnalysisPage.tsx",
 	"pages/analysis-view-state.ts",
+	"pages/WorklogTab.tsx",
+	"pages/worklog-view-state.ts",
 	"lib/analysis-copy.ts",
 	"components/session-detail/AnalysisConsentToggle.tsx",
 ];
@@ -18,6 +20,7 @@ describe("analysis UI renders text only", () => {
 	test("population floor: the page and the toggle exist", () => {
 		const names = readdirSync(join(WEB, "pages"));
 		expect(names).toContain("AnalysisPage.tsx");
+		expect(names).toContain("WorklogTab.tsx");
 		expect(readdirSync(join(WEB, "components/session-detail"))).toContain(
 			"AnalysisConsentToggle.tsx",
 		);

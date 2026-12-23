@@ -18,10 +18,12 @@ import {
 	TOMBSTONE_LABEL,
 	VALIDATION_OUTCOME_LABEL,
 	VERIFICATION_LABEL,
+	WORKLOG,
 } from "../lib/analysis-copy.js";
 import { plainErrorMessage } from "../lib/api-errors.js";
 import { ApiError, api } from "../lib/api.js";
 import { formatTimeAgo } from "../lib/utils.js";
+import { WorklogTab } from "./WorklogTab.js";
 import {
 	MAX_PICK,
 	POLL_MS,
@@ -49,6 +51,7 @@ function errorText(code: string | null): string | null {
 
 /** Cross-session analysis reports. Every string from the server is shown as React text, never markup. */
 export function AnalysisPage() {
+	const [tab, setTab] = useState<"reports" | "worklog">("reports");
 	const [candidates, setCandidates] = useState<AnalysisCandidateSession[] | null>(null);
 	const [picked, setPicked] = useState<string[]>([]);
 	const [pickNote, setPickNote] = useState<string | null>(null);
@@ -161,7 +164,26 @@ export function AnalysisPage() {
 				<p className="text-xs text-muted-foreground">{PAGE.intro}</p>
 			</header>
 
-			{error && (
+			<div role="tablist" aria-label={PAGE.title} className="flex gap-2">
+				{(["reports", "worklog"] as const).map((id) => (
+					<button
+						key={id}
+						type="button"
+						role="tab"
+						aria-selected={tab === id}
+						onClick={() => setTab(id)}
+						className={`text-xs px-3 py-2 rounded border border-border min-h-[44px] ${
+							tab === id ? "bg-muted font-medium" : "bg-background hover:bg-muted"
+						}`}
+					>
+						{id === "reports" ? WORKLOG.tabReports : WORKLOG.tabWorklog}
+					</button>
+				))}
+			</div>
+
+			{tab === "worklog" && <WorklogTab />}
+
+			{tab === "reports" && error && (
 				<div
 					role="alert"
 					className="rounded border border-red-500/30 bg-red-500/10 text-red-300 p-3 text-xs"
@@ -170,132 +192,141 @@ export function AnalysisPage() {
 				</div>
 			)}
 
-			<section
-				className="rounded border border-border bg-card p-3 space-y-3"
-				aria-labelledby="an-pick"
-			>
-				<h2 id="an-pick" className="text-sm font-medium">
-					{PAGE.pickHeading}
-				</h2>
-				{candidates === null ? (
-					<p className="text-xs text-muted-foreground">Loading…</p>
-				) : candidates.length === 0 ? (
-					<p className="text-xs text-muted-foreground">{PAGE.noCandidates}</p>
-				) : (
-					<ul className="space-y-1">
-						{candidates.map((c) => (
-							<li key={c.sessionId}>
-								<label className="flex items-center gap-2 text-xs min-h-[32px]">
-									<input
-										type="checkbox"
-										checked={picked.includes(c.sessionId)}
-										onChange={() => {
-											const next = togglePick(picked, c.sessionId);
-											setPicked(next.ids);
-											setPreview(null);
-											setPickNote(next.refused ? REFUSAL_LABEL.too_many_sessions : null);
-										}}
-									/>
-									<span className="font-medium">{c.label}</span>
-									<span className="text-muted-foreground">
-										{c.agentType}
-										{c.machine ? ` · ${c.machine}` : ""}
-									</span>
-								</label>
-							</li>
-						))}
-					</ul>
-				)}
-				<p className="text-[11px] text-muted-foreground" aria-live="polite">
-					{pickNote ?? `${picked.length} of ${MAX_PICK} chosen`}
-				</p>
+			{tab === "reports" && (
+				<section
+					className="rounded border border-border bg-card p-3 space-y-3"
+					aria-labelledby="an-pick"
+				>
+					<h2 id="an-pick" className="text-sm font-medium">
+						{PAGE.pickHeading}
+					</h2>
+					{candidates === null ? (
+						<p className="text-xs text-muted-foreground">Loading…</p>
+					) : candidates.length === 0 ? (
+						<p className="text-xs text-muted-foreground">{PAGE.noCandidates}</p>
+					) : (
+						<ul className="space-y-1">
+							{candidates.map((c) => (
+								<li key={c.sessionId}>
+									<label className="flex items-center gap-2 text-xs min-h-[32px]">
+										<input
+											type="checkbox"
+											checked={picked.includes(c.sessionId)}
+											onChange={() => {
+												const next = togglePick(picked, c.sessionId);
+												setPicked(next.ids);
+												setPreview(null);
+												setPickNote(next.refused ? REFUSAL_LABEL.too_many_sessions : null);
+											}}
+										/>
+										<span className="font-medium">{c.label}</span>
+										<span className="text-muted-foreground">
+											{c.agentType}
+											{c.machine ? ` · ${c.machine}` : ""}
+										</span>
+									</label>
+								</li>
+							))}
+						</ul>
+					)}
+					<p className="text-[11px] text-muted-foreground" aria-live="polite">
+						{pickNote ?? `${picked.length} of ${MAX_PICK} chosen`}
+					</p>
 
-				<div className="flex flex-wrap items-center gap-2">
-					<label className="text-xs" htmlFor="an-window">
-						{PAGE.windowHeading}
-					</label>
-					<select
-						id="an-window"
-						value={preset}
-						onChange={(e) => {
-							setPreset(e.target.value as WindowPreset);
-							setPreview(null);
-						}}
-						className="text-xs rounded border border-border bg-background px-2 py-1"
-					>
-						{WINDOW_PRESETS.map((p) => (
-							<option key={p.id} value={p.id}>
-								{p.label}
-							</option>
-						))}
-					</select>
-					<button
-						type="button"
-						onClick={() => void runPreview()}
-						disabled={busy || picked.length === 0}
-						className="text-xs px-3 py-1 rounded border border-border bg-background hover:bg-muted disabled:opacity-50"
-					>
-						{PAGE.previewButton}
-					</button>
-					<button
-						type="button"
-						onClick={() => void startRun()}
-						disabled={!start.ok}
-						className="text-xs px-3 py-1 rounded border border-border bg-primary text-primary-foreground disabled:opacity-50"
-					>
-						{PAGE.startButton}
-					</button>
-				</div>
-				{start.reason && <p className="text-[11px] text-muted-foreground">{start.reason}</p>}
-				<p className="text-[11px] text-muted-foreground">{PAGE.readsNote}</p>
+					<div className="flex flex-wrap items-center gap-2">
+						<label className="text-xs" htmlFor="an-window">
+							{PAGE.windowHeading}
+						</label>
+						<select
+							id="an-window"
+							value={preset}
+							onChange={(e) => {
+								setPreset(e.target.value as WindowPreset);
+								setPreview(null);
+							}}
+							className="text-xs rounded border border-border bg-background px-2 py-1"
+						>
+							{WINDOW_PRESETS.map((p) => (
+								<option key={p.id} value={p.id}>
+									{p.label}
+								</option>
+							))}
+						</select>
+						<button
+							type="button"
+							onClick={() => void runPreview()}
+							disabled={busy || picked.length === 0}
+							className="text-xs px-3 py-1 rounded border border-border bg-background hover:bg-muted disabled:opacity-50"
+						>
+							{PAGE.previewButton}
+						</button>
+						<button
+							type="button"
+							onClick={() => void startRun()}
+							disabled={!start.ok}
+							className="text-xs px-3 py-1 rounded border border-border bg-primary text-primary-foreground disabled:opacity-50"
+						>
+							{PAGE.startButton}
+						</button>
+					</div>
+					{start.reason && <p className="text-[11px] text-muted-foreground">{start.reason}</p>}
+					<p className="text-[11px] text-muted-foreground">{PAGE.readsNote}</p>
 
-				{preview && (
-					<ul className="space-y-1 text-xs">
-						{preview.sessions.map((s) => (
-							<li key={s.sessionId} className="rounded border border-border/70 p-2">
-								<span className="font-medium">{s.label}</span>
-								<span className="text-muted-foreground"> · {s.eventsInRange} events in range</span>
-								{previewNotes(s).map((n) => (
-									<p key={n} className="text-[11px] text-muted-foreground">
-										{n}
-									</p>
-								))}
-							</li>
-						))}
-					</ul>
-				)}
-			</section>
-
-			<section className="space-y-2" aria-labelledby="an-runs">
-				<h2 id="an-runs" className="text-sm font-medium">
-					{PAGE.runsHeading}
-				</h2>
-				{runs.length === 0 ? (
-					<p className="text-xs text-muted-foreground">{PAGE.noRuns}</p>
-				) : (
-					<ul className="space-y-1">
-						{runs.map((r) => (
-							<li key={r.id}>
-								<button
-									type="button"
-									onClick={() => setSelected(r.id)}
-									aria-current={selected === r.id}
-									className="w-full text-left rounded border border-border bg-card px-3 py-2 text-xs hover:bg-muted min-h-[44px]"
-								>
-									<span className="font-medium">{entryTitle(r)}</span>
+					{preview && (
+						<ul className="space-y-1 text-xs">
+							{preview.sessions.map((s) => (
+								<li key={s.sessionId} className="rounded border border-border/70 p-2">
+									<span className="font-medium">{s.label}</span>
 									<span className="text-muted-foreground">
 										{" "}
-										· {RUN_STATUS_LABEL[r.status]} · {formatTimeAgo(r.createdAt)}
+										· {s.eventsInRange} events in range
 									</span>
-								</button>
-							</li>
-						))}
-					</ul>
-				)}
-				<p className="text-[11px] text-muted-foreground">{PAGE.adminNote}</p>
-			</section>
+									{previewNotes(s).map((n) => (
+										<p key={n} className="text-[11px] text-muted-foreground">
+											{n}
+										</p>
+									))}
+								</li>
+							))}
+						</ul>
+					)}
+				</section>
+			)}
 
-			{detail && <RunDetail run={detail} onCancel={() => void cancel(detail.id)} />}
+			{tab === "reports" && (
+				<section className="space-y-2" aria-labelledby="an-runs">
+					<h2 id="an-runs" className="text-sm font-medium">
+						{PAGE.runsHeading}
+					</h2>
+					{runs.length === 0 ? (
+						<p className="text-xs text-muted-foreground">{PAGE.noRuns}</p>
+					) : (
+						<ul className="space-y-1">
+							{runs.map((r) => (
+								<li key={r.id}>
+									<button
+										type="button"
+										onClick={() => setSelected(r.id)}
+										aria-current={selected === r.id}
+										className="w-full text-left rounded border border-border bg-card px-3 py-2 text-xs hover:bg-muted min-h-[44px]"
+									>
+										<span className="font-medium">{entryTitle(r)}</span>
+										<span className="text-muted-foreground">
+											{" "}
+											· {RUN_STATUS_LABEL[r.status]} · {formatTimeAgo(r.createdAt)}
+										</span>
+									</button>
+								</li>
+							))}
+						</ul>
+					)}
+					<p className="text-[11px] text-muted-foreground">{PAGE.adminNote}</p>
+				</section>
+			)}
+
+			{tab === "reports" && detail && (
+				<RunDetail run={detail} onCancel={() => void cancel(detail.id)} />
+			)}
 		</div>
 	);
 }
