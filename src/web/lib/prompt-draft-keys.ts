@@ -84,12 +84,17 @@ let draftsPurged = false;
 /** Removes every draft key (every viewer's, the indexes too) and stops any later draft write from landing. Never throws. */
 export function purgeAllPromptDrafts(storage: PurgeableStorage | null): void {
 	draftsPurged = true;
+	purgeKeysWithPrefix(storage, DRAFT_PREFIX);
+}
+
+/** Removes every key that starts with `prefix`. Never throws: a store that refuses has nothing more to give. */
+export function purgeKeysWithPrefix(storage: PurgeableStorage | null, prefix: string): void {
 	if (!storage) return;
 	try {
 		const keys: string[] = [];
 		for (let i = 0; i < storage.length; i++) {
 			const key = storage.key(i);
-			if (key?.startsWith(DRAFT_PREFIX)) keys.push(key);
+			if (key?.startsWith(prefix)) keys.push(key);
 		}
 		for (const key of keys) storage.removeItem(key);
 	} catch {

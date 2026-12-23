@@ -70,6 +70,13 @@
  * outcome table is in no chunk yet. The limit moved to 123,800 (measured + about 125). Making the badge and notices a
  * lazy chunk behind a small gate would recover most of the roughly 3,400 they cost, at the price of tracking the
  * state change outside the lazy part so a screen reader is still told when a state turns red; not done here.
+ * AGEN-162 (the New session dialog): the dialog, its hook, the quick-launch rules and the preview client are a lazy
+ * chunk, NewSessionDialog (9,912), that loads when the dialog opens; the first-run card's offer is another,
+ * FirstRunLaunchOffer (927). The first build with the dialog imported eagerly measured index 134,923 and
+ * DashboardPage 30,318 against 123,800 and 27,200; lazy loading, a sign-out that reaches the dialog's memory by a
+ * window event instead of an import, and preload lists that name the dialog's chunk only for the dialog's own import
+ * brought them to index 123,784 (base 123,757) and DashboardPage 27,175 (base 26,306) without moving either limit.
+ * The dialog must not be in index: `DIALOG_MARKERS` below are strings only the dialog chunk may carry.
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -101,7 +108,21 @@ export const BUDGETS: Budget[] = [
 	{ chunk: "index", maxGzip: 123_800, measured: 123_674 },
 	{ chunk: "SetupPage", maxGzip: 10_300, measured: 9_774 },
 	{ chunk: "OpenCodePluginFiles", maxGzip: 24_000, measured: 23_905 },
+	{ chunk: "NewSessionDialog", maxGzip: 10_800, measured: 9_912 },
+	{ chunk: "FirstRunLaunchOffer", maxGzip: 1_000, measured: 927 },
 ];
+
+/** Text only the New session dialog may carry: finding it in the entry or dashboard chunk means it went eager. */
+export const DIALOG_MARKERS = ["Starts an agent on one of your hosts"];
+/** The chunks that must not carry it. */
+export const DIALOG_FREE_CHUNKS = ["index", "DashboardPage"];
+
+/** Which of the chunks that must stay free of the dialog carry one of its markers. */
+export function dialogLeaks(texts: Record<string, string>): string[] {
+	return DIALOG_FREE_CHUNKS.filter((chunk) =>
+		DIALOG_MARKERS.some((marker) => texts[chunk]?.includes(marker)),
+	);
+}
 
 /** A missing chunk fails: a renamed chunk must not silently escape its budget. `scale` shrinks every limit (the self-test). */
 export function checkBudget(
@@ -132,9 +153,11 @@ export function main(argv: string[] = process.argv.slice(2)): number {
 	}
 	const sizes: Record<string, number> = {};
 	let zod: string | null = null;
+	const texts: Record<string, string> = {};
 	for (const file of files) {
 		const bytes = readFileSync(join(dir, file));
 		const name = file.replace(/-[\w-]{6,}\.js$/, "");
+		if (DIALOG_FREE_CHUNKS.includes(name)) texts[name] = bytes.toString("utf8");
 		sizes[name] = Math.max(sizes[name] ?? 0, gzipSync(bytes).length);
 		if (!zod && bytes.includes("ZodError")) zod = file;
 	}
@@ -144,6 +167,10 @@ export function main(argv: string[] = process.argv.slice(2)): number {
 			`${f.ok ? "ok  " : "FAIL"} ${f.chunk}: ${f.gzip ?? "missing"} gzip bytes (limit ${f.max})`,
 		);
 		failed ||= !f.ok;
+	}
+	for (const chunk of dialogLeaks(texts)) {
+		console.log(`FAIL ${chunk} carries the New session dialog; it must load lazily`);
+		failed = true;
 	}
 	if (zod) {
 		console.log(`FAIL ${zod} carries zod`);

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
 	EMPTY_PROMPT_HELP,
-	PENDING_TTL_MS,
 	type PendingAttempt,
 	type PendingStorage,
 	QUICK_LAUNCH_INFO_WARNINGS,
@@ -13,7 +12,6 @@ import {
 	buildQuickLaunchBody,
 	buildQuickPreviewBody,
 	classifyCreateOutcome,
-	clearPending,
 	defaultHostId,
 	defaultQuickLaunchForm,
 	defaultQuickLaunchMode,
@@ -24,7 +22,6 @@ import {
 	orderHosts,
 	previewMatchesForm,
 	privilegeLabel,
-	readPending,
 	writePending,
 } from "../../shared/quick-launch.js";
 import type {
@@ -35,6 +32,14 @@ import type {
 } from "../../shared/types.js";
 import { plainErrorMessage } from "../lib/api-errors.js";
 import { api } from "../lib/api.js";
+import {
+	clearAnyPending,
+	forgetQuickLaunchMemory,
+	hasPendingQuickLaunch,
+	memory,
+	readAnyPending,
+	sessionStorageOrNull,
+} from "../lib/quick-launch-memory.js";
 import { createRequestOrder } from "../lib/request-order.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useUserStore } from "../stores/user-store.js";
@@ -99,58 +104,7 @@ export type HostsLoad =
 	| { phase: "error"; message: string }
 	| { phase: "ready"; supervisors: SupervisorRecord[] };
 
-interface Remembered {
-	form: QuickLaunchForm;
-}
-
-/** D15: the form lives in module memory for the page's life. Cleared after a stored launch and on sign-out. */
-let remembered: Remembered | null = null;
-
-/**
- * Pending attempts the browser wouldn't keep (storage full, blocked, or absent), per viewer, for this page's
- * life: closing and reopening the dialog still finds the request, so Start again reuses its id. A reload loses it.
- */
-const unsaved = new Map<string, PendingAttempt>();
-
-function readAnyPending(
-	storage: PendingStorage | null,
-	viewer: string,
-	now: number,
-): { entry: PendingAttempt; saved: boolean } | null {
-	const stored = storage ? readPending(storage, viewer, now) : null;
-	if (stored) return { entry: stored, saved: true };
-	const held = unsaved.get(viewer);
-	if (held && now - held.savedAt < PENDING_TTL_MS) return { entry: held, saved: false };
-	unsaved.delete(viewer);
-	return null;
-}
-
-function clearAnyPending(storage: PendingStorage | null, viewer: string): void {
-	if (storage) clearPending(storage, viewer);
-	unsaved.delete(viewer);
-}
-
-/** Is there a launch that may not have started? Read by the dashboard's reminder. */
-export function hasPendingQuickLaunch(
-	viewer: string,
-	storage: PendingStorage | null = sessionStorageOrNull(),
-	now = Date.now(),
-): boolean {
-	return readAnyPending(storage, viewer, now) !== null;
-}
-
-export function forgetQuickLaunchMemory(): void {
-	remembered = null;
-	unsaved.clear();
-}
-
-function sessionStorageOrNull(): PendingStorage | null {
-	try {
-		return typeof window === "undefined" ? null : (window.sessionStorage ?? null);
-	} catch {
-		return null;
-	}
-}
+export { forgetQuickLaunchMemory, hasPendingQuickLaunch };
 
 export interface QuickLaunchOptions {
 	/** Where a pending attempt is kept. Defaults to the browser's sessionStorage; null keeps none. */
@@ -208,7 +162,7 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 	const locked = pending !== null;
 	// A restored attempt rebuilds the whole form from the stored body, so the summary and a later Edit start from what was sent.
 	const [form, setForm] = useState<QuickLaunchForm>(() =>
-		pending ? formFromBody(pending.body) : (remembered?.form ?? defaultQuickLaunchForm()),
+		pending ? formFromBody(pending.body) : (memory.remembered?.form ?? defaultQuickLaunchForm()),
 	);
 	useEffect(() => {
 		if (pending && phase === "idle") setPhase("restored");
@@ -247,7 +201,7 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 			hosts.supervisors,
 			userId,
 			instanceMode,
-			remembered?.form.hostId || null,
+			memory.remembered?.form.hostId || null,
 			hostLabel,
 		);
 		setHostReason(choice.reason ?? null);
@@ -269,7 +223,7 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 
 	// Remember the form (not the acknowledgements) while the dialog is open.
 	useEffect(() => {
-		if (!locked) remembered = { form };
+		if (!locked) memory.remembered = { form };
 	}, [form, locked]);
 
 	const resetAcks = useCallback(() => {
@@ -513,7 +467,7 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 				setPhase("idle");
 				return null;
 			}
-			remembered = null;
+			memory.remembered = null;
 			setCreated(res.launchRequest);
 			setPhase("idle");
 			return res.launchRequest;
@@ -528,7 +482,7 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 				return null;
 			}
 			const saved = storage !== null && writePending(storage, viewer, entry);
-			if (!saved) unsaved.set(viewer, entry);
+			if (!saved) memory.unsaved.set(viewer, entry);
 			setSavedDurably(saved);
 			setFailedSends((n) => n + 1);
 			// The page shows the request exactly as it was sent, so a retry in place can't look different from it.

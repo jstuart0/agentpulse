@@ -8,6 +8,7 @@
  * the mapping (`launch-privileges.ts`) accepts. The server's mapping and the supervisor's enforcement are
  * the boundary.
  */
+import { type LaunchHost, isLiveHost } from "./quick-launch-host.js";
 import type {
 	ApprovalPolicy,
 	LaunchMode,
@@ -20,8 +21,6 @@ import type {
 export const QUICK_LAUNCH_TEMPLATE_NAME = "Quick start";
 export const SESSION_NAME_MAX_CHARS = 120;
 export const PROMPT_MAX_CHARS = 12000;
-export const PENDING_TTL_MS = 60 * 60 * 1000;
-export const PENDING_KEY_PREFIX = "agentpulse.quickLaunch.pending.";
 export const RECENT_DIRECTORIES_MAX = 10;
 export const RECENT_LAUNCHES_MAX = 5;
 export const EMPTY_PROMPT_HELP = "Leave empty to start with 'Continue working on this project.'";
@@ -303,127 +302,6 @@ export function previewMatchesForm(
 }
 
 // ---------------------------------------------------------------------------------------------------
-// A pending attempt (survives the reload a failed fetch can cause)
-
-export interface PendingAttempt {
-	content: string;
-	id: string;
-	body: QuickLaunchBody;
-	savedAt: number;
-}
-
-export interface PendingStorage {
-	readonly length: number;
-	key(index: number): string | null;
-	getItem(key: string): string | null;
-	setItem(key: string, value: string): void;
-	removeItem(key: string): void;
-}
-
-export function quickLaunchKey(viewer: string): string {
-	return `${PENDING_KEY_PREFIX}${viewer}`;
-}
-
-function parsePending(raw: string | null): PendingAttempt | null {
-	if (raw === null) return null;
-	try {
-		const v = JSON.parse(raw) as Partial<PendingAttempt> | null;
-		if (
-			!v ||
-			typeof v.content !== "string" ||
-			typeof v.id !== "string" ||
-			typeof v.savedAt !== "number" ||
-			!Number.isFinite(v.savedAt) ||
-			!v.body ||
-			typeof v.body !== "object"
-		) {
-			return null;
-		}
-		return { content: v.content, id: v.id, body: v.body, savedAt: v.savedAt };
-	} catch {
-		return null;
-	}
-}
-
-/**
- * This viewer's pending attempt, if it is under an hour old. An expired entry, an unreadable one and every
- * other viewer's entry are removed on the way.
- */
-export function readPending(
-	storage: PendingStorage,
-	viewer: string,
-	now: number,
-): PendingAttempt | null {
-	// Browser storage can throw (private mode, a full quota, a policy): an unreadable store holds nothing.
-	try {
-		return readPendingUnchecked(storage, viewer, now);
-	} catch {
-		return null;
-	}
-}
-
-function readPendingUnchecked(
-	storage: PendingStorage,
-	viewer: string,
-	now: number,
-): PendingAttempt | null {
-	const own = quickLaunchKey(viewer);
-	const keys: string[] = [];
-	for (let i = 0; i < storage.length; i++) {
-		const key = storage.key(i);
-		if (key?.startsWith(PENDING_KEY_PREFIX)) keys.push(key);
-	}
-	let found: PendingAttempt | null = null;
-	for (const key of keys) {
-		if (key !== own) {
-			storage.removeItem(key);
-			continue;
-		}
-		const entry = parsePending(storage.getItem(key));
-		if (entry && now - entry.savedAt < PENDING_TTL_MS && entry.savedAt <= now + 60_000)
-			found = entry;
-		else storage.removeItem(key);
-	}
-	return found;
-}
-
-/** Keeps the attempt for a reload. False when the browser wouldn't take it (the caller then says so). */
-export function writePending(
-	storage: PendingStorage,
-	viewer: string,
-	attempt: PendingAttempt,
-): boolean {
-	try {
-		storage.setItem(quickLaunchKey(viewer), JSON.stringify(attempt));
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-export function clearPending(storage: PendingStorage, viewer: string): void {
-	try {
-		storage.removeItem(quickLaunchKey(viewer));
-	} catch {
-		// nothing was stored that we could remove
-	}
-}
-
-/** Sign-out: every viewer's pending attempt. */
-export function purgeAllPending(storage: PendingStorage): void {
-	try {
-		const keys: string[] = [];
-		for (let i = 0; i < storage.length; i++) {
-			const key = storage.key(i);
-			if (key?.startsWith(PENDING_KEY_PREFIX)) keys.push(key);
-		}
-		for (const key of keys) storage.removeItem(key);
-	} catch {
-		// an unusable store holds nothing to purge
-	}
-}
-
-// ---------------------------------------------------------------------------------------------------
 // Privilege wording
 
 export const CLAUDE_NO_SANDBOX_LINE =
@@ -486,17 +364,6 @@ export function privilegeLabel(
 
 export type InstanceModeForLaunch = "solo" | "team" | "unknown";
 
-export interface LaunchHost {
-	id: string;
-	hostName: string;
-	status: string;
-	ownerUserId?: string | null;
-}
-
-export function isLiveHost(host: Pick<LaunchHost, "status">): boolean {
-	return host.status === "connected";
-}
-
 /** Live hosts in the order the dialog offers them: in team mode the viewer's own first, then by label. */
 export function orderHosts<T extends LaunchHost>(
 	hosts: readonly T[],
@@ -545,14 +412,6 @@ export function defaultHostId<T extends LaunchHost>(
 	return { id: fallback?.id ?? null };
 }
 
-/** True only when a host request succeeded and lists a live host. A failed request is no offer. */
-export function firstRunLaunchOffer(
-	result: { supervisors: readonly Pick<LaunchHost, "status">[] } | { error: unknown },
-): boolean {
-	if ("error" in result) return false;
-	return result.supervisors.some(isLiveHost);
-}
-
 // ---------------------------------------------------------------------------------------------------
 // Directory suggestions
 
@@ -593,3 +452,7 @@ export function directorySuggestions(
 	}
 	return out;
 }
+
+// Re-exported so the dialog, its hook and the tests keep one import path; the light modules hold the code.
+export * from "./quick-launch-host.js";
+export * from "./quick-launch-pending.js";

@@ -18,7 +18,7 @@ import { DashboardViewControls, ScratchToggle } from "../components/DashboardVie
 import { PRIMARY_BUTTON } from "../components/DialogParts.js";
 import { FirstRunLaunchCard } from "../components/FirstRunLaunchCard.js";
 import { FirstRunWelcome } from "../components/FirstRunWelcome.js";
-import { NewSessionDialog } from "../components/NewSessionDialog.js";
+import { LazyNewSessionDialog, PendingLaunchReminder } from "../components/LazyNewSessionDialog.js";
 import { OwnerSelect } from "../components/OwnerSelect.js";
 import { ScopeSwitch } from "../components/ScopeSwitch.js";
 import { SelectedSessionActions } from "../components/SelectedSessionActions.js";
@@ -34,7 +34,6 @@ import { useNoteUnknownOwners } from "../hooks/useNoteUnknownOwners.js";
 import { useOperationalSessionList } from "../hooks/useOperationalSessionList.js";
 import { useOwnerGroupStats } from "../hooks/useOwnerGroupStats.js";
 import { useOwnershipUi } from "../hooks/useOwnershipUi.js";
-import { hasPendingQuickLaunch } from "../hooks/useQuickLaunch.js";
 import { useSessions } from "../hooks/useSessions.js";
 import { type ListedTab, useTabSessionList } from "../hooks/useTabSessionList.js";
 import { ApiError, api } from "../lib/api.js";
@@ -43,6 +42,7 @@ import { browserStorage } from "../lib/id-set-storage.js";
 import { ownerChipVisible } from "../lib/owner-chip.js";
 import { ownerLabel } from "../lib/owner-label.js";
 import { type DashboardScope, OWNER_ALL, OWNER_ME, personOwnerId } from "../lib/owner-scope.js";
+import { hasPendingQuickLaunch } from "../lib/quick-launch-pending-check.js";
 import { canAcknowledgeSession, cn, formatDuration } from "../lib/utils.js";
 import { useConnectionStore } from "../stores/connection-store.js";
 import { useSessionStore } from "../stores/session-store.js";
@@ -812,19 +812,10 @@ export function DashboardPage() {
 							: "Your AI coding agents, all in one place"}
 					</p>
 					{launchMayBePending && !newSessionOpen && (
-						<p className="mt-2 text-sm text-amber-800 dark:text-amber-300">
-							A launch may not have finished starting.{" "}
-							<button
-								type="button"
-								className="min-h-[44px] underline md:min-h-0"
-								onClick={() => setNewSessionOpen(true)}
-							>
-								Review it
-							</button>
-						</p>
+						<PendingLaunchReminder className="mt-2" onReview={() => setNewSessionOpen(true)} />
 					)}
 					{newSessionOpen && (
-						<NewSessionDialog
+						<LazyNewSessionDialog
 							onClose={() => setNewSessionOpen(false)}
 							fallbackFocusId="dashboard-heading"
 						/>

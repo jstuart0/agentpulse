@@ -1,8 +1,7 @@
-import { purgeAllPending } from "../../shared/quick-launch.js";
+import { PENDING_KEY_PREFIX } from "../../shared/quick-launch-keys.js";
 import { browserStorage } from "../lib/id-set-storage.js";
-import { purgeAllPromptDrafts } from "../lib/prompt-draft-keys.js";
+import { purgeAllPromptDrafts, purgeKeysWithPrefix } from "../lib/prompt-draft-keys.js";
 import { useUserStore } from "../stores/user-store.js";
-import { forgetQuickLaunchMemory } from "./useQuickLaunch.js";
 
 /**
  * Sign-out always ends in a full page load, so no store keeps the previous
@@ -29,9 +28,10 @@ export function useSignOut() {
 
 	async function handleSignOut() {
 		purgeAllPromptDrafts(browserStorage());
-		forgetQuickLaunchMemory();
+		// The New session dialog (when it has loaded) forgets its remembered form and unsaved attempt.
+		window.dispatchEvent(new Event("agentpulse:sign-out"));
 		try {
-			purgeAllPending(window.sessionStorage);
+			purgeKeysWithPrefix(window.sessionStorage, PENDING_KEY_PREFIX);
 		} catch {
 			// No session storage: nothing was kept.
 		}

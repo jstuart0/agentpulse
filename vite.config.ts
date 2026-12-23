@@ -7,6 +7,9 @@ const pkg = JSON.parse(readFileSync(path.resolve(__dirname, "package.json"), "ut
 	version: string;
 };
 
+const DIALOG_SHARED =
+	/ChoiceGroup|DialogParts|DialogShell|EffectivePrivilegesSummary|useDialogFocusTrap/;
+
 export default defineConfig({
 	plugins: [react()],
 	define: {
@@ -22,6 +25,16 @@ export default defineConfig({
 	build: {
 		outDir: "../../dist/web",
 		emptyOutDir: true,
+		modulePreload: {
+			// `filename` is the chunk being imported. The dialog is imported from pages that already hold most of
+			// what it needs, so it lists only its own pieces; every other chunk leaves those pieces out of its
+			// preload list. Each name costs the entry chunk's map and the importer's, for a request the browser
+			// makes a moment later anyway.
+			resolveDependencies: (filename, deps) =>
+				/NewSessionDialog/.test(filename)
+					? deps.filter((dep) => /NewSessionDialog/.test(dep))
+					: deps.filter((dep) => !DIALOG_SHARED.test(dep)),
+		},
 	},
 	server: {
 		port: 5173,
