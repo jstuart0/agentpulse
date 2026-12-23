@@ -218,7 +218,7 @@ describePostgresOnly("Postgres: a database migrated through main's 0023 then get
 			});
 			const before = await client`select to_regclass('transcript_cursors') as t`;
 			expect(before[0]?.t).toBeNull();
-			await client`insert into sessions (session_id, agent_type) values ('s-up', 'claude_code')`;
+			await client`insert into sessions (id, session_id, agent_type) values ('sid', 's-up', 'claude_code')`;
 			await migrate(db, { migrationsFolder: join(ROOT, "postgres") });
 			await client`insert into transcript_cursors (session_id, updated_at) values ('s-up', 'x')`;
 			const rows = await client`select session_id from sessions`;
