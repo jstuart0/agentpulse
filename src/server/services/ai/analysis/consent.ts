@@ -31,6 +31,7 @@ import { executeRows } from "../../../db/sql-helpers.js";
 import { assertCanGrantAnalysisConsent, canReadSession } from "../../authorization.js";
 import { EFFECTIVE_MACHINE } from "../../effective-machine.js";
 import { getMode, getModeOn } from "../../instance-mode.js";
+import { sessionEventsInRange } from "./scope.js";
 
 export const CONSENT_STATE_MAX_IDS = 200;
 
@@ -330,7 +331,7 @@ export async function listWorklogCandidates(
 				query.onlyOwnerUserId === null
 					? undefined
 					: eq(sessions.ownerUserId, query.onlyOwnerUserId),
-				sql`EXISTS (SELECT 1 FROM events WHERE events.session_id = ${sessions.sessionId} AND events.id BETWEEN ${query.lo} AND ${query.hi})`,
+				sql`EXISTS (SELECT 1 FROM events WHERE ${sessionEventsInRange(sql`${sessions.sessionId}`, query.lo, query.hi)})`,
 			),
 		)
 		.orderBy(desc(sessions.lastActivityAt), sessions.sessionId)

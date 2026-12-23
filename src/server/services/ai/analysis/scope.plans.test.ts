@@ -13,6 +13,7 @@ const slow = process.env.AGENTPULSE_SLOW_TESTS === "1";
 const { sql } = await import("drizzle-orm");
 const { getDb, getSqlite, initializeDatabase } = await import("../../../db/client.js");
 const scope = await import("./scope.js");
+const { countDbCalls } = await import("../../../test-utils/db-call-counter.js");
 
 const ROWS = Number(process.env.AGENTPULSE_ANALYSIS_PLAN_ROWS ?? 200_000);
 const SID = "plan-analysis-s1";
@@ -54,6 +55,11 @@ describeSqliteOnly("on SQLite", () => {
 				[SID, 1, 1_000_000_000],
 			);
 			expect(countPlan).toContain("COVERING INDEX");
+			// The figure is per statement, so the divisor is the statements one call really issues.
+			const statements = await countDbCalls(async () => {
+				await scope.countWindow([SID], FROM, TO);
+			});
+			expect(statements).toBeGreaterThanOrEqual(4);
 			const times: number[] = [];
 			for (let i = 0; i < 9; i++) {
 				const started = performance.now();
@@ -61,9 +67,46 @@ describeSqliteOnly("on SQLite", () => {
 				times.push(performance.now() - started);
 			}
 			times.sort((a, b) => a - b);
-			const perStatement = times.map((t) => t / 8);
+			const perStatement = times.map((t) => t / statements);
 			expect(perStatement[4] ?? 0).toBeLessThanOrEqual(25);
 			expect(perStatement.at(-1) ?? 0).toBeLessThanOrEqual(50);
+		},
+	);
+});
+
+const SMALL_ROWS = Number(process.env.AGENTPULSE_ANALYSIS_PLAN_SMALL_ROWS ?? 1_000_000);
+
+describeSqliteOnly("on SQLite, many small rows", () => {
+	test.skipIf(!slow)(
+		"the per-session count reads the covering index at a million small rows over many sessions",
+		async () => {
+			const sqlite = getSqlite();
+			sqlite.run(
+				`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 999)
+			 INSERT INTO sessions (id, session_id, agent_type, status) SELECT lower(hex(randomblob(16))), 'plan-small-' || i, 'claude_code', 'active' FROM n`,
+			);
+			sqlite.run(
+				`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${SMALL_ROWS})
+			 INSERT INTO events (session_id, event_type, raw_payload, created_at)
+			 SELECT 'plan-small-' || (i % 1000), 'UserPromptSubmit', '{}', strftime('%Y-%m-%d %H:%M:%S', '2041-01-01 00:00:00', '+' || (i % 80000) || ' seconds') FROM n`,
+			);
+			sqlite.run("ANALYZE");
+			const plan = (
+				(await getDb().all(
+					sql`EXPLAIN QUERY PLAN SELECT COUNT(*) FROM (SELECT 1 FROM events WHERE ${scope.sessionEventsInRange(sql`${"plan-small-7"}`, 1, 1_000_000_000)} LIMIT 50001) AS capped`,
+				)) as Array<{ detail: string }>
+			)
+				.map((r) => r.detail)
+				.join(" | ");
+			expect(plan).toContain("COVERING INDEX");
+			expect(plan).not.toContain("SCAN events");
+			const started = performance.now();
+			await scope.countWindow(
+				["plan-small-7"],
+				new Date("2041-01-01T00:00:00Z"),
+				new Date("2041-01-02T00:00:00Z"),
+			);
+			expect(performance.now() - started).toBeLessThanOrEqual(500);
 		},
 	);
 });
@@ -84,4 +127,27 @@ describePostgresOnly("on Postgres", () => {
 		);
 		expect(plan).toContain("idx_events_created_at_id");
 	});
+
+	test.skipIf(!slow)(
+		"the per-session count and edge reads use the (session_id, id) index",
+		async () => {
+			const db = getDb() as unknown as { execute: (q: unknown) => Promise<unknown[]> };
+			await db.execute(
+				sql`INSERT INTO sessions (id, session_id, agent_type, status) SELECT gen_random_uuid(), 'plan-pg-' || g, 'claude_code', 'active' FROM generate_series(0, 199) g`,
+			);
+			await db.execute(sql`INSERT INTO events (session_id, event_type, raw_payload, created_at)
+			SELECT 'plan-pg-' || (g % 200), 'UserPromptSubmit', '{}', to_char(timestamp '2041-01-01 00:00:00' + (g % 80000) * interval '1 second', 'YYYY-MM-DD HH24:MI:SS') FROM generate_series(1, ${SMALL_ROWS}) g`);
+			await db.execute(sql`VACUUM ANALYZE events`);
+			const plans = [
+				sql`EXPLAIN SELECT COUNT(*) FROM (SELECT 1 FROM events WHERE ${scope.sessionEventsInRange(sql`${"plan-pg-7"}`, 1, 1_000_000_000)} LIMIT 50001) AS capped`,
+				sql`EXPLAIN SELECT created_at FROM events WHERE ${scope.sessionEventsInRange(sql`${"plan-pg-7"}`, null, 1_000_000_000)} ORDER BY session_id DESC, id DESC LIMIT 1`,
+				sql`EXPLAIN SELECT created_at FROM events WHERE ${scope.sessionEventsInRange(sql`${"plan-pg-7"}`, 1, null)} ORDER BY session_id, id LIMIT 1`,
+			];
+			for (const query of plans) {
+				const plan = JSON.stringify(await db.execute(query));
+				expect(plan).toContain("idx_events_session_id_id");
+				expect(plan).not.toContain("Seq Scan");
+			}
+		},
+	);
 });

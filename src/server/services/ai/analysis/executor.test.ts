@@ -389,6 +389,15 @@ describe("consent and authority", () => {
 });
 
 describe("authority fixes (review batch)", () => {
+	test("with auth off a run the person started is theirs, in the detail and in the list", async () => {
+		const { id } = await oneRun();
+		const viewer = { userId: null, keyId: null, role: "admin" as const, mode: "solo" as const };
+		const view = await store.getRunForViewer(id, viewer);
+		expect(view?.mine).toBe(true);
+		const list = await store.listRunsForViewer(viewer);
+		expect(list.find((r) => r.id === id)?.mine).toBe(true);
+	});
+
 	test("a run whose own key was revoked stops, even though a person owns the key", async () => {
 		const owner = await T.seedLocalUser("revoke-own");
 		await T.setStoredMode("team");
@@ -457,6 +466,7 @@ describe("authority fixes (review batch)", () => {
 		try {
 			expect(await voidSoloEraConsentAtBoot()).toBe(1);
 		} finally {
+			// biome-ignore lint/performance/noDelete: an unset variable, not the string "undefined"
 			if (previous === undefined) delete process.env.AGENTPULSE_MODE;
 			else process.env.AGENTPULSE_MODE = previous;
 		}

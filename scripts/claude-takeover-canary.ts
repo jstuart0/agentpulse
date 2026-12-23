@@ -1244,7 +1244,6 @@ export function headlessEnv(run: Run): () => void {
 	const name = run.login === "key" ? "ANTHROPIC_API_KEY" : "CANARY_HELPER_VALUE";
 	process.env[name] = run.key;
 	return () => {
-		// biome-ignore lint/performance/noDelete: an unset variable, not the string "undefined"
 		delete process.env[name];
 	};
 }
@@ -2662,7 +2661,7 @@ const BASE_SCENARIOS: Record<(typeof BASE_SCENARIO_IDS)[number], ScenarioFn> = {
 			}),
 		);
 		if (!pre) return out;
-		const { host, s, n } = pre;
+		const { host, s } = pre;
 		try {
 			void promptAndWait(
 				run,

@@ -179,6 +179,10 @@ jobs:
           AGENTPULSE_TEST_BACKEND: postgres
           AGENTPULSE_TEST_PG_URL: postgres://agentpulse_test:agentpulse_test@localhost:5432/agentpulse_test
           DATABASE_URL: postgres://agentpulse_test:agentpulse_test@localhost:5432/agentpulse_test
+          # The scope plan test is slow-gated; the plan shape is the same at any size, so the row counts are small.
+          AGENTPULSE_SLOW_TESTS: "1"
+          AGENTPULSE_ANALYSIS_PLAN_ROWS: "50000"
+          AGENTPULSE_ANALYSIS_PLAN_SMALL_ROWS: "200000"
         shell: bash
         run: |
           bun test --reporter=junit --reporter-outfile=analysis-junit.xml \
@@ -190,6 +194,8 @@ jobs:
             src/server/services/ai/analysis/runs-store.test.ts \
             src/server/services/ai/analysis/runs-store.invariant.test.ts \
             src/server/services/ai/analysis/runs-store.concurrency.test.ts \
+            src/server/services/ai/analysis/runs-store.withdrawal.test.ts \
+            src/server/services/ai/analysis/runs-store.capdate.test.ts \
             src/server/services/ai/analysis/scope.plans.test.ts \
             src/server/services/ai/analysis/executor.test.ts \
             src/server/services/ai/analysis/executor-spend.test.ts \
@@ -218,4 +224,21 @@ jobs:
             "invariant holds after boot recovery" \
             "member cannot read another member's run" \
             "session delete purges on the next pass" \
-            "quota row tied to a queued or running run is kept"
+            "quota row tied to a queued or running run is kept" \
+            "the per-session count and edge reads use the (session_id, id) index" \
+            "a session in more runs than one batch loses every report, and queued ones release their slot" \
+            "a run just after UTC midnight still counts on the person's local day" \
+            "a long session read for an earlier day reads that day's evidence" \
+            "a run whose own key was revoked stops, even though a person owns the key" \
+            "an owner change between the consent check and dispatch stops the send" \
+            "a withdrawal aborts the call in flight without waiting for the provider" \
+            "withdraw during the call fails the run and stores nothing" \
+            "no outstanding reservation after any terminal path" \
+            "reservation crossing midnight settles on its own day" \
+            "analysis share refuses past half the cap" \
+            "quiet tick is one statement" \
+            "daily cap leaves no row and the date is caught up tomorrow" \
+            "run at the cutoff is kept, one ms older is deleted" \
+            "quota row two days old is deleted, one day old is kept" \
+            "manual no-session attempts count toward the five-attempt allowance" \
+            "team mode with no user id reads no one's sessions"

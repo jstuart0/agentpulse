@@ -2,7 +2,12 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ANALYSIS_RUN_STATUSES, ANALYSIS_SESSION_EXCLUSIONS } from "./analysis-report.js";
+import {
+	ANALYSIS_ERROR_CODES,
+	ANALYSIS_PURGE_REASONS,
+	ANALYSIS_RUN_STATUSES,
+	ANALYSIS_SESSION_EXCLUSIONS,
+} from "./analysis-report.js";
 
 const mcp = readFileSync(
 	join(import.meta.dir, "../../packages/agentpulse-mcp/src/types.ts"),
@@ -37,6 +42,12 @@ describe("analysis report contract: MCP copy equals shared", () => {
 	test("run statuses and session exclusions", () => {
 		expect(listOf(mcp, "ANALYSIS_RUN_STATUSES")).toEqual([...ANALYSIS_RUN_STATUSES]);
 		expect(listOf(mcp, "ANALYSIS_SESSION_EXCLUSIONS")).toEqual([...ANALYSIS_SESSION_EXCLUSIONS]);
+	});
+
+	test("error codes and purge reasons are the same sets", () => {
+		expect(new Set(listOf(mcp, "ANALYSIS_ERROR_CODES"))).toEqual(new Set(ANALYSIS_ERROR_CODES));
+		expect(new Set(listOf(mcp, "ANALYSIS_PURGE_REASONS"))).toEqual(new Set(ANALYSIS_PURGE_REASONS));
+		expect(ANALYSIS_ERROR_CODES.length).toBeGreaterThan(10);
 	});
 
 	test("meta, list item and tombstone carry the same keys", () => {

@@ -1316,6 +1316,34 @@ export const ANALYSIS_SESSION_EXCLUSIONS = [
 	"no_events",
 ] as const;
 export type AnalysisSessionExclusion = (typeof ANALYSIS_SESSION_EXCLUSIONS)[number];
+/** `last_error_code` values of a run, plus the routes' refusal codes. */
+export const ANALYSIS_ERROR_CODES = [
+	"ai_inactive",
+	"analysis_disabled",
+	"no_provider",
+	"no_sessions",
+	"spend_cap_reached",
+	"analysis_spend_share_reached",
+	"provider_auth",
+	"provider_rate_limit",
+	"provider_timeout",
+	"provider_refused",
+	"provider_error",
+	"output_truncated",
+	"parse_failed",
+	"interrupted",
+	"internal_error",
+	"not_authorized",
+	"consent_missing",
+	"consent_withdrawn",
+] as const;
+export type AnalysisErrorCode = (typeof ANALYSIS_ERROR_CODES)[number];
+export const ANALYSIS_PURGE_REASONS = [
+	"consent_withdrawn",
+	"consent_missing",
+	"retention",
+] as const;
+export type AnalysisPurgeReason = (typeof ANALYSIS_PURGE_REASONS)[number];
 
 export interface AnalysisRunListItem {
 	kind: "run";

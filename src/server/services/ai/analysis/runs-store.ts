@@ -118,9 +118,11 @@ export function ownsRunCondition(viewer: RunViewer) {
 	return sql`(${byUser} OR ${byKey})`;
 }
 
+/** Whether the run is the viewer's own: the run's subject is the viewer's subject (auth off is `local` on both sides). */
 function mineOf(viewer: RunViewer, run: Pick<RunRow, "requestedByUserId" | "requestedByKeyId">) {
 	if (run.requestedByUserId !== null) return viewer.userId === run.requestedByUserId;
-	return viewer.keyId !== null && viewer.keyId === run.requestedByKeyId;
+	if (run.requestedByKeyId !== null) return viewer.keyId === run.requestedByKeyId;
+	return viewer.userId === null && viewer.keyId === null;
 }
 
 // ── create ──────────────────────────────────────────────────────────────────

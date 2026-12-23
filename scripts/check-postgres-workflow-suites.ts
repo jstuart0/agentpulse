@@ -49,6 +49,8 @@ export const EXPECTED_SUITES: readonly string[] = [
 	"src/server/services/ai/analysis/runs-store.test.ts",
 	"src/server/services/ai/analysis/runs-store.invariant.test.ts",
 	"src/server/services/ai/analysis/runs-store.concurrency.test.ts",
+	"src/server/services/ai/analysis/runs-store.withdrawal.test.ts",
+	"src/server/services/ai/analysis/runs-store.capdate.test.ts",
 	"src/server/services/ai/analysis/scope.plans.test.ts",
 	"src/server/services/ai/analysis/executor.test.ts",
 	"src/server/services/ai/analysis/executor-spend.test.ts",
