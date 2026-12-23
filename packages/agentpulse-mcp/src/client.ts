@@ -301,7 +301,8 @@ export interface AgentPulseClient {
 	getLaunch(launchId: string): Promise<GetLaunchResult>;
 	getInbox(params?: GetInboxParams): Promise<Inbox>;
 	/** GET /ai/analysis/runs: list rows carry counts and codes, never report text (AGEN-165). */
-	listAnalysisRuns(): Promise<{ runs: AnalysisRunListEntry[] }>;
+	/** GET /ai/analysis/runs[?kind=worklog]: a report list by default, the daily work-log runs for `worklog`. */
+	listAnalysisRuns(kind?: "report" | "worklog"): Promise<{ runs: AnalysisRunListEntry[] }>;
 	/** GET /ai/analysis/runs/:id?view=meta: counts and codes by session id; the report body is human-only. */
 	getAnalysisRun(runId: string): Promise<GetAnalysisRunResult>;
 
@@ -668,7 +669,10 @@ export function createHttpClient(options: CreateHttpClientOptions): AgentPulseCl
 				})}`,
 			),
 
-		listAnalysisRuns: () => request<{ runs: AnalysisRunListEntry[] }>("/ai/analysis/runs"),
+		listAnalysisRuns: (kind) =>
+			request<{ runs: AnalysisRunListEntry[] }>(
+				kind === "worklog" ? "/ai/analysis/runs?kind=worklog" : "/ai/analysis/runs",
+			),
 		getAnalysisRun: (runId) =>
 			request<GetAnalysisRunResult>(`/ai/analysis/runs/${encodeURIComponent(runId)}?view=meta`),
 

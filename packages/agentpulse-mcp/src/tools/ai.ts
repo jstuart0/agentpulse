@@ -91,11 +91,11 @@ export function registerAiTools(ctx: ToolContext, flags: ScopeFlags): void {
 			{
 				name: "list_analysis_runs",
 				description:
-					"Cross-session analysis reports you can see: status, time range, session count, error code. Metadata only: the report text is for a signed-in person on the dashboard, never returned here. Requires AI and the analysisReports Labs flag.",
-				inputSchema: {},
+					"Cross-session analysis reports you can see: status, time range, session count, error code. With kind=worklog, the daily work-log runs instead (adds worklogDate and noSessions). Metadata only: the report and log text is for a signed-in person on the dashboard, never returned here. Requires AI and the analysisReports Labs flag.",
+				inputSchema: { kind: z.enum(["report", "worklog"]).optional() },
 			},
-			async (_args, client) => {
-				const { runs } = await client.listAnalysisRuns();
+			async (args, client) => {
+				const { runs } = await client.listAnalysisRuns(args.kind);
 				const capped = capList(runs);
 				return { runs: capped.items, ...(capped.hint ? { truncated: capped.hint } : {}) };
 			},
