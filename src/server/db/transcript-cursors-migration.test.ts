@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { sql } from "drizzle-orm";
 import "./__test_db.js";
-import { describePostgresOnly } from "../test-utils/backend.js";
+import { describePostgresOnly, describeSqliteOnly } from "../test-utils/backend.js";
 
 const { getDb, initializeDatabase } = await import("./client.js");
 const { executeRows } = await import("./sql-helpers.js");
@@ -62,7 +62,7 @@ describe("the journal and the files, on both dialects", () => {
 	}
 });
 
-describe("SQLite: the Drizzle migration and the legacy init build the same table", () => {
+describeSqliteOnly("SQLite: the Drizzle migration and the legacy init build the same table", () => {
 	function shape(db: Database) {
 		const columns = db
 			.prepare(
