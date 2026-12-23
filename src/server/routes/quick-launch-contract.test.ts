@@ -6,6 +6,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import "../db/__test_db.js";
 import {
+	QUICK_LAUNCH_INFO_WARNINGS,
+	QUICK_LAUNCH_SUPPRESSED_WARNINGS,
 	type QuickLaunchForm,
 	buildQuickLaunchBody,
 	buildQuickPreviewBody,
@@ -67,6 +69,37 @@ async function previewOf(form: QuickLaunchForm) {
 }
 
 const rows = () => getDb().select().from(launchRequests);
+
+describe("the quick start's warning filter covers what the server says", () => {
+	test("every default-form preview warning is either suppressed or informational", async () => {
+		const known = new Set([...QUICK_LAUNCH_SUPPRESSED_WARNINGS, ...QUICK_LAUNCH_INFO_WARNINGS]);
+		const seen = new Set<string>();
+		for (const form of [
+			formOf(),
+			{
+				...formOf(),
+				agentType: "codex_cli" as const,
+				launchMode: "managed_codex" as const,
+				sandboxMode: "workspace-write" as const,
+			},
+			{ ...formOf(), approvalPolicy: null },
+			{ ...formOf(), launchMode: "interactive_terminal" as const },
+		]) {
+			const preview = await previewOf(form);
+			for (const w of preview.warnings) seen.add(w);
+			const row = preview.hostCompatibility.find((h) => h.supervisorId === "ql-host");
+			for (const w of row?.warnings ?? []) seen.add(w);
+		}
+		// Kept on purpose: the agent-default note (the person chose it) and the host's own terminal limit.
+		const keptOnPurpose = (w: string) =>
+			w.startsWith("No explicit approval policy") ||
+			w === "AgentPulse cannot yet hand prompts back into the live terminal on this host.";
+		const unknown = [...seen].filter((w) => !known.has(w) && !keptOnPurpose(w));
+		expect(unknown).toEqual([]);
+		// positive control: the server really does say the sentences the lists name
+		expect(seen.has("Base instructions are empty.")).toBe(true);
+	});
+});
 
 describe("the defaults round-trip", () => {
 	test("headless Claude: the preview's host row is ok and carries the no-approver warning; the stored row has the defaults", async () => {

@@ -11,6 +11,7 @@ import {
 import type {
 	ApprovalPolicy,
 	LaunchMode,
+	LaunchRequestStatus,
 	LaunchableAgentType,
 	SandboxMode,
 } from "../../shared/types.js";
@@ -22,6 +23,7 @@ import { ChoiceGroup } from "./ChoiceGroup.js";
 import { DialogFooter, FIELD_CONTROL, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./DialogParts.js";
 import { DialogShell } from "./DialogShell.js";
 import { EffectivePrivilegesSummary } from "./templates/EffectivePrivilegesSummary.js";
+import { formatLaunchTime } from "./templates/utils.js";
 
 const DESCRIPTION = "Starts an agent on one of your hosts. Nothing runs until you press Start.";
 const MAX_CHOICE_HOSTS = 8;
@@ -39,6 +41,23 @@ const APPROVAL_LABELS: Record<string, string> = {
 	untrusted: "Ask before running commands",
 	default: "Agent default",
 };
+/** Interactive Claude asks in the host's terminal, where the person sits, not in AgentPulse. */
+const INTERACTIVE_CLAUDE_APPROVAL_LABELS: Record<string, string> = {
+	...APPROVAL_LABELS,
+	untrusted: "Ask in the host's terminal first",
+};
+const LAUNCH_STATUS_LABELS: Record<LaunchRequestStatus, string> = {
+	draft: "Draft",
+	queued: "Queued",
+	validated: "Checked",
+	rejected: "Rejected",
+	launching: "Starting",
+	awaiting_session: "Waiting for the session",
+	running: "Running",
+	completed: "Finished",
+	failed: "Failed",
+	cancelled: "Cancelled",
+};
 const SANDBOX_LABELS: Record<string, string> = {
 	"workspace-write": "Keep file changes inside the directory",
 	"read-only": "Can't change files",
@@ -47,6 +66,7 @@ const SANDBOX_LABELS: Record<string, string> = {
 const OPTION_DEFAULT = "default";
 
 const NOTE_TONE = "text-amber-800 dark:text-amber-300";
+const ERROR_TONE = "text-red-700 dark:text-red-400";
 const WARN_BOX =
 	"rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200";
 const ERROR_BOX =
@@ -97,16 +117,52 @@ export function NewSessionDialog({
 		reasons: useId(),
 		hostSelect: useId(),
 		promptHelp: useId(),
+		footerNote: useId(),
 	};
 	const errorRef = useRef<HTMLDivElement>(null);
+	const restoredRef = useRef<HTMLParagraphElement>(null);
+	const directoryRef = useRef<HTMLInputElement>(null);
+	const advancedRef = useRef<HTMLDetailsElement>(null);
+	const focusDirectoryAfterEdit = useRef(false);
 	const { form, locked, submitting } = q;
 	const body = q.pending?.body ?? null;
 	const shownCwd = body ? body.template.cwd : form.cwd.trim();
 	const shownHost = body ? q.supervisors.find((s) => s.id === body.requestedSupervisorId) : q.host;
 
 	useEffect(() => {
-		if (q.submitError) errorRef.current?.focus();
-	}, [q.submitError]);
+		if (q.submitError && !locked) errorRef.current?.focus();
+	}, [q.submitError, locked]);
+
+	// A launch that may not have started: say so first, where the person is reading.
+	useEffect(() => {
+		if (q.phase === "restored" || q.phase === "maybe_stored") restoredRef.current?.focus();
+	}, [q.phase]);
+
+	// Once the hosts are in, the directory is the next thing to fill, unless the person already moved on.
+	const hostsReady = q.hosts.phase === "ready";
+	useEffect(() => {
+		if (!hostsReady || locked) return;
+		const active = document.activeElement;
+		const onControl =
+			active instanceof HTMLElement &&
+			["INPUT", "TEXTAREA", "SELECT", "BUTTON", "SUMMARY"].includes(active.tagName);
+		if (!onControl) directoryRef.current?.focus();
+	}, [hostsReady, locked]);
+
+	// After "Edit" the form is editable again and the button that was focused is gone.
+	useEffect(() => {
+		if (!locked && focusDirectoryAfterEdit.current) {
+			focusDirectoryAfterEdit.current = false;
+			directoryRef.current?.focus();
+		}
+	}, [locked]);
+
+	// The acknowledgement can sit in Advanced: open it when one is needed so it can't be missed.
+	const ackInAdvanced =
+		q.needsAgentDefaultAck && !(form.agentType === "claude_code" && form.launchMode === "headless");
+	useEffect(() => {
+		if (ackInAdvanced && advancedRef.current) advancedRef.current.open = true;
+	}, [ackInAdvanced]);
 
 	async function start() {
 		const launch = await q.submit();
@@ -120,11 +176,12 @@ export function NewSessionDialog({
 		? (lookup(q.host.ownerUserId)?.displayName ?? "another person")
 		: null;
 
-	const announce = q.previewSettled
-		? q.hostRow && !q.hostRow.ok
-			? "This host can't run it."
-			: "Checked. Ready to start."
-		: "";
+	let announce = "";
+	if (q.previewError) announce = `Can't start: ${q.previewError}`;
+	else if (q.previewSettled) {
+		announce =
+			q.canStart || locked ? "Checked. Ready to start." : `Can't start: ${q.reasons[0] ?? ""}`;
+	}
 
 	const header = (
 		<h2 id="new-session-title" className="text-base font-semibold text-foreground">
@@ -141,8 +198,13 @@ export function NewSessionDialog({
 				<p role="alert" className="text-sm text-red-700 dark:text-red-400">
 					{q.hosts.message}
 				</p>
-				<button type="button" className={SECONDARY_BUTTON} onClick={() => void q.retryHosts()}>
-					Retry
+				<button
+					type="button"
+					className={SECONDARY_BUTTON}
+					aria-busy={q.hostsRetrying}
+					onClick={() => void q.retryHosts()}
+				>
+					{q.hostsRetrying ? "Retrying…" : "Retry"}
 				</button>
 			</div>
 		);
@@ -170,7 +232,9 @@ export function NewSessionDialog({
 			<div className="space-y-4">
 				{q.phase === "maybe_stored" || q.phase === "restored" || locked ? (
 					<div className={WARN_BOX} data-testid="maybe-stored">
-						<p>{q.submitError ?? q.pendingNotice}</p>
+						<p ref={restoredRef} role="alert" tabIndex={-1} className="focus:outline-none">
+							{q.submitError ?? q.pendingNotice}
+						</p>
 						<div className="mt-2">
 							<div className="font-medium">Your recent launches</div>
 							{q.recentLaunchesError ? (
@@ -179,18 +243,25 @@ export function NewSessionDialog({
 									<button
 										type="button"
 										className="underline"
+										aria-busy={q.recentLaunchesRetrying}
 										onClick={() => void q.retryRecentLaunches()}
 									>
-										Retry
+										{q.recentLaunchesRetrying ? "Retrying…" : "Retry"}
 									</button>
 								</p>
+							) : q.recentLaunches === null ? (
+								<p>Loading…</p>
+							) : q.recentLaunches.length === 0 ? (
+								<p>None yet, so this request didn't arrive. Press Start again to send it.</p>
 							) : (
 								<ul className="mt-1 space-y-1">
-									{(q.recentLaunches ?? []).map((l) => (
+									{q.recentLaunches.map((l) => (
 										<li key={l.id}>
 											<Link className="underline" to={`/launches/${l.id}`} onClick={onClose}>
-												{l.status} · {new Date(l.createdAt).toLocaleString()}
+												{AGENT_LABELS[l.agentType]} · {l.cwd} · {LAUNCH_STATUS_LABELS[l.status]} ·{" "}
+												{formatLaunchTime(l.createdAt)}
 											</Link>
+											{l.metadata?.clientRequestId === q.pendingRequestId && " (this request)"}
 										</li>
 									))}
 								</ul>
@@ -199,7 +270,10 @@ export function NewSessionDialog({
 						<button
 							type="button"
 							className={cn(SECONDARY_BUTTON, "mt-3")}
-							onClick={q.discardPending}
+							onClick={() => {
+								focusDirectoryAfterEdit.current = true;
+								q.discardPending();
+							}}
 						>
 							Edit (sends a new request)
 						</button>
@@ -259,7 +333,8 @@ export function NewSessionDialog({
 
 				{q.oldHost && (
 					<p className={cn("text-sm font-medium", NOTE_TONE)}>
-						Update the supervisor on {q.host ? hostLabel(q.host) : "that host"}
+						Update the supervisor on {q.host ? hostLabel(q.host) : "that host"}. Until then, it can
+						only run with Agent default.
 					</p>
 				)}
 
@@ -269,7 +344,7 @@ export function NewSessionDialog({
 					</label>
 					<input
 						id={ids.directory}
-						data-autofocus=""
+						ref={directoryRef}
 						className={FIELD_CONTROL}
 						list={ids.datalist}
 						value={form.cwd}
@@ -305,11 +380,6 @@ export function NewSessionDialog({
 							}
 						/>
 						{q.lines.approval && <p className="text-xs text-foreground">{q.lines.approval}</p>}
-						{q.preview?.effectivePrivileges && (
-							<p className="text-xs text-muted-foreground">
-								{q.preview.effectivePrivileges.enforcementScope}
-							</p>
-						)}
 						{form.approvalPolicy === null && (
 							<Ack checked={q.agentDefaultAck} onChange={q.setAgentDefaultAck} disabled={locked}>
 								I understand this uses the host's own settings, which can allow more.
@@ -342,7 +412,7 @@ export function NewSessionDialog({
 					</p>
 				</div>
 
-				<details className="rounded-md border border-border p-3">
+				<details ref={advancedRef} className="rounded-md border border-border p-3">
 					<summary className="cursor-pointer text-sm text-foreground">Advanced</summary>
 					<div className="mt-3 space-y-4">
 						<div>
@@ -370,20 +440,25 @@ export function NewSessionDialog({
 								onChange={(launchMode) => q.update({ launchMode })}
 							/>
 						)}
-						<ChoiceGroup
-							disabled={locked}
-							legend="Approval"
-							value={form.approvalPolicy ?? OPTION_DEFAULT}
-							options={APPROVAL_CHOICES.map((c) => ({
-								value: c ?? OPTION_DEFAULT,
-								label: APPROVAL_LABELS[c ?? OPTION_DEFAULT] ?? "",
-							}))}
-							onChange={(v) =>
-								q.update({
-									approvalPolicy: v === OPTION_DEFAULT ? null : (v as ApprovalPolicy),
-								})
-							}
-						/>
+						{!(form.agentType === "claude_code" && form.launchMode === "headless") && (
+							<ChoiceGroup
+								disabled={locked}
+								legend="Approval"
+								value={form.approvalPolicy ?? OPTION_DEFAULT}
+								options={APPROVAL_CHOICES.map((c) => ({
+									value: c ?? OPTION_DEFAULT,
+									label:
+										(form.agentType === "claude_code"
+											? INTERACTIVE_CLAUDE_APPROVAL_LABELS
+											: APPROVAL_LABELS)[c ?? OPTION_DEFAULT] ?? "",
+								}))}
+								onChange={(v) =>
+									q.update({
+										approvalPolicy: v === OPTION_DEFAULT ? null : (v as ApprovalPolicy),
+									})
+								}
+							/>
+						)}
 						{form.agentType === "codex_cli" && (
 							<ChoiceGroup
 								disabled={locked}
@@ -400,12 +475,11 @@ export function NewSessionDialog({
 								}
 							/>
 						)}
-						{q.needsAgentDefaultAck &&
-							!(form.agentType === "claude_code" && form.launchMode === "headless") && (
-								<Ack checked={q.agentDefaultAck} onChange={q.setAgentDefaultAck} disabled={locked}>
-									I understand this uses the host's own settings, which can allow more.
-								</Ack>
-							)}
+						{ackInAdvanced && (
+							<Ack checked={q.agentDefaultAck} onChange={q.setAgentDefaultAck} disabled={locked}>
+								I understand this uses the host's own settings, which can allow more.
+							</Ack>
+						)}
 					</div>
 				</details>
 
@@ -419,19 +493,26 @@ export function NewSessionDialog({
 						<EffectivePrivilegesSummary effective={q.preview.effectivePrivileges} lines={q.lines} />
 					)}
 					<div id={ids.reasons} className="space-y-1 text-xs">
-						{[...q.hostWarnings, ...q.previewWarnings].map((w) => (
+						{q.warnings.map((w) => (
 							<p key={w} className={NOTE_TONE}>
+								Note: {w}
+							</p>
+						))}
+						{q.notes.map((w) => (
+							<p key={w} className="text-muted-foreground">
 								{w}
 							</p>
 						))}
-						{q.hostRow &&
-							!q.hostRow.ok &&
-							q.hostRow.errors.map((e) => (
-								<p key={e} className="text-red-700 dark:text-red-400">
-									{e}
-								</p>
-							))}
-						{q.previewError && <p className="text-red-700 dark:text-red-400">{q.previewError}</p>}
+						{q.hostErrors.length > 0 && (
+							<ul className="space-y-1">
+								{q.hostErrors.map((e) => (
+									<li key={e} className={ERROR_TONE}>
+										Can't start: {e}
+									</li>
+								))}
+							</ul>
+						)}
+						{q.previewError && <p className={ERROR_TONE}>Can't start: {q.previewError}</p>}
 					</div>
 				</section>
 
@@ -450,7 +531,9 @@ export function NewSessionDialog({
 
 	const note =
 		!locked && q.reasons[0] ? (
-			<p className="text-xs text-muted-foreground md:mr-auto">{q.reasons[0]}</p>
+			<p id={ids.footerNote} className="text-xs text-muted-foreground md:mr-auto">
+				{q.reasons[0]}
+			</p>
 		) : null;
 
 	return (
@@ -488,7 +571,7 @@ export function NewSessionDialog({
 						type="submit"
 						className={PRIMARY_BUTTON}
 						disabled={!q.canStart}
-						aria-describedby={ids.reasons}
+						aria-describedby={`${ids.reasons} ${ids.footerNote}`}
 					>
 						{submitting ? "Starting…" : q.checking ? "Checking…" : locked ? "Start again" : "Start"}
 					</button>

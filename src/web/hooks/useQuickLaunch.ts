@@ -3,7 +3,9 @@ import {
 	EMPTY_PROMPT_HELP,
 	type PendingAttempt,
 	type PendingStorage,
+	QUICK_LAUNCH_INFO_WARNINGS,
 	QUICK_LAUNCH_PRIVILEGE_DEFAULTS,
+	QUICK_LAUNCH_SUPPRESSED_WARNINGS,
 	type QuickLaunchBody,
 	type QuickLaunchForm,
 	RECENT_LAUNCHES_MAX,
@@ -16,7 +18,9 @@ import {
 	defaultQuickLaunchMode,
 	directorySuggestions,
 	fingerprintContent,
+	formFromBody,
 	newQuickLaunchId,
+	orderHosts,
 	previewMatchesForm,
 	privilegeLabel,
 	readPending,
@@ -46,6 +50,33 @@ export const CHANGED_REQUEST_MESSAGE =
 export const MAYBE_STORED_MESSAGE =
 	"We didn't hear back, so it may have started. Press Start again: it sends the same request and won't start a second one. Your recent launches are listed below if you want to check.";
 
+export const HOST_CANT_RUN_REASON = "This host can't run it. See the errors above.";
+
+const ID_WORDS: Record<string, string> = {
+	claude_code: "Claude Code",
+	codex_cli: "Codex",
+	headless: "Headless task",
+	interactive_terminal: "Interactive terminal",
+	managed_codex: "Managed Codex",
+};
+const OUTSIDE_ROOTS = "Working directory is outside the supervisor's trusted roots.";
+
+/** The server's host error in words a person reads: ids as the dialog's names, and the roots error names the roots. */
+export function friendlyHostError(
+	error: string,
+	cwd: string,
+	hostName: string,
+	trustedRoots: readonly string[],
+): string {
+	if (error === OUTSIDE_ROOTS) {
+		return `${cwd} isn't inside a directory ${hostName} allows (${trustedRoots.join(", ") || "none set"}).`;
+	}
+	return error.replace(
+		/\b(claude_code|codex_cli|headless|interactive_terminal|managed_codex)\b/g,
+		(m) => ID_WORDS[m] ?? m,
+	);
+}
+
 export type HostsLoad =
 	| { phase: "loading" }
 	| { phase: "error"; message: string }
@@ -57,6 +88,15 @@ interface Remembered {
 
 /** D15: the form lives in module memory for the page's life. Cleared after a stored launch and on sign-out. */
 let remembered: Remembered | null = null;
+
+/** Is there a launch from before a reload that may not have started? Read by the dashboard's reminder. */
+export function hasPendingQuickLaunch(
+	viewer: string,
+	storage: PendingStorage | null = sessionStorageOrNull(),
+	now = Date.now(),
+): boolean {
+	return storage !== null && readPending(storage, viewer, now) !== null;
+}
 
 export function forgetQuickLaunchMemory(): void {
 	remembered = null;
@@ -93,12 +133,10 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 	const [hosts, setHosts] = useState<HostsLoad>({ phase: "loading" });
 	const [projects, setProjects] = useState<Array<{ name: string; cwd?: string | null }>>([]);
 	const [projectsError, setProjectsError] = useState(false);
-	const [form, setForm] = useState<QuickLaunchForm>(
-		() => remembered?.form ?? defaultQuickLaunchForm(),
-	);
 	const [hostReason, setHostReason] = useState<string | null>(null);
 	const [preview, setPreview] = useState<TemplatePreview | null>(null);
 	const [previewError, setPreviewError] = useState("");
+	const [previewedCwd, setPreviewedCwd] = useState("");
 	const [previewPending, setPreviewPending] = useState(false);
 	const [checking, setChecking] = useState(false);
 	const [agentDefaultAck, setAgentDefaultAck] = useState(false);
@@ -123,17 +161,26 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 		return found;
 	});
 	const locked = pending !== null;
+	// A restored attempt rebuilds the whole form from the stored body, so the summary and a later Edit start from what was sent.
+	const [form, setForm] = useState<QuickLaunchForm>(() =>
+		pending ? formFromBody(pending.body) : (remembered?.form ?? defaultQuickLaunchForm()),
+	);
 	useEffect(() => {
 		if (pending && phase === "idle") setPhase("restored");
 	}, [pending, phase]);
 
+	const [hostsRetrying, setHostsRetrying] = useState(false);
 	const loadHosts = useCallback(async () => {
-		setHosts({ phase: "loading" });
+		// A retry keeps the error and its Retry button on screen (marked busy) so focus isn't dropped.
+		setHosts((h) => (h.phase === "error" ? h : { phase: "loading" }));
+		setHostsRetrying(true);
 		try {
 			const res = await api.getSupervisors();
 			setHosts({ phase: "ready", supervisors: res.supervisors });
 		} catch (err) {
 			setHosts({ phase: "error", message: plainErrorMessage(err) });
+		} finally {
+			setHostsRetrying(false);
 		}
 	}, []);
 
@@ -150,10 +197,7 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 	useEffect(() => {
 		if (hosts.phase !== "ready" || hostChosen.current) return;
 		hostChosen.current = true;
-		if (pending) {
-			setForm((f) => ({ ...f, hostId: pending.body.requestedSupervisorId ?? "" }));
-			return;
-		}
+		if (pending) return;
 		const choice = defaultHostId(
 			hosts.supervisors,
 			userId,
@@ -167,7 +211,16 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 
 	const supervisors = hosts.phase === "ready" ? hosts.supervisors : [];
 	const host = supervisors.find((s) => s.id === form.hostId) ?? null;
-	const liveHosts = supervisors.filter((s) => s.status === "connected");
+	const liveHosts = useMemo(
+		() =>
+			orderHosts(
+				supervisors.filter((s) => s.status === "connected"),
+				userId,
+				instanceMode,
+				hostLabel,
+			),
+		[supervisors, userId, instanceMode, hostLabel],
+	);
 
 	// Remember the form (not the acknowledgements) while the dialog is open.
 	useEffect(() => {
@@ -226,6 +279,7 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 				.then((raw) => {
 					if (!ticket.claim()) return;
 					setPreview(raw as TemplatePreview);
+					setPreviewedCwd(form.cwd.trim());
 					setPreviewError("");
 					setPreviewPending(false);
 				})
@@ -249,11 +303,53 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 		return () => clearTimeout(timer);
 	}, [previewPending]);
 
-	const hostRow = useMemo(
-		() => preview?.hostCompatibility.find((row) => row.supervisorId === form.hostId) ?? null,
-		[preview, form.hostId],
-	);
 	const previewSettled = !previewPending && preview !== null && previewMatchesForm(preview, form);
+	// A host's verdict is shown only for the preview that matches the form now, never a stale one's.
+	const hostRow = useMemo(
+		() =>
+			previewSettled
+				? (preview?.hostCompatibility.find((row) => row.supervisorId === form.hostId) ?? null)
+				: null,
+		[previewSettled, preview, form.hostId],
+	);
+
+	// The server resolved a directory that isn't a full path against its own: say so, don't recompute the rule here.
+	const typedCwd = form.cwd.trim();
+	const cwdRewritten =
+		!previewPending &&
+		preview !== null &&
+		previewedCwd === typedCwd &&
+		typedCwd !== "" &&
+		preview.normalizedTemplate.cwd !== typedCwd;
+	let cwdReason: string | null = null;
+	if (cwdRewritten) {
+		const example = host?.platform === "win32" ? "C:\\work\\project" : "/home/you/project";
+		cwdReason = typedCwd.startsWith("~")
+			? "Write the full path instead of ~, for example /Users/you/project."
+			: `Enter a full path on ${host ? hostLabel(host) : "the host"}, for example ${example}.`;
+	}
+
+	const hostErrors = useMemo(
+		() =>
+			(hostRow?.errors ?? []).map((e) =>
+				friendlyHostError(
+					e,
+					typedCwd,
+					host ? hostLabel(host) : "the host",
+					host?.trustedRoots ?? [],
+				),
+			),
+		[hostRow, typedCwd, host, hostLabel],
+	);
+	const shownWarnings = useMemo(
+		() =>
+			[...(hostRow?.warnings ?? []), ...(preview?.warnings ?? [])].filter(
+				(w, i, all) => all.indexOf(w) === i && !QUICK_LAUNCH_SUPPRESSED_WARNINGS.includes(w),
+			),
+		[hostRow, preview],
+	);
+	const warnings = shownWarnings.filter((w) => !QUICK_LAUNCH_INFO_WARNINGS.includes(w));
+	const notes = shownWarnings.filter((w) => QUICK_LAUNCH_INFO_WARNINGS.includes(w));
 
 	const agentDefault = form.approvalPolicy === null || form.sandboxMode === null;
 	const needsAgentDefaultAck =
@@ -267,8 +363,9 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 		if (!form.hostId) reasons.push("Choose a host.");
 		if (!form.cwd.trim()) reasons.push("Enter a directory.");
 		else if (previewError) reasons.push(previewError);
+		else if (cwdReason) reasons.push(cwdReason);
 		else if (!previewSettled) reasons.push(checking ? "Checking…" : "Waiting for the check.");
-		else if (hostRow && !hostRow.ok) reasons.push(...hostRow.errors);
+		else if (hostRow && !hostRow.ok) reasons.push(HOST_CANT_RUN_REASON);
 		if (needsAgentDefaultAck && !agentDefaultAck) {
 			reasons.push("Tick the box about the agent's own settings.");
 		}
@@ -294,13 +391,18 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 		[projects, host, hostLabel, sessions],
 	);
 
+	const [recentRetrying, setRecentRetrying] = useState(false);
 	const loadRecent = useCallback(async () => {
-		setRecentError(false);
+		// The error and its Retry button stay on screen while the retry runs.
+		setRecentRetrying(true);
 		try {
 			const res = await api.getLaunches();
 			setRecent(res.launches.slice(0, RECENT_LAUNCHES_MAX));
+			setRecentError(false);
 		} catch {
 			setRecentError(true);
+		} finally {
+			setRecentRetrying(false);
 		}
 	}, []);
 
@@ -386,6 +488,7 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 	return {
 		hosts,
 		retryHosts: loadHosts,
+		hostsRetrying,
 		liveHosts,
 		supervisors,
 		host,
@@ -399,8 +502,9 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 		previewSettled,
 		checking,
 		hostRow,
-		hostWarnings: hostRow?.warnings ?? [],
-		previewWarnings: preview?.warnings ?? [],
+		hostErrors,
+		warnings,
+		notes,
 		lines,
 		agentDefault,
 		needsAgentDefaultAck,
@@ -421,6 +525,8 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 		discardPending,
 		recentLaunches: recent,
 		recentLaunchesError: recentError,
+		recentLaunchesRetrying: recentRetrying,
+		pendingRequestId: pending?.id ?? null,
 		retryRecentLaunches: loadRecent,
 		created,
 		emptyPromptHelp: EMPTY_PROMPT_HELP,

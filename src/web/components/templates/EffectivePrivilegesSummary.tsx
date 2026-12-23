@@ -16,6 +16,12 @@ export function EffectivePrivilegesSummary({
 	heading?: string;
 }) {
 	const { approvalPolicy: approval, sandboxMode: sandbox } = effective;
+	// With the plain-language lines, the technical lines only add something where the agent picks the value,
+	// and "(permissive)" would contradict the sandbox line's own wording.
+	const plain = Boolean(lines);
+	const showApproval = !plain || approval.source === "agent_default";
+	const showSandbox = !plain || sandbox.source === "agent_default";
+	const showMeaning = !plain || showApproval || showSandbox;
 	return (
 		<div className="rounded-md border border-border bg-background/60 p-3 text-xs space-y-1">
 			<div className="uppercase tracking-wide text-muted-foreground">{heading}</div>
@@ -25,17 +31,21 @@ export function EffectivePrivilegesSummary({
 					{lines.sandbox && <div className="text-foreground">{lines.sandbox}</div>}
 				</>
 			)}
-			<div className="text-foreground">
-				Approval: {approval.effective}
-				{approval.permissive ? " (permissive)" : ""}
-				{approval.hostDependent ? " (depends on the host's settings)" : ""}
-			</div>
-			<div className="text-foreground">
-				Sandbox: {sandbox.effective}
-				{sandbox.permissive ? " (permissive)" : ""}
-				{sandbox.hostDependent ? " (depends on the host's settings)" : ""}
-			</div>
-			<div className="text-muted-foreground">{effective.defaultMeaning}</div>
+			{showApproval && (
+				<div className="text-foreground">
+					Approval: {approval.effective}
+					{approval.permissive && !plain ? " (permissive)" : ""}
+					{approval.hostDependent ? " (depends on the host's settings)" : ""}
+				</div>
+			)}
+			{showSandbox && (
+				<div className="text-foreground">
+					Sandbox: {sandbox.effective}
+					{sandbox.permissive && !plain ? " (permissive)" : ""}
+					{sandbox.hostDependent ? " (depends on the host's settings)" : ""}
+				</div>
+			)}
+			{showMeaning && <div className="text-muted-foreground">{effective.defaultMeaning}</div>}
 			<div className="text-muted-foreground">{effective.enforcementScope}</div>
 		</div>
 	);

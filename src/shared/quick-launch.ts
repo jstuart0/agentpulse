@@ -132,6 +132,41 @@ export function buildQuickLaunchBody(
 	};
 }
 
+/** The form a stored request body came from (a pending attempt restored after a reload). Inverse of `buildQuickLaunchBody`. */
+export function formFromBody(body: QuickLaunchBody): QuickLaunchForm {
+	const t = body.template;
+	return {
+		agentType: t.agentType,
+		hostId: body.requestedSupervisorId ?? "",
+		cwd: t.cwd,
+		prompt: t.taskPrompt,
+		sessionName: body.desiredDisplayName ?? "",
+		launchMode: body.requestedLaunchMode,
+		approvalPolicy: t.approvalPolicy ?? null,
+		sandboxMode: t.sandboxMode ?? null,
+	};
+}
+
+/**
+ * Warnings the server's preview gives for the Templates page that mean nothing in the quick start, where the
+ * template is a fixed shape: it has no base instructions, may have no prompt, never names a model, and the
+ * headless line restates what "Restricted run" already says.
+ */
+export const QUICK_LAUNCH_SUPPRESSED_WARNINGS: readonly string[] = [
+	"Base instructions are empty.",
+	"Task prompt is empty.",
+	"No explicit model selected. The provider default will be used.",
+	"No explicit sandbox mode: Claude Code will use its own default (no flag is added).",
+	"No explicit sandbox mode: Codex will use its own default (no flag is added).",
+	"A headless Claude launch has nobody to approve tool calls, so with permission mode 'default' anything that needs permission is denied.",
+];
+
+/** Warnings that only describe how the launch behaves: shown as plain notes, not as something to act on. */
+export const QUICK_LAUNCH_INFO_WARNINGS: readonly string[] = [
+	"Headless launches stream visible Claude output back into AgentPulse and exit when the task completes.",
+	"Interactive launches open on the selected host's terminal, not inside AgentPulse.",
+];
+
 // ---------------------------------------------------------------------------------------------------
 // The idempotency key's content
 
@@ -431,6 +466,24 @@ export function isLiveHost(host: Pick<LaunchHost, "status">): boolean {
 	return host.status === "connected";
 }
 
+/** Live hosts in the order the dialog offers them: in team mode the viewer's own first, then by label. */
+export function orderHosts<T extends LaunchHost>(
+	hosts: readonly T[],
+	selfId: string | null,
+	mode: InstanceModeForLaunch,
+	labelOf: (host: T) => string = (host) => host.hostName,
+): T[] {
+	const ownFirst = mode !== "solo";
+	return [...hosts].sort((a, b) => {
+		if (ownFirst && selfId) {
+			const aOwn = a.ownerUserId === selfId ? 0 : 1;
+			const bOwn = b.ownerUserId === selfId ? 0 : 1;
+			if (aOwn !== bOwn) return aOwn - bOwn;
+		}
+		return labelOf(a).localeCompare(labelOf(b));
+	});
+}
+
 /**
  * The host the dialog starts on. In team mode (and while the mode is unknown) the viewer's own hosts come
  * first; then by label. A remembered host is used only while it's live.
@@ -443,15 +496,7 @@ export function defaultHostId<T extends LaunchHost>(
 	labelOf: (host: T) => string = (host) => host.hostName,
 ): { id: string | null; reason?: string } {
 	const live = supervisors.filter(isLiveHost);
-	const ownFirst = mode !== "solo";
-	const ordered = [...live].sort((a, b) => {
-		if (ownFirst && selfId) {
-			const aOwn = a.ownerUserId === selfId ? 0 : 1;
-			const bOwn = b.ownerUserId === selfId ? 0 : 1;
-			if (aOwn !== bOwn) return aOwn - bOwn;
-		}
-		return labelOf(a).localeCompare(labelOf(b));
-	});
+	const ordered = orderHosts(live, selfId, mode, labelOf);
 	const fallback = ordered[0] ?? null;
 	if (remembered) {
 		const kept = live.find((host) => host.id === remembered);

@@ -14,6 +14,7 @@ import {
 	CHECKING_DELAY_MS,
 	PREVIEW_DEBOUNCE_MS,
 	forgetQuickLaunchMemory,
+	hasPendingQuickLaunch,
 	useQuickLaunch,
 } from "./useQuickLaunch.js";
 
@@ -197,12 +198,101 @@ describe("useQuickLaunch", () => {
 		await h.unmount();
 	});
 
-	test("the host row's warnings are exposed, and the host doesn't follow the preview", async () => {
+	test("the host row's and the preview's warnings are exposed, and the host doesn't follow the preview", async () => {
 		const h = await mounted();
 		await fillCwd(h);
-		expect(h.current.value?.hostWarnings).toEqual(["no approver"]);
-		expect(h.current.value?.previewWarnings).toEqual(["preview warning"]);
+		expect(h.current.value?.warnings).toEqual(["no approver", "preview warning"]);
 		expect(h.current.value?.form.hostId).toBe("h1");
+		await h.unmount();
+	});
+
+	test("suppressed sentences are dropped and the behaviour lines become notes", async () => {
+		stubApi({
+			previewTemplate: (body: never) => {
+				const p = previewFor(body);
+				p.warnings = ["Task prompt is empty.", "Base instructions are empty.", "keep me"];
+				p.hostCompatibility[0].warnings = [
+					"No explicit model selected. The provider default will be used.",
+					"Headless launches stream visible Claude output back into AgentPulse and exit when the task completes.",
+				];
+				return Promise.resolve(p);
+			},
+		});
+		const h = await mounted();
+		await fillCwd(h);
+		expect(h.current.value?.warnings).toEqual(["keep me"]);
+		expect(h.current.value?.notes).toEqual([
+			"Headless launches stream visible Claude output back into AgentPulse and exit when the task completes.",
+		]);
+		await h.unmount();
+	});
+
+	test("a host's verdict shows only for the preview that matches the form now", async () => {
+		const h = await mounted();
+		await fillCwd(h);
+		expect(h.current.value?.hostRow).not.toBeNull();
+		h.current.value?.update({ cwd: "/work/other" });
+		await h.render(undefined);
+		expect(h.current.value?.hostRow).toBeNull();
+		await h.unmount();
+	});
+
+	test("a directory the server rewrote is a reason with the example, and the footer says it", async () => {
+		stubApi({
+			previewTemplate: (body: { cwd: string }) => {
+				const p = previewFor(body);
+				p.normalizedTemplate.cwd = `/srv${body.cwd.replace(/^~/, "")}`;
+				return Promise.resolve(p);
+			},
+		});
+		const h = await mounted();
+		await fillCwd(h, "~/proj");
+		expect(h.current.value?.reasons[0]).toBe(
+			"Write the full path instead of ~, for example /Users/you/project.",
+		);
+		expect(h.current.value?.canStart).toBe(false);
+		await fillCwd(h, "proj");
+		expect(h.current.value?.reasons[0]).toBe(
+			"Enter a full path on h1-name, for example /home/you/project.",
+		);
+		await h.unmount();
+	});
+
+	test("a Windows host's example is a drive path", async () => {
+		stubApi({
+			getSupervisors: () =>
+				Promise.resolve({ supervisors: [host("h1", { platform: "win32" })], total: 1 }),
+			previewTemplate: (body: { cwd: string }) => {
+				const p = previewFor(body);
+				p.normalizedTemplate.cwd = `C:\\base\\${body.cwd}`;
+				return Promise.resolve(p);
+			},
+		});
+		const h = await mounted();
+		await fillCwd(h, "proj");
+		expect(h.current.value?.reasons[0]).toBe(
+			"Enter a full path on h1-name, for example C:\\work\\project.",
+		);
+		await h.unmount();
+	});
+
+	test("a host error in the preview becomes one footer line, not a repeat of the error", async () => {
+		stubApi({
+			previewTemplate: (body: never) =>
+				Promise.resolve(
+					previewFor(body, {
+						ok: false,
+						errors: ["Working directory is outside the supervisor's trusted roots."],
+						warnings: [],
+					}),
+				),
+		});
+		const h = await mounted();
+		await fillCwd(h);
+		expect(h.current.value?.hostErrors).toEqual([
+			"/work/app isn't inside a directory h1-name allows (/work).",
+		]);
+		expect(h.current.value?.reasons).toEqual(["This host can't run it. See the errors above."]);
 		await h.unmount();
 	});
 
@@ -417,6 +507,82 @@ describe("useQuickLaunch", () => {
 		expect(asked).toBe(2);
 		expect(h.current.value?.recentLaunches).toHaveLength(5);
 		await h.unmount();
+	});
+
+	test("a restored attempt rebuilds the whole form from the stored body", async () => {
+		stubApi({ createLaunch: () => Promise.reject(new Error("lost")) });
+		const first = await mounted();
+		await fillCwd(first);
+		first.current.value?.update({ prompt: "do it", sessionName: "named", hostId: "h2" });
+		await first.render(undefined);
+		await wait(PREVIEW_DEBOUNCE_MS);
+		await first.current.value?.submit();
+		await first.unmount();
+		forgetQuickLaunchMemory();
+		const h = await mounted();
+		const f = h.current.value?.form;
+		expect(f).toMatchObject({
+			hostId: "h2",
+			cwd: "/work/app",
+			prompt: "do it",
+			sessionName: "named",
+			agentType: "claude_code",
+			approvalPolicy: "untrusted",
+		});
+		await h.unmount();
+	});
+
+	test("hosts are offered in the default host's order", async () => {
+		stubApi({
+			getSupervisors: () =>
+				Promise.resolve({
+					supervisors: [host("zeta"), host("alpha", { ownerUserId: "someone" }), host("beta")],
+					total: 3,
+				}),
+		});
+		useUserStore.setState({ userId: "me", mode: "team", loaded: true } as never);
+		const h = await mounted();
+		const ids = h.current.value?.liveHosts.map((x) => x.id);
+		expect(ids).toEqual(["beta", "zeta", "alpha"]);
+		await h.unmount();
+	});
+
+	test("a Retry on the recent launches keeps the error on screen until it answers", async () => {
+		stubApi({ createLaunch: () => Promise.reject(new Error("lost")) });
+		const first = await mounted();
+		await fillCwd(first);
+		await first.current.value?.submit();
+		await first.unmount();
+		const slow = deferred<unknown>();
+		let asked = 0;
+		stubApi({
+			getLaunches: () => {
+				asked++;
+				return asked === 1 ? Promise.reject(new Error("no")) : (slow.promise as never);
+			},
+		});
+		const h = await mounted();
+		expect(h.current.value?.recentLaunchesError).toBe(true);
+		void h.current.value?.retryRecentLaunches();
+		await h.render(undefined);
+		expect(h.current.value?.recentLaunchesError).toBe(true);
+		expect(h.current.value?.recentLaunchesRetrying).toBe(true);
+		slow.resolve({ launches: [], total: 0 });
+		await flush();
+		await h.render(undefined);
+		expect(h.current.value?.recentLaunchesError).toBe(false);
+		await h.unmount();
+	});
+
+	test("the dashboard's reminder sees a pending attempt for this viewer only", async () => {
+		stubApi({ createLaunch: () => Promise.reject(new Error("lost")) });
+		const first = await mounted();
+		await fillCwd(first);
+		await first.current.value?.submit();
+		await first.unmount();
+		expect(hasPendingQuickLaunch("me", storage)).toBe(true);
+		expect(hasPendingQuickLaunch("someone-else", storage)).toBe(false);
+		expect(hasPendingQuickLaunch("me", null)).toBe(false);
 	});
 
 	test("discarding the pending attempt unlocks and the next submit uses a new id", async () => {

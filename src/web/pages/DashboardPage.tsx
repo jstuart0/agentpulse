@@ -15,6 +15,7 @@ import {
 import type { Session } from "../../shared/types.js";
 import { ConnectMachineCard } from "../components/ConnectMachineCard.js";
 import { DashboardViewControls, ScratchToggle } from "../components/DashboardViewControls.js";
+import { PRIMARY_BUTTON } from "../components/DialogParts.js";
 import { FirstRunLaunchCard } from "../components/FirstRunLaunchCard.js";
 import { FirstRunWelcome } from "../components/FirstRunWelcome.js";
 import { NewSessionDialog } from "../components/NewSessionDialog.js";
@@ -33,6 +34,7 @@ import { useNoteUnknownOwners } from "../hooks/useNoteUnknownOwners.js";
 import { useOperationalSessionList } from "../hooks/useOperationalSessionList.js";
 import { useOwnerGroupStats } from "../hooks/useOwnerGroupStats.js";
 import { useOwnershipUi } from "../hooks/useOwnershipUi.js";
+import { hasPendingQuickLaunch } from "../hooks/useQuickLaunch.js";
 import { useSessions } from "../hooks/useSessions.js";
 import { type ListedTab, useTabSessionList } from "../hooks/useTabSessionList.js";
 import { ApiError, api } from "../lib/api.js";
@@ -225,6 +227,12 @@ export function DashboardPage() {
 	const ownerSelectRef = useRef<HTMLSelectElement>(null);
 	const headingRef = useRef<HTMLHeadingElement>(null);
 	const [newSessionOpen, setNewSessionOpen] = useState(false);
+	// A launch from before a reload that may not have started; re-read whenever the dialog closes.
+	const launchMayBePending = useMemo(
+		() => hasPendingQuickLaunch(viewerUserId ?? "anon"),
+		// biome-ignore lint/correctness/useExhaustiveDependencies: newSessionOpen is the signal to read storage again
+		[viewerUserId, newSessionOpen],
+	);
 	const listHeadingRef = useRef<HTMLHeadingElement>(null);
 	/** Where focus goes when the control the person used is about to disappear (Retry, mark all). */
 	const focusList = useCallback(() => {
@@ -776,14 +784,23 @@ export function DashboardPage() {
 				}
 			>
 				<div>
-					<h1
-						ref={headingRef}
-						id="dashboard-heading"
-						tabIndex={-1}
-						className="text-xl md:text-2xl font-bold text-foreground focus:outline-none"
-					>
-						Dashboard
-					</h1>
+					<div className="flex items-start justify-between gap-3">
+						<h1
+							ref={headingRef}
+							id="dashboard-heading"
+							tabIndex={-1}
+							className="text-xl md:text-2xl font-bold text-foreground focus:outline-none"
+						>
+							Dashboard
+						</h1>
+						<button
+							type="button"
+							onClick={() => setNewSessionOpen(true)}
+							className={PRIMARY_BUTTON}
+						>
+							New session
+						</button>
+					</div>
 					<p
 						className={cn(
 							"text-sm mt-0.5 max-w-xl",
@@ -794,13 +811,14 @@ export function DashboardPage() {
 							? "Mine is a filter. Everyone who can sign in sees every session."
 							: "Your AI coding agents, all in one place"}
 					</p>
-					<button
-						type="button"
-						onClick={() => setNewSessionOpen(true)}
-						className="mt-2 min-h-[44px] rounded-md border border-border px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent md:min-h-0"
-					>
-						New session
-					</button>
+					{launchMayBePending && !newSessionOpen && (
+						<p className="mt-2 text-sm text-amber-800 dark:text-amber-300">
+							A launch may not have finished starting.{" "}
+							<button type="button" className="underline" onClick={() => setNewSessionOpen(true)}>
+								Review it
+							</button>
+						</p>
+					)}
 					{newSessionOpen && (
 						<NewSessionDialog
 							onClose={() => setNewSessionOpen(false)}

@@ -7,7 +7,9 @@ import {
 	PENDING_TTL_MS,
 	type PendingAttempt,
 	type PendingStorage,
+	QUICK_LAUNCH_INFO_WARNINGS,
 	QUICK_LAUNCH_PRIVILEGE_DEFAULTS,
+	QUICK_LAUNCH_SUPPRESSED_WARNINGS,
 	buildQuickLaunchBody,
 	buildQuickPreviewBody,
 	classifyCreateOutcome,
@@ -17,6 +19,7 @@ import {
 	directorySuggestions,
 	fingerprintContent,
 	firstRunLaunchOffer,
+	formFromBody,
 	newQuickLaunchId,
 	previewMatchesForm,
 	privilegeLabel,
@@ -422,5 +425,61 @@ describe("previewMatchesForm", () => {
 			previewMatchesForm(preview as never, formWith({ launchMode: "interactive_terminal" })),
 		).toBe(false);
 		expect(previewMatchesForm(preview as never, formWith({ approvalPolicy: null }))).toBe(false);
+	});
+});
+
+describe("formFromBody", () => {
+	test("is the inverse of buildQuickLaunchBody for every agent and mode", () => {
+		const spec = { launchMode: "headless" } as unknown as LaunchSpec;
+		const forms = [
+			{
+				...defaultQuickLaunchForm("claude_code"),
+				hostId: "h1",
+				cwd: "/w/a",
+				prompt: "go",
+				sessionName: "named",
+			},
+			{
+				...defaultQuickLaunchForm("claude_code"),
+				hostId: "h2",
+				cwd: "/w/b",
+				launchMode: "interactive_terminal" as const,
+				approvalPolicy: null,
+			},
+			{
+				...defaultQuickLaunchForm("codex_cli"),
+				hostId: "h3",
+				cwd: "/w/c",
+				sandboxMode: "read-only" as const,
+			},
+			{
+				...defaultQuickLaunchForm("codex_cli"),
+				hostId: "h3",
+				cwd: "/w/c",
+				sandboxMode: null,
+				approvalPolicy: null,
+			},
+		];
+		for (const form of forms) {
+			const body = buildQuickLaunchBody(form, spec, "quick-1");
+			expect(formFromBody(body)).toEqual(form);
+		}
+	});
+});
+
+describe("preview warnings the quick start doesn't show", () => {
+	test("the suppressed and informational lists are pinned", () => {
+		expect([...QUICK_LAUNCH_SUPPRESSED_WARNINGS]).toEqual([
+			"Base instructions are empty.",
+			"Task prompt is empty.",
+			"No explicit model selected. The provider default will be used.",
+			"No explicit sandbox mode: Claude Code will use its own default (no flag is added).",
+			"No explicit sandbox mode: Codex will use its own default (no flag is added).",
+			"A headless Claude launch has nobody to approve tool calls, so with permission mode 'default' anything that needs permission is denied.",
+		]);
+		expect([...QUICK_LAUNCH_INFO_WARNINGS]).toEqual([
+			"Headless launches stream visible Claude output back into AgentPulse and exit when the task completes.",
+			"Interactive launches open on the selected host's terminal, not inside AgentPulse.",
+		]);
 	});
 });
