@@ -14,6 +14,7 @@ export { sessionsSqlite as sessions } from "../src/server/db/schema/core/session
 export { eventsSqlite as events } from "../src/server/db/schema/core/events";
 export { managedDeliveryReceiptsSqlite as managedDeliveryReceipts } from "../src/server/db/schema/core/managed-delivery-receipts";
 export { forkToolCallsSqlite as forkToolCalls } from "../src/server/db/schema/core/fork-tool-calls";
+export { transcriptCursorsSqlite as transcriptCursors } from "../src/server/db/schema/core/transcript-cursors";
 export {
 	codexApprovalsSqlite as codexApprovals,
 	codexApprovalAuditSqlite as codexApprovalAudit,

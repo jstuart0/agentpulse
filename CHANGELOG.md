@@ -7,6 +7,17 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Migration `0023_transcript_cursors` (both dialects) adds the `transcript_cursors` table. Upgrade the server first.
+- **Transcript sync now runs only in solo mode by default** (`AGENTPULSE_TRANSCRIPT_SYNC=auto`). In team mode the server no longer reads transcript files unless you set `on`. Set `off` to stop reading them anywhere.
+
+### Changed
+
+- **The server reads a transcript only from the agent's own directory.** A session's `transcript_path` is text the sender chose, so the sync judges it first: absolute, no `.` or `..` segments, no UNC form, a regular file under the Claude or Codex transcript directory on this machine, named for the session, opened without following a link. Anything else is skipped and counted (Settings shows what the sync is doing).
+- **Transcript sync honours this machine's `~/.agentpulse/exclude`.** A session whose working directory a rule covers is never read, and it stays excluded. An invalid rules file stops the sync and says so.
+- The read position is kept in `transcript_cursors` (not in session metadata), reset when the file is replaced or shortened, and a pass reads at most 1 MiB or 500 lines. Sessions are served fairly: the 400 most recently active first, plus a sweep of the rest.
+
 ## [0.13.0] — 2026-12-19
 
 ### Upgrade notes

@@ -63,6 +63,7 @@ export type AiWatcherPolicy = WatcherPolicy;
 export type { AskMessageRole, DecisionKind, HitlReplyKind } from "../../shared/types.js";
 import type { ForkToolCallDto, ForkToolCallIndexList } from "../../shared/fork-tool-calls.js";
 import type { ForkOptionsRequest } from "../../shared/session-resume.js";
+import type { TranscriptSyncStatus } from "../../shared/transcript-sync-status.js";
 import type { UpdateStatusWire } from "../../shared/update-status.js";
 import {
 	RELOAD_PROBE_TIMEOUT_MS,
@@ -863,9 +864,13 @@ export const api = {
 
 	// --- Instance mode, people, ownership ---
 	getInstance: () =>
-		request<{ mode: "solo" | "team"; modeLockedByEnv: boolean; counts: InstanceCounts }>(
-			"/instance",
-		),
+		request<{
+			mode: "solo" | "team";
+			modeLockedByEnv: boolean;
+			counts: InstanceCounts;
+			/** Absent from a server older than AGEN-163. */
+			transcriptSync?: TranscriptSyncStatus;
+		}>("/instance"),
 
 	/** An admin hands a session to a person, or clears its owner. */
 	setSessionOwner: (sessionId: string, ownerUserId: string | null) =>

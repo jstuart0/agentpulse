@@ -226,7 +226,7 @@ describe("migration ledger boot: the rest", () => {
 			const ledger = ledgerOf(file);
 			const again = await boot(file, { forced: true });
 			expectHealthy(file, again, "forced");
-			expect(again.out).toContain("verified through 0022_fork_tool_calls; recorded 0");
+			expect(again.out).toContain("verified through 0023_transcript_cursors; recorded 0");
 			expect(schemaOf(file)).toEqual(schema);
 			expect(ledgerOf(file)).toEqual(ledger);
 		},
@@ -304,12 +304,12 @@ describe("migration ledger boot: the rest", () => {
 				idx: tail.idx + 1,
 				version: "6",
 				when: tail.when + 1000,
-				tag: "0023_ledger_probe",
+				tag: "0024_ledger_probe",
 				breakpoints: true,
 			});
 			writeFileSync(journalPath, JSON.stringify(journal));
 			writeFileSync(
-				join(migrations, "0023_ledger_probe.sql"),
+				join(migrations, "0024_ledger_probe.sql"),
 				"ALTER TABLE `sessions` ADD `ledger_probe` text;--> statement-breakpoint\nCREATE TABLE `ledger_probe_t` (`id` integer PRIMARY KEY NOT NULL);",
 			);
 
@@ -324,7 +324,7 @@ describe("migration ledger boot: the rest", () => {
 			const legacyBoot = await boot(file, { cwd: folder });
 			expectHealthy(file, legacyBoot, "legacy");
 			expect(legacyBoot.out).toContain(
-				"verified through 0022_fork_tool_calls; recorded 0; first unverified 0023_ledger_probe",
+				"verified through 0023_transcript_cursors; recorded 0; first unverified 0024_ledger_probe",
 			);
 			expect(ledgerOf(file).length).toBe(TAGS.length);
 
@@ -345,7 +345,7 @@ describe("migration ledger boot: the rest", () => {
 			partial.close();
 			const refused = await boot(withPartial, { cwd: folder, forced: true });
 			expect(refused.code).toBe(1);
-			expect(refused.err).toContain("0023_ledger_probe");
+			expect(refused.err).toContain("0024_ledger_probe");
 			expect(ledgerOf(withPartial).length).toBe(TAGS.length);
 		},
 		90_000,
@@ -419,11 +419,11 @@ function folderWithFutureEntry(sql: string): string {
 		idx: tail.idx + 1,
 		version: "6",
 		when: tail.when + 1000,
-		tag: "0023_future",
+		tag: "0024_future",
 		breakpoints: true,
 	});
 	writeFileSync(journalPath, JSON.stringify(journal));
-	writeFileSync(join(migrations, "0023_future.sql"), sql);
+	writeFileSync(join(migrations, "0024_future.sql"), sql);
 	return folder;
 }
 

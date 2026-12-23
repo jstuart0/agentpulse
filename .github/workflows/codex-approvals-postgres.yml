@@ -59,6 +59,8 @@ on:
       - "src/server/services/fork-tool-detail*"
       - "src/server/routes/fork-tool-calls*"
       - "src/server/services/retention-service.ts"
+      # AGEN-163: the transcript cursor table and the worker over it
+      - "src/server/services/transcript-*"
       - ".github/workflows/codex-approvals-postgres.yml"
 
 concurrency:
@@ -136,6 +138,9 @@ jobs:
           src/server/services/retention-service.test.ts
           src/server/services/codex-approvals-sweep-hold.test.ts
           src/server/services/codex-approvals-plans.test.ts
+          src/server/services/transcript-sync-cursor.test.ts
+          src/server/services/transcript-sync-path.test.ts
+          src/server/db/transcript-cursors-migration.test.ts
 
       - name: Claude turn guard and Stop (Postgres backend; a skipped test fails the job)
         env:
@@ -159,7 +164,8 @@ jobs:
             src/server/services/codex-approvals-turn-fence.test.ts \
             src/server/routes/sessions-interrupt.test.ts \
             src/server/services/claude-mcp-approval-e2e.test.ts \
-            src/server/services/ai/hitl-decision-races.test.ts 2>&1 | tee claude-turn.log
+            src/server/services/ai/hitl-decision-races.test.ts \
+            src/server/services/transcript-sync-cursor.test.ts 2>&1 | tee claude-turn.log
           if grep -Eq '^ *[1-9][0-9]* skip' claude-turn.log; then
             echo "A Claude turn guard test was skipped on Postgres." >&2
             exit 1

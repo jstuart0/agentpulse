@@ -1,8 +1,10 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { requireAuth } from "../auth/middleware.js";
+import type { AuthUser } from "../auth/middleware.js";
 import { OwnerDisabledError, OwnerNotFoundError } from "../auth/owner-state.js";
 import {
+	callerHasManageScope,
 	getRequestActor,
 	getRequestMode,
 	requireOperatorScope,
@@ -20,6 +22,7 @@ import {
 	setMode,
 } from "../services/instance-mode.js";
 import { claimUnassignedSessions } from "../services/session-owner-admin.js";
+import { getTranscriptSyncStatus } from "../services/transcript-sync.js";
 
 const instanceRouter = new Hono();
 instanceRouter.use("*", requireAuth());
@@ -29,11 +32,15 @@ instanceRouter.use("*", requireOperatorScope());
 
 // GET /api/v1/instance - the mode, whether the env fixes it, and what still
 // needs an admin's attention.
-instanceRouter.get("/instance", async (c) => {
+instanceRouter.get("/instance", async (c: Context) => {
 	return c.json({
 		mode: await getRequestMode(c),
 		modeLockedByEnv: config.modeEnv !== null,
 		counts: await getInstanceCounts(),
+		// AGEN-163: whether the server reads transcript files, and why not. Never on /health.
+		transcriptSync: getTranscriptSyncStatus({
+			manage: config.disableAuth || callerHasManageScope(c.get("authUser") as AuthUser | undefined),
+		}),
 	});
 });
 
