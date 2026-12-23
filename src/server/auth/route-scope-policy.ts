@@ -554,6 +554,31 @@ export function refuseBadOrigin(c: Context): Response | null {
  * no Origin passes, and a key is not judged on `Sec-Fetch-Site`.
  */
 export function refuseUnsafeJsonMutation(c: Context): Response | null {
+	const refused = refuseUnsafeOriginOrHost(c);
+	if (refused) return refused;
+	if (!isJsonContentType(c.req.header("Content-Type"))) {
+		return c.json({ error: "unsupported_media_type" }, 415);
+	}
+	return null;
+}
+
+/**
+ * The same check for a write that takes no body (stop, retry, delete, duplicate): there is no Content-Type
+ * to require, so a caller riding on a cookie or forwardauth (a browser) must instead prove the request is the
+ * page's own: an allowed Origin, or `Sec-Fetch-Site: same-origin`. A key with no Origin passes. With
+ * authentication off there is no cookie to ride on; the Host rule above covers rebinding.
+ */
+export function refuseUnsafeBodylessMutation(c: Context): Response | null {
+	const refused = refuseUnsafeOriginOrHost(c);
+	if (refused) return refused;
+	const authUser = c.get("authUser") as AuthUser | undefined;
+	if (config.disableAuth || authUser?.source === "api_key") return null;
+	const ownPage =
+		c.req.header("Origin") !== undefined || c.req.header("Sec-Fetch-Site") === "same-origin";
+	return ownPage ? null : c.json({ error: "bad_origin" }, 403);
+}
+
+function refuseUnsafeOriginOrHost(c: Context): Response | null {
 	const foreign = refuseBadOrigin(c);
 	if (foreign) return foreign;
 	const host = c.req.header("Host");
@@ -569,9 +594,6 @@ export function refuseUnsafeJsonMutation(c: Context): Response | null {
 		fetchSite !== "none"
 	) {
 		return c.json({ error: "bad_origin" }, 403);
-	}
-	if (!isJsonContentType(c.req.header("Content-Type"))) {
-		return c.json({ error: "unsupported_media_type" }, 415);
 	}
 	return null;
 }

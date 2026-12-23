@@ -595,6 +595,23 @@ describe("directories are judged by the host's platform (a POSIX server, a Windo
 	});
 });
 
+describe("a Claude bind needs a POSIX path family as well as macOS", () => {
+	test("a host that reports os macos but platform win32 is host_cannot_run_claude, writing nothing", async () => {
+		const user = await seedLocalUser("br-winmac");
+		const host = await seedHost(null, {
+			platform: "win32",
+			trustedRoots: ["C:\\Work"],
+			os: "macos",
+			extraFeatures: [CLAUDE_TAKEOVER],
+		});
+		const id = await seedObserved({ agentType: "claude_code", cwd: "C:\\Work\\repo" });
+		const res = await bind(id, await browser(user.id), confirmed(host));
+		expect(res.status).toBe(409);
+		expect(await errorOf(res)).toBe("host_cannot_run_claude");
+		await noRows(id);
+	});
+});
+
 describe("the limiter", () => {
 	test("the 11th request in a minute is 429 rate_limited and writes no row; another caller is unaffected", async () => {
 		const host = await seedHost();

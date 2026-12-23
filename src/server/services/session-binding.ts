@@ -192,7 +192,9 @@ function refuseIfHostCannotRun(template: SessionTemplateInput, host: SupervisorR
 		// host has no Codex feature and doesn't need one.
 		if (!features.includes(CLAUDE_TAKEOVER)) throw new BindRefusal("host_cannot_run_claude");
 		// Supported on macOS only so far (the host's protocol gate refuses elsewhere); refused here, not queued.
-		if (host.capabilities.os !== "macos") throw new BindRefusal("host_cannot_run_claude");
+		if (host.capabilities.os !== "macos" || hostPathFamily(host.platform) !== "posix") {
+			throw new BindRefusal("host_cannot_run_claude");
+		}
 		if (validateAgainstSupervisor(template, host, "headless").errors.length > 0) {
 			throw new BindRefusal("host_cannot_run_claude");
 		}

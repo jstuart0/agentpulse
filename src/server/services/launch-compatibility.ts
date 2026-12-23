@@ -21,12 +21,8 @@ export const PROVIDER_COMMAND: Record<LaunchableAgentType, string> = {
 	codex_cli: "codex",
 };
 
-/** Is `cwd` under one of `roots`, judged by the rules of the machine they're on (default: this server's own). */
-export function isWithinTrustedRoot(
-	cwd: string,
-	roots: string[],
-	platform: string = process.platform,
-) {
+/** Is `cwd` under one of `roots`, judged by the rules of the machine they're on. The platform is never defaulted to this server's own. */
+export function isWithinTrustedRoot(cwd: string, roots: string[], platform: string) {
 	return isWithinRoots(platform, cwd, roots);
 }
 

@@ -36,6 +36,7 @@ import {
 	getRequestMode,
 	isHumanCaller,
 	refuseBadOrigin,
+	refuseUnsafeBodylessMutation,
 	refuseUnsafeJsonMutation,
 	requireBrowserOriginGate,
 	requireOperatorScope,
@@ -953,6 +954,8 @@ function hostRefusalResponse(c: Context, error: unknown) {
 }
 
 sessionsRouter.post("/sessions/:sessionId/stop", async (c: Context) => {
+	const unsafe = refuseUnsafeBodylessMutation(c);
+	if (unsafe) return unsafe;
 	const refusal = await refuseUnlessMayChange(c, c.req.param("sessionId") ?? "");
 	if (refusal) return refusal;
 	try {
@@ -1122,6 +1125,8 @@ sessionsRouter.post(
 );
 
 sessionsRouter.post("/sessions/:sessionId/retry", async (c: Context) => {
+	const unsafe = refuseUnsafeBodylessMutation(c);
+	if (unsafe) return unsafe;
 	// A retry clones the session's launch (its env, prompt and host), so it is the owner's or an admin's.
 	const refusal = await refuseUnlessMayChange(c, c.req.param("sessionId") ?? "");
 	if (refusal) return refusal;
