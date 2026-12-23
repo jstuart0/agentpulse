@@ -59,6 +59,10 @@ on:
       - "src/server/services/fork-tool-detail*"
       - "src/server/routes/fork-tool-calls*"
       - "src/server/services/retention-service.ts"
+      # AGEN-161: auth_sessions.cookie_secure (migration 0023) and the session acceptance rule
+      - "src/server/auth/session-cookie*"
+      - "src/server/services/local-auth-service*"
+      - "src/server/services/pairing-service.ts"
       - ".github/workflows/codex-approvals-postgres.yml"
 
 concurrency:
@@ -136,6 +140,7 @@ jobs:
           src/server/services/retention-service.test.ts
           src/server/services/codex-approvals-sweep-hold.test.ts
           src/server/services/codex-approvals-plans.test.ts
+          src/server/services/local-auth-session-secure.test.ts
 
       - name: Claude turn guard and Stop (Postgres backend; a skipped test fails the job)
         env:

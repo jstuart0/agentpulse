@@ -21,6 +21,8 @@ const MESSAGES: Record<string, string> = {
 	mode_locked_by_env: "The mode is set by AGENTPULSE_MODE and can't be changed here.",
 	service_keys_undecided: "A key was added while this was open.",
 	team_requires_auth: "Team mode needs sign-in. Unset DISABLE_AUTH to use it.",
+	team_requires_secure_cookies:
+		"Team mode needs HTTPS. Unset AGENTPULSE_INSECURE_COOKIES and serve AgentPulse over HTTPS.",
 	user_disabled: "That account is disabled.",
 	user_not_found: "That person no longer exists.",
 	username_taken: "That username is taken.",

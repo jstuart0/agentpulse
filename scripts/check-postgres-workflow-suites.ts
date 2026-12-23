@@ -40,6 +40,9 @@ export const EXPECTED_SUITES: readonly string[] = [
 	// AGEN-94: an open approval row keeps a session from being completed (sweep, SessionEnd, replay), and the sweep statement's plan.
 	"src/server/services/codex-approvals-sweep-hold.test.ts",
 	"src/server/services/codex-approvals-plans.test.ts",
+	// AGEN-161: auth_sessions.cookie_secure (migration 0023); migrations.test.ts is covered by the src/server/db token.
+	"src/server/services/local-auth-session-secure.test.ts",
+	"src/server/db/migrations.test.ts",
 ];
 
 /** Every path-like token of every `run:` block (folded `>-`, literal `|` or one line). */

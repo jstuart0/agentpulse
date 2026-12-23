@@ -44,7 +44,13 @@ async function main() {
 				"--target",
 				"bun",
 			],
-			{ cwd: ROOT, stdout: "pipe", stderr: "pipe" },
+			// NODE_ENV is inlined at build time; build the way `bun run build:server` does.
+			{
+				cwd: ROOT,
+				stdout: "pipe",
+				stderr: "pipe",
+				env: { ...process.env, NODE_ENV: "production" },
+			},
 		);
 		if (build.exitCode !== 0) throw new Error(`bun build failed:\n${build.stderr.toString()}`);
 

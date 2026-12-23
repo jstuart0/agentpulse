@@ -5,6 +5,7 @@ import { actorFromAuthUser } from "../auth/actor.js";
 import { getTrustedClientIp } from "../auth/client-ip.js";
 import { getAuthUser, requireAuth } from "../auth/middleware.js";
 import { isHumanAdmin, refuseBadOrigin, resolveEffectiveRole } from "../auth/route-scope-policy.js";
+import { sessionCookieSecure } from "../auth/session-cookie.js";
 import { config } from "../config.js";
 import { settings, users } from "../db/schema/index.js";
 import { withTransaction } from "../db/with-transaction.js";
@@ -206,7 +207,7 @@ export function cookieOptions(durationMs = SESSION_DURATION_MS) {
 	return {
 		path: "/",
 		httpOnly: true,
-		secure: config.isProduction,
+		secure: sessionCookieSecure(),
 		sameSite: "Lax" as const,
 		maxAge: Math.floor(durationMs / 1000),
 	};

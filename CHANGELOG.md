@@ -9,16 +9,27 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ### Upgrade notes
 
+- Migration `0023` adds a column to `auth_sessions` (both databases).
+- **Every browser session that existed before this release is signed out once**, the first time it is used on the upgraded server. AgentPulse can't tell which old sessions were issued with the Secure attribute, so it retires all of them. ForwardAuth users are signed in again automatically; **every local (cookie) session is signed out once and must sign in again, and any pairing code minted from such a session stops working** (mint a new one). From then on, a server sending Secure cookies refuses any session that wasn't issued Secure, including one issued while `AGENTPULSE_INSECURE_COOKIES` was on, or by an older pod during a rolling update (you may be asked to sign in more than once until the rollout finishes). Open dashboard tabs keep their live connection until the server restarts, which an upgrade does.
+- If you ran a server built with plain `bun run build` (or installed with `install-local.ps1`), it printed the default API key, which has `ingest` and `manage`, to its log. Revoke that key in Settings → API keys and mint a new one.
+- A production server reached over plain http (`install-local.sh` with auth on, Docker or Kubernetes without TLS) sends a Secure cookie the browser drops, so local sign-in can't hold a session. Serve it over HTTPS. For a solo server on a trusted LAN only, `AGENTPULSE_INSECURE_COOKIES=true` turns Secure off. Team mode over plain http isn't supported: it refuses to start with that flag.
+- Safari doesn't keep a Secure cookie on `http://localhost` (Chrome and Firefox do).
+- Over plain http with `AGENTPULSE_INSECURE_COOKIES` off, a browser that still holds a pre-upgrade cookie sends it on every request. Behind ForwardAuth each such request mints a new session row that the browser drops: one database write per request until you serve over HTTPS or set the flag (solo only).
 - `POST /api/v1/launches` and `POST /api/v1/templates/preview` now require a JSON body: a script that posts without `Content-Type: application/json` gets `415`. The dashboard and the MCP package already send JSON.
 
 ### Added
 
+- **`AGENTPULSE_INSECURE_COOKIES=true`** sends the sign-in cookie without Secure on a solo production server reached over plain HTTP. Boot and the team-mode switch refuse it; Settings shows a notice while it's on. A development server listening beyond loopback with auth on now warns that its cookies aren't Secure, and a server in team mode whose cookies aren't Secure warns at boot that sessions are sent over plain HTTP. Thanks to Narwalrus (fork).
 - **New session dialog.** Start a Claude Code or Codex session from the dashboard, or from the first-run screen once a host is connected. Pick the agent, the host, the directory and an optional first prompt; the name, launch mode and privileges are under Advanced. It uses the Templates page's server preview. Approvals are on by default (headless Claude is a restricted run, where anything your Claude or project settings don't allow is refused; Codex asks before commands and keeps edits inside the directory), and what will run is shown before you press Start. Pressing Start twice, or again after a lost answer, starts one session. Idea from the ChenLiangzai97 fork. (AGEN-162)
 
 ### Changed
 
 - `POST /api/v1/launches` and `POST /api/v1/templates/preview` refuse a foreign Origin (`403 bad_origin`) and a body not sent as `application/json` (`415 unsupported_media_type`); a browser request marked cross-site by `Sec-Fetch-Site` is refused too. They refuse a `launchSpec.prelaunchActions` that is present and not an empty list (`null` counts as absent). A Windows host's `C:\…` directory is now kept as written and judged by Windows path rules. A directory that isn't a full path on the target host is refused ("Use a full path"); on Windows that means a drive path (`C:\…`) or a `\\server\share` path. A host reporting `cygwin` or an unknown platform is refused for launches and takeovers. Taking over a Codex session on a Windows host now judges its directory by Windows rules.
 - Global keyboard shortcuts (`/`, Cmd+K) no longer fire while a dialog is open, and Tab wraps correctly around radio groups inside dialogs.
+
+### Fixed
+
+- `bun run build` builds the server in production mode (`build:server` sets `NODE_ENV=production`). Before, `bun run build && bun run start` and Windows `install-local.ps1` installs served no web UI, printed the default API key, set cookies without Secure, accepted requests from the Vite dev port 5173, and reported their telemetry install class as `dev`. The Windows fix should apply but hasn't been run on Windows. CI now fails if the built server bundle isn't a production build. Thanks to ChenLiangzai97 (fork).
 
 ## [0.13.0] — 2026-12-19
 
