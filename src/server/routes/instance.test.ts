@@ -156,7 +156,7 @@ describe("GET /instance", () => {
 		const previous = process.env.AGENTPULSE_TRANSCRIPT_SYNC;
 		process.env.AGENTPULSE_TRANSCRIPT_SYNC = "off";
 		try {
-			const member = await seedLocalUser("in-ts-member", "member");
+			const member = await seedLocalUser("in-ts-member", "user");
 			const res = await app.request("/api/v1/instance", {
 				headers: await cookieHeadersFor(member.id),
 			});

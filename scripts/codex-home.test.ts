@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { codexHomeIgnored, resolveCodexHome } from "../src/shared/codex-home.js";
-import { relayCodexHome, resolveRelayPaths } from "./relay.ts?module";
+import { isForbiddenCwd, relayCodexHome, resolveRelayPaths } from "./relay.ts?module";
 
 const ROOT = join(import.meta.dir, "..");
 const read = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
@@ -50,6 +50,7 @@ const TABLE: Array<[string, string | undefined, "home" | "value"]> = [
 	["empty", "", "home"],
 	["relative", "rel", "home"],
 	["dot-relative", "./rel", "home"],
+	["drive-relative (C:foo)", "C:foo", "home"],
 	["absolute", "/abs", "value"],
 	["absolute with trailing slash", "/abs/", "value"],
 ];
@@ -62,7 +63,7 @@ describe("the shell sites", () => {
 				expect(status).toBe(0);
 				expect(dir).toBe(expects === "value" ? (value as string) : join(SCRATCH, ".codex"));
 				const warned = stderr.includes("CODEX_HOME is not an absolute path; using ~/.codex");
-				expect(warned).toBe(value === "rel" || value === "./rel");
+				expect(warned).toBe(value === "rel" || value === "./rel" || value === "C:foo");
 			});
 		}
 	}
@@ -74,7 +75,7 @@ describe("the other sites", () => {
 			read("src/server/routes/setup.ts").includes('case "\\${CODEX_HOME:-}" in'),
 			read("scripts/setup-hooks.sh").includes('case "${CODEX_HOME:-}" in'),
 			read("scripts/setup-relay.sh").includes('case "${CODEX_HOME:-}" in'),
-			read("scripts/install-local.ps1").includes("IsPathRooted($env:CODEX_HOME)"),
+			read("scripts/install-local.ps1").includes("$codexHomeAbsolute = $env:CODEX_HOME -and"),
 			read("bin/cli.ts").includes("const codexDir = resolveCodexHome(process.env, home);"),
 			read("bin/cli.ts").includes('join(resolveCodexHome(process.env, home), "hooks.json")'),
 			read("scripts/relay.ts").includes("const codexHome = relayCodexHome(env, home);"),
@@ -83,12 +84,52 @@ describe("the other sites", () => {
 		expect(found.every(Boolean)).toBe(true);
 	});
 
-	test("the PowerShell site tests for a rooted path and warns for a relative one (text only)", () => {
+	test("the PowerShell site accepts only a drive and separator, a UNC path or a leading slash (text only)", () => {
 		const ps = read("scripts/install-local.ps1");
-		expect(ps).toContain(
-			'$codexDir = if ($env:CODEX_HOME -and [System.IO.Path]::IsPathRooted($env:CODEX_HOME)) { $env:CODEX_HOME } else { Join-Path $HOME ".codex" }',
-		);
+		expect(ps).toContain("$codexHomeAbsolute = $env:CODEX_HOME -and");
+		// IsPathRooted would call `C:foo` and `\\foo` absolute; the site must not use it for this.
+		expect(ps).not.toContain("IsPathRooted($env:CODEX_HOME)");
+		const pattern = /-match '(\^[^']+)'/.exec(ps.slice(ps.indexOf("$codexHomeAbsolute")))?.[1];
+		expect(pattern).toBeDefined();
+		// The same regex run as JavaScript (the syntax used here is common to both engines).
+		const re = new RegExp(pattern as string);
+		for (const [value, ok] of [
+			["C:\\codex", true],
+			["C:/codex", true],
+			["\\\\server\\share", true],
+			["/abs", true],
+			["C:foo", false],
+			["\\foo", false],
+			["rel", false],
+			["./rel", false],
+		] as const) {
+			expect([value, re.test(value)]).toEqual([value, ok]);
+		}
 		expect(ps).toContain("CODEX_HOME is not an absolute path; using ~/.codex");
+	});
+
+	test("relayCodexHome refuses (null) with no absolute home, and never returns a relative path", () => {
+		expect(relayCodexHome({}, "")).toBeNull();
+		expect(relayCodexHome({ CODEX_HOME: "rel" }, "")).toBeNull();
+		expect(relayCodexHome({ CODEX_HOME: "C:foo" }, "rel-home")).toBeNull();
+		expect(relayCodexHome({ CODEX_HOME: "/abs" }, "")).toBe("/abs");
+		const paths = resolveRelayPaths({ stateDir: "/s" } as never, { CODEX_HOME: "rel" }, "/r.ts");
+		expect(paths.codexIndexFile).toBe("");
+	});
+
+	test("the relay's forbidden-directory check includes the absolute CODEX_HOME, not only ~/.codex", () => {
+		expect(
+			isForbiddenCwd("/elsewhere/codex-home/sessions", "/h", {
+				codexHome: "/elsewhere/codex-home",
+			}),
+		).toBe(true);
+		expect(
+			isForbiddenCwd("/elsewhere/codex-home", "/h", { codexHome: "/elsewhere/codex-home" }),
+		).toBe(true);
+		expect(isForbiddenCwd("/elsewhere/other", "/h", { codexHome: "/elsewhere/codex-home" })).toBe(
+			false,
+		);
+		expect(isForbiddenCwd("/h/.codex/x", "/h", { codexHome: null })).toBe(true);
 	});
 
 	test("no site still reads CODEX_HOME with the old `or default` form", () => {

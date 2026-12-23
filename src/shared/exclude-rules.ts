@@ -210,6 +210,8 @@ export type ExcludeProbeFs = {
 		nlink: number;
 		size: number;
 		mtimeMs: number;
+		/** Absent from a test's fake; a real stat always has it. */
+		ctimeMs?: number;
 	};
 };
 

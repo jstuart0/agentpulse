@@ -323,6 +323,8 @@ export type ExcludeProbeFs = {
 		nlink: number;
 		size: number;
 		mtimeMs: number;
+		/** Absent from a test's fake; a real stat always has it. */
+		ctimeMs?: number;
 	};
 };
 
@@ -2754,14 +2756,15 @@ function resolveHome(envHome: string | undefined, homedir: () => string): string
 /**
  * The one Codex home rule (D16): `CODEX_HOME` counts only when it is non-empty and absolute, else
  * `<home>/.codex`. A copy of `resolveCodexHome` in src/shared/codex-home.ts, which the relay can't import
- * (it is one copied file); codex-home.test.ts runs both over one table. The relay prints no warning: it
+ * (it is one copied file); codex-home.test.ts runs both over one table. `null` when there is no absolute home. The relay prints no warning: it
  * runs as a service, and the installer that wrote its hooks already said so.
  */
-export function relayCodexHome(env: { CODEX_HOME?: string }, home: string): string {
+export function relayCodexHome(env: { CODEX_HOME?: string }, home: string): string | null {
 	const value = env.CODEX_HOME;
-	return typeof value === "string" && value.length > 0 && isAbsolute(value)
-		? value
-		: join(home, ".codex");
+	if (typeof value === "string" && value.length > 0 && isAbsolute(value)) return value;
+	// With no usable home there is no Codex home: a relative path here would resolve against the relay's
+	// working directory, so nothing is read or written (null).
+	return home.length > 0 && isAbsolute(home) ? join(home, ".codex") : null;
 }
 
 export function resolveRelayPaths(
@@ -2782,7 +2785,7 @@ export function resolveRelayPaths(
 		localSessionsFile: join(config.stateDir, "local-sessions.json"),
 		pullStateFile: join(config.stateDir, "codex-pull-state.json"),
 		home,
-		codexIndexFile: join(codexHome, "session_index.jsonl"),
+		codexIndexFile: codexHome ? join(codexHome, "session_index.jsonl") : "",
 		installedStatuslineFile: join(home, ".claude", "statusline-agentpulse.sh"),
 		relayScriptFile: scriptPath,
 		installedFile: join(config.stateDir, "installed.json"),
@@ -4463,12 +4466,12 @@ function isWithin(child: string, parent: string) {
 /**
  * F106 defense in depth: directories whose CLAUDE.md/AGENTS.md is never
  * synced — $HOME itself, any ancestor of it, and anything under ~/.claude or
- * ~/.codex (agent-global instructions and state). A relative cwd is refused.
+ * ~/.codex or the absolute CODEX_HOME (agent-global instructions and state). A relative cwd is refused.
  */
 export function isForbiddenCwd(
 	cwd: string,
 	home: string,
-	opts: { caseInsensitive?: boolean } = {},
+	opts: { caseInsensitive?: boolean; codexHome?: string | null } = {},
 ): boolean {
 	if (!isAbsolute(cwd)) return true;
 	// F134: APFS and NTFS are case-insensitive by default, so ~/.Claude is ~/.claude.
@@ -4479,7 +4482,16 @@ export function isForbiddenCwd(
 	if (c === sep) return true;
 	if (!home || !isAbsolute(home)) return false;
 	const h = fold(resolve(home));
-	return isWithin(h, c) || isWithin(c, join(h, ".claude")) || isWithin(c, join(h, ".codex"));
+	const codexHome =
+		opts.codexHome === undefined
+			? relayCodexHome({ CODEX_HOME: process.env.CODEX_HOME }, home)
+			: opts.codexHome;
+	return (
+		isWithin(h, c) ||
+		isWithin(c, join(h, ".claude")) ||
+		isWithin(c, join(h, ".codex")) ||
+		(codexHome !== null && isWithin(c, fold(resolve(codexHome))))
+	);
 }
 
 async function realpathOr(path: string): Promise<string> {
@@ -5229,6 +5241,7 @@ export async function pushCodexNames(
 	}
 	if (rows.length === 0) return { ok: true };
 	const lines = jsonlLines(rows);
+	if (!ctx.paths.codexIndexFile) return { ok: false, error: "append failed: no Codex home" };
 	try {
 		// Ledger first: a crash between the two appends leaves an unused ledger
 		// row (harmless), never an index row that looks Codex-written.
