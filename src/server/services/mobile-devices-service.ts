@@ -167,7 +167,7 @@ const DIGEST_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const CATEGORY_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
 const MAX_CATEGORIES = 64;
 
-function isIanaZone(value: string): boolean {
+export function isIanaZone(value: string): boolean {
 	if (value.length === 0 || value.length > 64) return false;
 	try {
 		new Intl.DateTimeFormat("en-US", { timeZone: value });

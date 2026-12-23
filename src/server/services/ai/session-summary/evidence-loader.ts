@@ -85,7 +85,7 @@ function literalList(values: readonly string[]): SQL {
 const JOIN = sql.raw(config.dialect === "sqlite" ? "CROSS JOIN" : "JOIN");
 
 /** A constant of this file's own as a SQL integer literal, so a plan sees the real LIMIT. */
-function literalInt(value: number): SQL {
+export function literalInt(value: number): SQL {
 	if (!Number.isSafeInteger(value) || value < 0) throw new Error(`literalInt: ${value}`);
 	return sql.raw(String(value));
 }

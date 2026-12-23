@@ -303,3 +303,42 @@ export async function releaseReservedSpend(reservation: SpendReservation): Promi
 		throw error;
 	}
 }
+
+// ── the unknown-outcome ceiling ──────────────────────────────────────────────
+
+/** The share of the daily cap that unknown-outcome charges may reach before new requests are refused. */
+const UNKNOWN_OUTCOME_CEILING_PERCENT = 25;
+
+/**
+ * The ceiling on unknown-outcome charges: the maximum charged for calls whose outcome was unknown,
+ * summed per process and per local day. The money is one pot: summaries and analysis runs share it.
+ * Once it reaches `UNKNOWN_OUTCOME_CEILING_PERCENT` of the daily cap every new request is refused with
+ * the spend-cap refusal until the local day rolls over. Per process: N replicas give N ceilings.
+ */
+const unknownOutcome = new Map<string, number>();
+
+export const unknownOutcomeCeilingCents = (): number =>
+	Math.floor((DEFAULT_DAILY_CAP_CENTS * UNKNOWN_OUTCOME_CEILING_PERCENT) / 100);
+
+export function unknownOutcomeCentsOn(day: string): number {
+	return unknownOutcome.get(day) ?? 0;
+}
+
+export function unknownOutcomeCents(): number {
+	return unknownOutcomeCentsOn(today());
+}
+
+/**
+ * Charged to the day the reservation was made on (the day the spend row is settled on), not the day
+ * the failure is recorded: a call that crosses midnight counts where its money went. Entries older
+ * than yesterday are dropped, so the map holds at most a few days.
+ */
+export function recordUnknownOutcomeCharge(cents: number, reservationDate: string): void {
+	unknownOutcome.set(reservationDate, (unknownOutcome.get(reservationDate) ?? 0) + cents);
+	const yesterday = today(new Date(Date.now() - 86_400_000));
+	for (const day of unknownOutcome.keys()) if (day < yesterday) unknownOutcome.delete(day);
+}
+
+export function resetUnknownOutcome(): void {
+	unknownOutcome.clear();
+}

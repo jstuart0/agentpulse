@@ -30,17 +30,18 @@ import {
 import type { Actor } from "../auth/actor.js";
 import { config } from "../config.js";
 import { getDb } from "../db/client.js";
-import { forkToolCalls, sessions, settings } from "../db/schema/index.js";
+import { forkToolCalls, sessions } from "../db/schema/index.js";
 import { withTransaction } from "../db/with-transaction.js";
 import { type RedactionRule, stripAndRedact } from "./ai/redactor.js";
 import { decryptSecretAsync, encryptSecretAsync } from "./ai/secrets.js";
 import { mayReadToolDetail } from "./authorization.js";
 import { getMode } from "./instance-mode.js";
+import { derivedDataCutoffMs, readEventRetentionDays } from "./retention-cutoff.js";
 import { assertSupervisorCanWriteSession } from "./session-ownership.js";
 import { FixedWindowCounter } from "./util/fixed-window-counter.js";
 
 /** The setting event retention reads; a copy of retention-service's key (a test holds them equal) so this module doesn't import it. */
-export const EVENTS_RETENTION_SETTING_KEY = "eventsRetentionDays";
+export { EVENTS_RETENTION_SETTING_KEY } from "./retention-cutoff.js";
 
 const HOUR_MS = 60 * 60 * 1000;
 const TOOL_USE_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
@@ -183,21 +184,7 @@ export function prepareDetailText(
 
 /** The oldest a stored call may be and still be served: 7 days, or a positive event-retention window if shorter. */
 export function forkToolDetailCutoffMs(now: Date, eventRetentionDays: number): number {
-	const window =
-		eventRetentionDays > 0
-			? Math.min(FORK_TOOL_DETAIL_RETENTION_MS, eventRetentionDays * 24 * HOUR_MS)
-			: FORK_TOOL_DETAIL_RETENTION_MS;
-	return now.getTime() - window;
-}
-
-async function readEventRetentionDays(): Promise<number> {
-	const [row] = await getDb()
-		.select()
-		.from(settings)
-		.where(eq(settings.key, EVENTS_RETENTION_SETTING_KEY))
-		.limit(1);
-	const n = typeof row?.value === "number" ? row.value : Number(row?.value);
-	return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+	return derivedDataCutoffMs(now, FORK_TOOL_DETAIL_RETENTION_MS, eventRetentionDays);
 }
 
 async function cutoffIso(now: Date): Promise<string> {
