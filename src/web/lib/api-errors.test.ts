@@ -92,6 +92,10 @@ describe("describeApiError", () => {
 		["mode_locked_by_env", "The mode is set by AGENTPULSE_MODE and can't be changed here."],
 		["service_keys_undecided", "A key was added while this was open."],
 		["team_requires_auth", "Team mode needs sign-in. Unset DISABLE_AUTH to use it."],
+		[
+			"team_requires_secure_cookies",
+			"Team mode needs HTTPS. Unset AGENTPULSE_INSECURE_COOKIES and serve AgentPulse over HTTPS.",
+		],
 		["user_disabled", "That account is disabled."],
 		["password_change_required", "Choose a new password first."],
 		["user_not_found", "That person no longer exists."],

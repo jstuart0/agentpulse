@@ -615,7 +615,11 @@ export const api = {
 
 	/** What this server can do (the features the dialog's fork options are gated on). Observe-readable. */
 	getCapabilities: () =>
-		request<{ features?: Record<string, boolean>; update?: UpdateStatusWire }>("/capabilities"),
+		request<{
+			features?: Record<string, boolean>;
+			update?: UpdateStatusWire;
+			auth?: { required?: boolean; insecureCookies?: boolean };
+		}>("/capabilities"),
 
 	/** Asks the server to read the release feed now (admin; 429 inside a minute). Starts nothing anywhere. */
 	checkForUpdates: () => request<{ update: UpdateStatusWire }>("/update/check", { method: "POST" }),

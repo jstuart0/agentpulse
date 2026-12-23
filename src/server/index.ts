@@ -1,5 +1,6 @@
 import packageJson from "../../package.json" with { type: "json" };
 import { logAuthOffBootRule } from "./auth/request-origin.js";
+import { sessionCookieBootWarnings } from "./auth/session-cookie.js";
 import { config } from "./config.js";
 import { initializeDatabase } from "./db/client.js";
 import { MigrationLedgerError } from "./db/sqlite-migration-ledger.js";
@@ -23,7 +24,11 @@ import {
 import { startTelegramPolling } from "./services/channels/telegram-poller.js";
 import { sweepApprovals } from "./services/codex-approvals.js";
 import { normalizeStoredMachineNamesSafely, stampMachine } from "./services/effective-machine.js";
-import { assertBootable, warnAboutRiskySubjectSourceAdmins } from "./services/instance-mode.js";
+import {
+	assertBootable,
+	getMode,
+	warnAboutRiskySubjectSourceAdmins,
+} from "./services/instance-mode.js";
 import { ensureBootstrapAdmin } from "./services/local-auth-bootstrap.js";
 import { reapExpiredSessions } from "./services/local-auth-service.js";
 import { sessionBus } from "./services/notifier.js";
@@ -184,6 +189,8 @@ try {
 	console.error(`[boot] ${err instanceof Error ? err.message : String(err)}`);
 	process.exit(1);
 }
+for (const line of sessionCookieBootWarnings(await getMode()))
+	console.warn(`[boot] WARNING: ${line}`);
 // A summary the previous process left "generating" is marked interrupted now, not after its lease
 // (single-replica SQLite only; the function does nothing on Postgres).
 await recoverInterruptedSummaries().catch((err) => {

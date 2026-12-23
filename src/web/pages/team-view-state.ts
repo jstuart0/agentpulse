@@ -35,6 +35,7 @@ export function canSendEvents(scopes: readonly string[]): boolean {
 export type SoloRowState =
 	| { kind: "available" }
 	| { kind: "auth_disabled"; reason: string }
+	| { kind: "insecure_cookies"; reason: string }
 	| { kind: "env_locked"; reason: string }
 	| { kind: "not_admin"; reason: string; hint: string | null };
 
@@ -44,10 +45,13 @@ export interface ModeViewer {
 }
 
 const ENV_LOCKED_REASON = "Set by AGENTPULSE_MODE.";
+export const INSECURE_COOKIES_TEAM_REASON =
+	"Team mode needs HTTPS. Unset AGENTPULSE_INSECURE_COOKIES and serve AgentPulse over HTTPS.";
 
 /** What the "Team mode · Off" row offers, and why it can't when it can't. */
 export function soloRowState(input: {
 	disableAuth: boolean;
+	insecureCookies: boolean;
 	modeLockedByEnv: boolean;
 	viewer: ModeViewer | null;
 }): SoloRowState {
@@ -56,6 +60,9 @@ export function soloRowState(input: {
 			kind: "auth_disabled",
 			reason: "Team mode needs sign-in. Unset DISABLE_AUTH to use it.",
 		};
+	}
+	if (input.insecureCookies) {
+		return { kind: "insecure_cookies", reason: INSECURE_COOKIES_TEAM_REASON };
 	}
 	if (input.modeLockedByEnv) return { kind: "env_locked", reason: ENV_LOCKED_REASON };
 

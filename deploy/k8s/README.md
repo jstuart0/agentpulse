@@ -1312,6 +1312,29 @@ supervisor sends detail, so an upgraded server with older supervisors behaves as
 - **Rollback.** Rolling the server back below `0022` leaves the table and its ciphertext in place and nothing
   prunes it. Drop it by hand when you are sure: `DROP TABLE fork_tool_calls;`.
 
+## Upgrading to migration 0023 (SQLite and Postgres): session cookie record
+
+Migration `0023_auth_session_cookie_secure` adds `auth_sessions.cookie_secure` (AGEN-161), a boolean that records
+whether a browser session's cookie was issued with the Secure attribute. It is `NOT NULL DEFAULT false`: a
+constant default, so Postgres 11 and later adds it without rewriting the table (a brief exclusive lock), and
+SQLite alters it in place. The table is small, since rows are reaped at expiry. Legacy SQLite installs get the
+same column from the legacy init.
+
+- **Every browser session signs in again once.** Old rows read `false`, and a server that issues Secure cookies
+  (a production build without `AGENTPULSE_INSECURE_COOKIES`) refuses a session that wasn't recorded as issued
+  Secure, the first time it is used. AgentPulse can't tell which old sessions were Secure, so it retires all of
+  them. ForwardAuth users are signed in again automatically; local accounts sign in again. API keys, MCP, phones
+  and supervisors don't use these rows and are unaffected.
+- **Rolling updates (Postgres overlay).** An old pod still accepts old sessions (and keeps their open
+  WebSockets) until it exits, and inserts rows with the default `false`, which a new pod refuses. During the
+  rollout a local user moving between old and new pods can be asked to sign in more than once; it stops when
+  every pod runs the new release. The base deployment is `strategy: Recreate`, so it has no such window.
+- **Plain http.** A production server reached over plain http sends a Secure cookie the browser drops, so local
+  sign-in can't hold. Serve it over HTTPS. For a solo server on a trusted LAN only, `AGENTPULSE_INSECURE_COOKIES=true`
+  turns Secure off (team mode refuses it). Do not set it behind TLS.
+- **Rollback.** The column stays; older code ignores it and inserts `false`. Drop it by hand only if rolling the
+  schema back below `0023`: `ALTER TABLE auth_sessions DROP COLUMN cookie_secure;`.
+
 ## Moving an existing SQLite install to Drizzle migrate (AGEN-67)
 
 An existing SQLite install boots on the legacy init path by default. `AGENTPULSE_LEGACY_INIT=false` makes it boot

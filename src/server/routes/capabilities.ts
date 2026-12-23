@@ -9,6 +9,7 @@ import {
 	resolveEffectiveRole,
 	scopesIncludeManage,
 } from "../auth/route-scope-policy.js";
+import { insecureCookiesInEffect } from "../auth/session-cookie.js";
 import { config } from "../config.js";
 import { isAiActive, isAiBuildEnabled, isVectorSearchActive } from "../services/ai/feature.js";
 import { getDefaultProvider } from "../services/ai/providers-service.js";
@@ -260,6 +261,7 @@ capabilitiesRouter.get("/capabilities", async (c) => {
 		auth: {
 			required: !config.disableAuth,
 			scopes: [SCOPE_INGEST, SCOPE_MANAGE, SCOPE_OBSERVE, SCOPE_RESPOND],
+			insecureCookies: insecureCookiesInEffect(),
 		},
 		caller: authUser
 			? {
