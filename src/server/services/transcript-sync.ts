@@ -438,6 +438,13 @@ export class TranscriptSyncWorker {
 			if (!(await this.gate())) return 0;
 			await this.refreshRoots(now);
 			if (!this.roots) return 0;
+			// M1: the exclude rules can't be seen (a container with no exclude file of its own). Only an
+			// explicit `on` reads anyway: it means "I know".
+			if (this.warning && this.settingFn() === "auto") {
+				this.active = false;
+				this.reason = "rules_unverifiable";
+				return 0;
+			}
 
 			if (this.rebuildNow || this.tickCount % REBUILD_EVERY_TICKS === 0) {
 				this.rebuildNow = false;

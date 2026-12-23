@@ -25,7 +25,7 @@ export type TranscriptOperationalReason = (typeof TRANSCRIPT_OPERATIONAL_REASONS
 export type TranscriptSyncStatus = {
 	setting: "auto" | "on" | "off";
 	active: boolean;
-	reason?: "team_mode" | "off" | "rules_invalid";
+	reason?: "team_mode" | "off" | "rules_invalid" | "rules_unverifiable";
 	rules: "none" | "ok" | "invalid";
 	/** The server's home path; manage callers only. */
 	rulesHome?: string;

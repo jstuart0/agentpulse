@@ -916,6 +916,36 @@ describe("(u) rules_home_mismatch", () => {
 	});
 });
 
+describe("M1 rules_unverifiable", () => {
+	const w = (setting: "auto" | "on") =>
+		worker({ setting: () => setting, containerProbe: () => true, mode: async () => "solo" });
+
+	test("auto stays off, reads nothing, and says why", async () => {
+		const id = "m1-auto";
+		writeLines(fx.claudeFile(id), claudeAssistantLine("m1-auto-sentinel"));
+		await seed({ id });
+		const sync = w("auto");
+		expect(await sync.tick()).toBe(0);
+		const status = sync.getStatus({ manage: false });
+		expect(status).toMatchObject({ active: false, reason: "rules_unverifiable" });
+		expect(status.warning).toBe("rules_home_mismatch");
+		expect(await texts(id)).toEqual([]);
+	});
+
+	test("an explicit on syncs, with the warning still shown", async () => {
+		const id = "m1-on";
+		writeLines(fx.claudeFile(id), claudeAssistantLine("m1-on-sentinel"));
+		await seed({ id });
+		const sync = w("on");
+		await sync.tick();
+		const status = sync.getStatus({ manage: false });
+		expect(status.active).toBe(true);
+		expect(status.reason).toBeUndefined();
+		expect(status.warning).toBe("rules_home_mismatch");
+		expect(await texts(id)).toContain("m1-on-sentinel");
+	});
+});
+
 describe("status", () => {
 	test("rulesHome is shown to a manage caller only", async () => {
 		const w = worker();

@@ -18,8 +18,11 @@ export function transcriptSyncNotice(
 	if (status.reason === "rules_invalid") {
 		return "Transcript files aren't read: this server machine's exclude file has an error.";
 	}
+	if (status.reason === "rules_unverifiable") {
+		return "Transcript files aren't read: this server runs in a container and found no exclude file in its own home, so it can't tell which directories you excluded. Mount the exclude file, or set AGENTPULSE_TRANSCRIPT_SYNC=on to read them anyway.";
+	}
 	if (status.warning === "rules_home_mismatch") {
-		return "This server runs in a container and found no exclude file in its own home, so exclude rules from the machine the transcripts come from aren't applied. Mount the exclude file or set AGENTPULSE_TRANSCRIPT_SYNC=off.";
+		return "This server runs in a container and found no exclude file in its own home, so exclude rules from the machine the transcripts come from aren't applied. Reading is on because AGENTPULSE_TRANSCRIPT_SYNC=on; mount the exclude file or set it to off.";
 	}
 	return null;
 }
