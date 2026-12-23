@@ -518,6 +518,22 @@
 					"columns": ["kind", "subject", "worklog_date"],
 					"isUnique": false
 				},
+				"idx_ai_analysis_runs_updated": {
+					"name": "idx_ai_analysis_runs_updated",
+					"columns": ["updated_at"],
+					"isUnique": false
+				},
+				"idx_ai_analysis_runs_subject_cap_date": {
+					"name": "idx_ai_analysis_runs_subject_cap_date",
+					"columns": ["subject", "cap_date"],
+					"isUnique": false
+				},
+				"idx_ai_analysis_runs_unpurged": {
+					"name": "idx_ai_analysis_runs_unpurged",
+					"columns": ["created_at", "id"],
+					"isUnique": false,
+					"where": "\"ai_analysis_runs\".\"purged_at\" IS NULL"
+				},
 				"idx_ai_analysis_runs_status_lease": {
 					"name": "idx_ai_analysis_runs_status_lease",
 					"columns": ["status", "lease_expires_at"],

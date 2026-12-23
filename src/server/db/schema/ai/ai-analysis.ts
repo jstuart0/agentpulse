@@ -15,6 +15,7 @@
  * Timestamps are millisecond ISO text written by the service, never a database default, so retention's text
  * compare is the same on both dialects.
  */
+import { sql } from "drizzle-orm";
 import {
 	boolean,
 	index as pgIndex,
@@ -47,6 +48,9 @@ export const ANALYSIS_RUNS_CREATED = "idx_ai_analysis_runs_created";
 export const ANALYSIS_RUNS_SUBJECT_CREATED = "idx_ai_analysis_runs_subject_created";
 export const ANALYSIS_RUNS_SCHEDULE_KEY_UNIQUE = "uq_ai_analysis_runs_schedule_key";
 export const ANALYSIS_RUNS_WORKLOG = "idx_ai_analysis_runs_worklog";
+export const ANALYSIS_RUNS_UPDATED = "idx_ai_analysis_runs_updated";
+export const ANALYSIS_RUNS_SUBJECT_CAP_DATE = "idx_ai_analysis_runs_subject_cap_date";
+export const ANALYSIS_RUNS_UNPURGED = "idx_ai_analysis_runs_unpurged";
 export const ANALYSIS_RUN_SESSIONS_SESSION = "idx_ai_analysis_run_sessions_session_id";
 
 // ── analysis_consents ───────────────────────────────────────────────────────
@@ -140,6 +144,11 @@ export const aiAnalysisRunsSqlite = sqliteTable(
 		activeSubjectUniq: uniqueIndex(ANALYSIS_ACTIVE_SUBJECT_UNIQUE).on(t.activeSubject),
 		scheduleKeyUniq: uniqueIndex(ANALYSIS_RUNS_SCHEDULE_KEY_UNIQUE).on(t.scheduleKey),
 		worklogIdx: index(ANALYSIS_RUNS_WORKLOG).on(t.kind, t.subject, t.worklogDate),
+		updatedIdx: index(ANALYSIS_RUNS_UPDATED).on(t.updatedAt),
+		subjectCapDateIdx: index(ANALYSIS_RUNS_SUBJECT_CAP_DATE).on(t.subject, t.capDate),
+		unpurgedIdx: index(ANALYSIS_RUNS_UNPURGED)
+			.on(t.createdAt, t.id)
+			.where(sql`${t.purgedAt} IS NULL`),
 		statusLeaseIdx: index(ANALYSIS_RUNS_STATUS_LEASE).on(t.status, t.leaseExpiresAt),
 		createdIdx: index(ANALYSIS_RUNS_CREATED).on(t.createdAt),
 		subjectCreatedIdx: index(ANALYSIS_RUNS_SUBJECT_CREATED).on(t.subject, t.createdAt),
@@ -192,6 +201,11 @@ export const aiAnalysisRunsPg = pgTable(
 		activeSubjectUniq: pgUniqueIndex(ANALYSIS_ACTIVE_SUBJECT_UNIQUE).on(t.activeSubject),
 		scheduleKeyUniq: pgUniqueIndex(ANALYSIS_RUNS_SCHEDULE_KEY_UNIQUE).on(t.scheduleKey),
 		worklogIdx: pgIndex(ANALYSIS_RUNS_WORKLOG).on(t.kind, t.subject, t.worklogDate),
+		updatedIdx: pgIndex(ANALYSIS_RUNS_UPDATED).on(t.updatedAt),
+		subjectCapDateIdx: pgIndex(ANALYSIS_RUNS_SUBJECT_CAP_DATE).on(t.subject, t.capDate),
+		unpurgedIdx: pgIndex(ANALYSIS_RUNS_UNPURGED)
+			.on(t.createdAt, t.id)
+			.where(sql`${t.purgedAt} IS NULL`),
 		statusLeaseIdx: pgIndex(ANALYSIS_RUNS_STATUS_LEASE).on(t.status, t.leaseExpiresAt),
 		createdIdx: pgIndex(ANALYSIS_RUNS_CREATED).on(t.createdAt),
 		subjectCreatedIdx: pgIndex(ANALYSIS_RUNS_SUBJECT_CREATED).on(t.subject, t.createdAt),

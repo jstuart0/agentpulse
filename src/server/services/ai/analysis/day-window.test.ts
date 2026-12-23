@@ -184,3 +184,12 @@ describe("schedule start", () => {
 		expect(scheduledStartMs("user:a", "2011-12-30", "Pacific/Apia")).toBeNull();
 	});
 });
+
+describe("window memo", () => {
+	test("the same (zone, date) is computed once", () => {
+		const first = dayWindow("2033-03-09", "America/New_York");
+		expect(first).not.toBeNull();
+		expect(dayWindow("2033-03-09", "America/New_York")).toBe(first);
+		expect(dayWindow("2033-03-09", "Asia/Tokyo")).not.toBe(first);
+	});
+});

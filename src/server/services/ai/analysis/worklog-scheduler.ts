@@ -48,6 +48,7 @@ export const UNCOUNTED_WAIT_MS = 60 * 60_000;
 export const MAX_COUNTED_ATTEMPTS = 3;
 /** One tick starts at most this many runs; the rest wait for the next. */
 export const MAX_DUE_PER_TICK = 25;
+const SUBJECTS_PER_SLICE = 50;
 
 /** These end the date: trying again would fail the same way. */
 export const TERMINAL_CODES: ReadonlySet<string> = new Set([
@@ -249,7 +250,10 @@ export async function runWorklogTick(options: TickOptions = {}): Promise<TickRes
 	if (!(await isAiActive())) return { skipped: "ai_inactive", due: 0, enqueued: 0 };
 
 	const due: Array<{ state: SubjectState; date: string }> = [];
+	let looked = 0;
 	for (const state of await readSchedulerState(now)) {
+		// Hundreds of people is hundreds of zone computations: hand the event loop back between slices.
+		if (++looked % SUBJECTS_PER_SLICE === 0) await new Promise((resolve) => setImmediate(resolve));
 		for (const date of dueDates(state, now.getTime())) due.push({ state, date });
 	}
 	if (due.length === 0) return { due: 0, enqueued: 0 };

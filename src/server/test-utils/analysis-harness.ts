@@ -71,6 +71,8 @@ export interface RunSeed {
 	userId?: string | null;
 	keyId?: string | null;
 	now?: Date;
+	/** The analysed window, when it isn't an hour either side of `now`. */
+	window?: { from: Date; to: Date };
 }
 
 export async function queueRun(sessionIds: string[], seed: RunSeed = {}): Promise<string> {
@@ -88,8 +90,8 @@ export async function queueRun(sessionIds: string[], seed: RunSeed = {}): Promis
 		subject: subjectOf({ userId: seed.userId ?? null, keyId: seed.keyId ?? null }),
 		requestedByUserId: seed.userId ?? null,
 		requestedByKeyId: seed.keyId ?? null,
-		timeFrom: new Date(now.getTime() - 3_600_000).toISOString(),
-		timeTo: new Date(now.getTime() + 3_600_000).toISOString(),
+		timeFrom: (seed.window?.from ?? new Date(now.getTime() - 3_600_000)).toISOString(),
+		timeTo: (seed.window?.to ?? new Date(now.getTime() + 3_600_000)).toISOString(),
 		scope,
 		now,
 	});

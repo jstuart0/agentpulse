@@ -82,6 +82,7 @@ import {
 	renewLeaseIfConsented,
 	requeueRun,
 } from "./runs-store.js";
+import { resolveWindowRange } from "./scope.js";
 import { verifyAnalysis } from "./verify.js";
 
 /** The share of the daily cap analysis may use (D11). */
@@ -118,8 +119,9 @@ function localDayStartIso(): string {
 	return new Date(d.getFullYear(), d.getMonth(), d.getDate()).toISOString();
 }
 
-async function todaysAnalysisCents(): Promise<number> {
-	const [row] = await getDb()
+/** The day's spend statement (`idx_ai_analysis_runs_updated` serves it); exported so a test can read its plan. */
+export function todaysAnalysisQuery() {
+	return getDb()
 		.select({ total: sql<number>`COALESCE(SUM(${aiAnalysisRuns.costCents}), 0)` })
 		.from(aiAnalysisRuns)
 		.where(
@@ -128,6 +130,10 @@ async function todaysAnalysisCents(): Promise<number> {
 				eq(aiAnalysisRuns.spendReserved, true),
 			),
 		);
+}
+
+async function todaysAnalysisCents(): Promise<number> {
+	const [row] = await todaysAnalysisQuery();
 	let open = 0;
 	for (const cents of inFlightCents.values()) open += cents;
 	return Number(row?.total ?? 0) + open;
@@ -188,6 +194,15 @@ async function assemble(
 		excluded: [],
 	};
 	const charBudget = Math.floor(LEDGER_CHAR_BUDGET / Math.max(1, scope.length));
+	// The window as event ids: the loader starts at its last id, so an earlier day of a long session is read.
+	let idWindow = { lo: 1, hi: 0 };
+	try {
+		const range = await resolveWindowRange(new Date(run.row.timeFrom), new Date(run.row.timeTo));
+		if (range) idWindow = range;
+	} catch (error) {
+		if (error instanceof OwnTurnBusyError) return "busy";
+		throw error;
+	}
 	for (const entry of scope) {
 		if (signal.aborted) return "aborted";
 		const base = {
@@ -199,7 +214,7 @@ async function assemble(
 		};
 		let bundle: EvidenceBundle;
 		try {
-			bundle = await loadEvidence(entry.sessionId);
+			bundle = await loadEvidence(entry.sessionId, idWindow);
 		} catch (error) {
 			if (error instanceof OwnTurnBusyError) return "busy";
 			if (error instanceof EvidenceReadError) throw error;

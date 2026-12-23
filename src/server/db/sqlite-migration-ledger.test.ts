@@ -124,7 +124,7 @@ describe("sqlite migration ledger: the legacy-built database, changed", () => {
 		},
 		{
 			name: "the last entry's two tables, columns and indexes dropped (0024)",
-			sql: "DROP TABLE analysis_worklog_zones; DROP TABLE analysis_worklog_settings; DROP INDEX idx_ai_analysis_runs_worklog; DROP INDEX uq_ai_analysis_runs_schedule_key; ALTER TABLE ai_analysis_runs DROP COLUMN kind; ALTER TABLE ai_analysis_runs DROP COLUMN worklog_date; ALTER TABLE ai_analysis_runs DROP COLUMN worklog_timezone; ALTER TABLE ai_analysis_runs DROP COLUMN no_sessions; ALTER TABLE ai_analysis_runs DROP COLUMN schedule_key; ALTER TABLE ai_analysis_runs DROP COLUMN priority",
+			sql: "DROP TABLE analysis_worklog_zones; DROP TABLE analysis_worklog_settings; DROP INDEX idx_ai_analysis_runs_worklog; DROP INDEX idx_ai_analysis_runs_updated; DROP INDEX idx_ai_analysis_runs_subject_cap_date; DROP INDEX idx_ai_analysis_runs_unpurged; DROP INDEX uq_ai_analysis_runs_schedule_key; ALTER TABLE ai_analysis_runs DROP COLUMN kind; ALTER TABLE ai_analysis_runs DROP COLUMN worklog_date; ALTER TABLE ai_analysis_runs DROP COLUMN worklog_timezone; ALTER TABLE ai_analysis_runs DROP COLUMN no_sessions; ALTER TABLE ai_analysis_runs DROP COLUMN schedule_key; ALTER TABLE ai_analysis_runs DROP COLUMN priority",
 			through: "0023_analysis_reports",
 			forced: "none",
 		},

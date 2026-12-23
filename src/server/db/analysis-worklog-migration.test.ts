@@ -59,6 +59,9 @@ describe("the journal and the files, on both dialects", () => {
 				"priority",
 				"uq_ai_analysis_runs_schedule_key",
 				"idx_ai_analysis_runs_worklog",
+				"idx_ai_analysis_runs_updated",
+				"idx_ai_analysis_runs_subject_cap_date",
+				"idx_ai_analysis_runs_unpurged",
 			]) {
 				expect(text, needle).toContain(needle);
 			}
@@ -169,9 +172,9 @@ describePostgresOnly("Postgres: the objects exist after boot", () => {
 		);
 		const idx = await executeRows<{ indexname: string }>(
 			getDb(),
-			sql`SELECT indexname FROM pg_indexes WHERE tablename = 'ai_analysis_runs' AND indexname IN ('uq_ai_analysis_runs_schedule_key','idx_ai_analysis_runs_worklog')`,
+			sql`SELECT indexname FROM pg_indexes WHERE tablename = 'ai_analysis_runs' AND indexname IN ('uq_ai_analysis_runs_schedule_key','idx_ai_analysis_runs_worklog','idx_ai_analysis_runs_updated','idx_ai_analysis_runs_subject_cap_date','idx_ai_analysis_runs_unpurged')`,
 		);
-		expect(idx).toHaveLength(2);
+		expect(idx).toHaveLength(5);
 		const tables = await executeRows<{ table_name: string }>(
 			getDb(),
 			sql`SELECT table_name FROM information_schema.tables WHERE table_name IN ('analysis_worklog_settings','analysis_worklog_zones')`,

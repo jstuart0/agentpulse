@@ -109,6 +109,9 @@ export const ANALYSIS_WORKLOG_DDL_SQLITE: readonly string[] = [
 	"ALTER TABLE ai_analysis_runs ADD COLUMN priority INTEGER NOT NULL DEFAULT 1",
 	"CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_analysis_runs_schedule_key ON ai_analysis_runs(schedule_key)",
 	"CREATE INDEX IF NOT EXISTS idx_ai_analysis_runs_worklog ON ai_analysis_runs(kind, subject, worklog_date)",
+	"CREATE INDEX IF NOT EXISTS idx_ai_analysis_runs_updated ON ai_analysis_runs(updated_at)",
+	"CREATE INDEX IF NOT EXISTS idx_ai_analysis_runs_subject_cap_date ON ai_analysis_runs(subject, cap_date)",
+	'CREATE INDEX IF NOT EXISTS idx_ai_analysis_runs_unpurged ON ai_analysis_runs(created_at, id) WHERE "ai_analysis_runs"."purged_at" IS NULL',
 	`CREATE TABLE IF NOT EXISTS analysis_worklog_settings (
 		subject TEXT PRIMARY KEY NOT NULL,
 		user_id TEXT,

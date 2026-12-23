@@ -20,4 +20,7 @@ ALTER TABLE "ai_analysis_runs" ADD COLUMN "no_sessions" boolean DEFAULT false NO
 ALTER TABLE "ai_analysis_runs" ADD COLUMN "schedule_key" text;--> statement-breakpoint
 ALTER TABLE "ai_analysis_runs" ADD COLUMN "priority" integer DEFAULT 1 NOT NULL;--> statement-breakpoint
 CREATE UNIQUE INDEX "uq_ai_analysis_runs_schedule_key" ON "ai_analysis_runs" USING btree ("schedule_key");--> statement-breakpoint
-CREATE INDEX "idx_ai_analysis_runs_worklog" ON "ai_analysis_runs" USING btree ("kind","subject","worklog_date");
+CREATE INDEX "idx_ai_analysis_runs_worklog" ON "ai_analysis_runs" USING btree ("kind","subject","worklog_date");--> statement-breakpoint
+CREATE INDEX "idx_ai_analysis_runs_updated" ON "ai_analysis_runs" USING btree ("updated_at");--> statement-breakpoint
+CREATE INDEX "idx_ai_analysis_runs_subject_cap_date" ON "ai_analysis_runs" USING btree ("subject","cap_date");--> statement-breakpoint
+CREATE INDEX "idx_ai_analysis_runs_unpurged" ON "ai_analysis_runs" USING btree ("created_at","id") WHERE "ai_analysis_runs"."purged_at" IS NULL;

@@ -74,11 +74,23 @@ export interface DayWindow {
 
 /** The window of `date` in `zone`, or null when the zone skipped that date entirely (Pacific/Apia, 2011-12-30). */
 export function dayWindow(date: string, zone: string): DayWindow | null {
+	const key = `${zone}|${date}`;
+	const known = windowCache.get(key);
+	if (known !== undefined) return known;
 	const start = firstInstantOnOrAfter(date, zone);
-	if (localDate(start, zone) !== date) return null;
-	const end = firstInstantOnOrAfter(addDays(date, 1), zone);
-	return { start, end };
+	const computed =
+		localDate(start, zone) === date
+			? { start, end: firstInstantOnOrAfter(addDays(date, 1), zone) }
+			: null;
+	// A window is a fact of the calendar, so it is kept: the scheduler asks the same few (zone, date) pairs for
+	// every person every tick, and each answer costs a search over Intl formatting.
+	if (windowCache.size >= WINDOW_CACHE_MAX) windowCache.clear();
+	windowCache.set(key, computed);
+	return computed;
 }
+
+const WINDOW_CACHE_MAX = 512;
+const windowCache = new Map<string, DayWindow | null>();
 
 // ── zone history ────────────────────────────────────────────────────────────
 

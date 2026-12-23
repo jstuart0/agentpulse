@@ -14,6 +14,7 @@ const { setMode } = await import("../../instance-mode.js");
 const { resetIdentityState } = await import("../../../test-utils/identity-reset.js");
 const T = await import("../../../test-utils/team-fixtures.js");
 const { runInOwnTurn } = await import("../../../util/own-turn.js");
+const { toDbTimestamp } = await import("../../util/db-time.js");
 
 let stub: ReturnType<typeof H.startStub>;
 let restoreAuth = () => {};
@@ -460,5 +461,40 @@ describe("authority fixes (review batch)", () => {
 			else process.env.AGENTPULSE_MODE = previous;
 		}
 		expect((await consent.getConsentState(s.sessionId)).valid).toBe(false);
+	});
+});
+
+describe("the window decides what is read", () => {
+	test("a long session read for an earlier day reads that day's evidence", async () => {
+		const sessionId = `an-window-${crypto.randomUUID().slice(0, 6)}`;
+		await H.seedSession(sessionId);
+		const earlier = new Date(Date.now() - 2 * 86_400_000);
+		const at = toDbTimestamp(earlier);
+		const [promptId, editId] = await H.seedEvents(sessionId, [
+			{ ...H.prompt("Add retry to the uploader."), createdAt: at },
+			{ ...H.edit("src/uploader.ts"), createdAt: at },
+		]);
+		// Far more recent prompts and edits than the read caps (300 and 800) take, so a newest-first read never gets back.
+		await H.seedEvents(sessionId, [
+			...Array.from({ length: 400 }, (_, i) => H.prompt(`later prompt ${i}`)),
+			...Array.from({ length: 900 }, (_, i) => H.edit(`src/later-${i}.ts`)),
+		]);
+		await consent.grantConsent({
+			sessionId,
+			expectedOwnerUserId: null,
+			actor: { userId: null, label: "anonymous", role: "admin", mode: "solo" },
+		});
+		const id = await A.queueRun([sessionId], {
+			window: {
+				from: new Date(earlier.getTime() - 3_600_000),
+				to: new Date(earlier.getTime() + 3_600_000),
+			},
+		});
+		script(ok([`S1E${editId}`]));
+		await A.drain();
+		const row = await A.runRow(id);
+		expect(row?.lastErrorCode).toBeNull();
+		expect(row?.status).toBe("succeeded");
+		expect(promptId).toBeGreaterThan(0);
 	});
 });

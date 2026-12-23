@@ -23,22 +23,30 @@ const BATCH = 500;
 const MAX_BATCHES = 200;
 const TERMINAL = ["succeeded", "failed", "cancelled"] as const;
 
-/** Finished runs that are hidden (a session lost its consent, or was deleted) lose their content. */
-export async function purgeHiddenRuns(now: Date = new Date()): Promise<number> {
-	let purged = 0;
-	for (let batch = 0; batch < MAX_BATCHES; batch++) {
-		const rows = await getDb()
+/** The candidates statement, exported so a test can read its plan. */
+export function hiddenCandidatesQuery(limit: number) {
+	return (
+		getDb()
 			.select({ id: aiAnalysisRuns.id })
 			.from(aiAnalysisRuns)
+			// `purged_at IS NULL` is the partial index's own predicate; a NOT IN keeps the planner on that index (a
+			// positive IN would send it to the status index and a sort). Terminal means not queued or running.
 			.where(
 				and(
-					sql`${aiAnalysisRuns.purgedAt} IS NULL`,
-					inArray(aiAnalysisRuns.status, [...TERMINAL]),
+					sql`${aiAnalysisRuns.purgedAt} IS NULL AND ${aiAnalysisRuns.status} NOT IN ('queued', 'running')`,
 					hiddenExpression,
 				),
 			)
 			.orderBy(asc(aiAnalysisRuns.createdAt), asc(aiAnalysisRuns.id))
-			.limit(BATCH);
+			.limit(limit)
+	);
+}
+
+/** Finished runs that are hidden (a session lost its consent, or was deleted) lose their content. */
+export async function purgeHiddenRuns(now: Date = new Date()): Promise<number> {
+	let purged = 0;
+	for (let batch = 0; batch < MAX_BATCHES; batch++) {
+		const rows = await hiddenCandidatesQuery(BATCH);
 		if (rows.length === 0) break;
 		let done = 0;
 		for (const { id } of rows) {
