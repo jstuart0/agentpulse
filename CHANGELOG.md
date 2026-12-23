@@ -15,6 +15,10 @@ section with a `⚠ breaking` prefix so they're easy to spot.
   that never creates or reopens a session). The session card, the session page (per-model table, admin "Reset
   usage") and the dashboard (usage by model, collapsed) show it, and the MCP tool `get_usage_summary` reads it.
   New endpoints: `GET /sessions/usage`, `GET`/`DELETE /sessions/:id/usage`; new capability `sessionUsage`.
+  Managed Codex sessions don't report usage from their own process yet (deferred): the Codex observer's report is
+  the only Codex source. A second report for one model with two run keys is folded before pricing, additive
+  totals are capped in SQL, and the dashboard's cached totals are dropped the moment a session changes owner,
+  is claimed, reset or deleted.
   Upgrade note: migration `0023_session_usage` (two tables and one index; the number is renumbered at merge). Upgrade
   the server first, then supervisors.
 

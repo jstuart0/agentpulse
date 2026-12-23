@@ -964,8 +964,9 @@ An old relay or supervisor doesn't apply rules at all. Update or reinstall it; `
 Sessions show the tokens they used, and an estimated cost from published list prices (an estimate, never a bill;
 a model with no published price counts tokens only). Where the numbers come from:
 
-- **Codex** sessions: the supervisor's Codex observer reads each rollout's token counts, and managed Codex
-  sessions report their own.
+- **Codex** sessions: the supervisor's Codex observer reads each rollout's token counts. A Codex session you
+  launched or took over through AgentPulse shows usage the same way while the observer follows its rollout;
+  usage reported by the managed Codex process itself is not sent yet (deferred).
 - **Claude Code** sessions you launch, prompt or continue through AgentPulse: the supervisor reads the usage
   Claude Code reports at the end of each turn.
 - **Claude Code** sessions observed through the **relay**: the relay reads the session's transcript on the same
