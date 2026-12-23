@@ -161,6 +161,13 @@ const TRANSCRIPT_PARSERS: Partial<Record<AgentType, (lines: string[]) => Normali
 	codex_cli: parseCodexTranscriptDelta,
 };
 
+/** A cursor write that failed inside the insert's transaction (the rows rolled back with it). */
+class CursorWriteError extends Error {
+	constructor(override readonly cause: unknown) {
+		super("transcript cursor write failed");
+	}
+}
+
 export function parseTranscriptDelta(agentType: AgentType, lines: string[]): NormalizedEvent[] {
 	const parser = TRANSCRIPT_PARSERS[agentType];
 	return parser ? parser(lines) : [];
@@ -828,11 +835,45 @@ export class TranscriptSyncWorker {
 			}
 
 			const normalizedEvents = parseTranscriptDelta(row.agentType, slice.lines);
+			this.backoff.delete(row.sessionId);
+			const unchanged =
+				cursor !== null &&
+				!reset &&
+				cursor.byteOffset === slice.offset &&
+				cursor.skipping === slice.skipping &&
+				cursor.fileDev === opened.dev &&
+				cursor.fileIno === opened.ino &&
+				cursor.headLen === newHeadLen &&
+				cursor.headHash === newHeadHash;
+			const progress = {
+				offset: slice.offset,
+				dev: opened.dev,
+				ino: opened.ino,
+				headHash: newHeadHash,
+				headLen: newHeadLen,
+				skipping: slice.skipping,
+				now,
+			};
 			let insertedEvents: SessionEvent[] = [];
+			let cursorWritten = false;
 			if (normalizedEvents.length > 0) {
 				try {
-					insertedEvents = await insertNormalizedEvents(row.sessionId, normalizedEvents);
+					// The rows and the cursor that covers them commit together: a failure between them can
+					// neither lose the cursor's advance nor re-store the batch on the next pass.
+					insertedEvents = await insertNormalizedEvents(row.sessionId, normalizedEvents, {
+						afterRows: async (tx) => {
+							if (unchanged) return;
+							try {
+								await this.saveProgress(row.sessionId, progress, tx);
+							} catch (error) {
+								throw new CursorWriteError(error);
+							}
+						},
+					});
+					cursorWritten = true;
 				} catch (error) {
+					// A cursor that could not be written rolled the rows back: the next pass reads the same lines.
+					if (error instanceof CursorWriteError) throw error.cause;
 					// One bad batch must not hold the cursor back for ever: the lines are skipped, counted, and
 					// the sync goes on from the end of what was read.
 					noteTranscriptSyncInsertFailed();
@@ -850,28 +891,7 @@ export class TranscriptSyncWorker {
 				}
 			}
 			if (insertedEvents.length > 0) notifySessionEvents(row.sessionId, insertedEvents);
-
-			this.backoff.delete(row.sessionId);
-			const unchanged =
-				cursor !== null &&
-				!reset &&
-				cursor.byteOffset === slice.offset &&
-				cursor.skipping === slice.skipping &&
-				cursor.fileDev === opened.dev &&
-				cursor.fileIno === opened.ino &&
-				cursor.headLen === newHeadLen &&
-				cursor.headHash === newHeadHash;
-			if (!unchanged) {
-				await this.saveProgress(row.sessionId, {
-					offset: slice.offset,
-					dev: opened.dev,
-					ino: opened.ino,
-					headHash: newHeadHash,
-					headLen: newHeadLen,
-					skipping: slice.skipping,
-					now,
-				});
-			}
+			if (!unchanged && !cursorWritten) await this.saveProgress(row.sessionId, progress);
 			return "served";
 		} finally {
 			await handle.close().catch(() => undefined);
@@ -919,6 +939,8 @@ export class TranscriptSyncWorker {
 			skipping: boolean;
 			now: number;
 		},
+		// biome-ignore lint/suspicious/noExplicitAny: dialect-portable, same shape as withTransaction's tx
+		db: any = getDb(),
 	): Promise<void> {
 		const values = {
 			byteOffset: p.offset,
@@ -930,7 +952,7 @@ export class TranscriptSyncWorker {
 			updatedAt: new Date(p.now).toISOString(),
 		};
 		// `state` is not named in the update, so a row marked excluded or rejected stays that way.
-		await getDb()
+		await db
 			.insert(transcriptCursors)
 			.values({ sessionId, ...values })
 			.onConflictDoUpdate({ target: transcriptCursors.sessionId, set: values });

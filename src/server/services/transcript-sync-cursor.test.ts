@@ -5,14 +5,16 @@
 import "../db/__test_db.js";
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { getDb, initializeDatabase } from "../db/client.js";
+import { executeRows } from "../db/sql-helpers.js";
 import { events, sessions, transcriptCursors } from "../db/schema/index.js";
 import {
 	claudeAssistantLine,
 	makeFixtureHome,
 	writeLines,
 } from "../test-utils/transcript-fixtures.js";
+import { isPostgresTest } from "../test-utils/backend.js";
 import { TranscriptSyncWorker } from "./transcript-sync.js";
 
 await initializeDatabase();
@@ -70,6 +72,41 @@ describe("transcript_cursors", () => {
 		expect(row?.headHash).toMatch(/^[0-9a-f]{64}$/);
 		expect(row?.fileIno).toMatch(/^\d+$/);
 		expect(row?.skipping).toBe(false);
+	});
+
+	test("(atomic) a cursor write that fails after the rows rolls the rows back: the retry stores each line once", async () => {
+		const id = "cur-atomic";
+		const file = fx.claudeFile(id);
+		// More lines than the content window remembers (50), so a re-read of committed rows would duplicate.
+		const lines = Array.from({ length: 70 }, (_, i) => claudeAssistantLine(`atomic-${i}`));
+		writeLines(file, ...lines);
+		await seed(id, file);
+		const db = getDb();
+		const run = (q: string) => executeRows(db, sql.raw(q));
+		if (isPostgresTest) {
+			await run(
+				"CREATE OR REPLACE FUNCTION ap_cursor_fail() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'cursor write refused'; END $$ LANGUAGE plpgsql",
+			);
+			await run(
+				"CREATE TRIGGER ap_cursor_fail BEFORE INSERT OR UPDATE ON transcript_cursors FOR EACH ROW EXECUTE FUNCTION ap_cursor_fail()",
+			);
+		} else {
+			await run(
+				"CREATE TRIGGER ap_cursor_fail BEFORE INSERT ON transcript_cursors BEGIN SELECT RAISE(ABORT, 'cursor write refused'); END",
+			);
+		}
+		try {
+			await make().tick();
+			expect(await count(id)).toBe(0);
+			expect(await cursorOf(id)).toBeUndefined();
+		} finally {
+			await run("DROP TRIGGER ap_cursor_fail" + (isPostgresTest ? " ON transcript_cursors" : ""));
+		}
+		await make().tick();
+		expect(await count(id)).toBe(70);
+		await make().tick();
+		expect(await count(id)).toBe(70);
+		expect((await cursorOf(id))?.byteOffset).toBeGreaterThan(0);
 	});
 
 	test("a restart (a new worker) continues from the stored offset and adds no duplicates", async () => {
