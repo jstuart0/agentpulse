@@ -90,9 +90,8 @@ describe("the quick start's warning filter covers what the server says", () => {
 			const row = preview.hostCompatibility.find((h) => h.supervisorId === "ql-host");
 			for (const w of row?.warnings ?? []) seen.add(w);
 		}
-		// Kept on purpose: the agent-default note (the person chose it) and the host's own terminal limit.
+		// Kept on purpose: the host's own terminal limit.
 		const keptOnPurpose = (w: string) =>
-			w.startsWith("No explicit approval policy") ||
 			w === "AgentPulse cannot yet hand prompts back into the live terminal on this host.";
 		const unknown = [...seen].filter((w) => !known.has(w) && !keptOnPurpose(w));
 		expect(unknown).toEqual([]);

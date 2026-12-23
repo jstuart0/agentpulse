@@ -59,6 +59,13 @@ const ID_WORDS: Record<string, string> = {
 	interactive_terminal: "Interactive terminal",
 	managed_codex: "Managed Codex",
 };
+/** A full-path example in the host's own style. */
+export function pathExample(platform: string | undefined): string {
+	if (platform === "win32") return "C:\\work\\project";
+	if (platform === "darwin") return "/Users/you/project";
+	return "/home/you/project";
+}
+
 const OUTSIDE_ROOTS = "Working directory is outside the supervisor's trusted roots.";
 
 /** The server's host error in words a person reads: ids as the dialog's names, and the roots error names the roots. */
@@ -67,7 +74,11 @@ export function friendlyHostError(
 	cwd: string,
 	hostName: string,
 	trustedRoots: readonly string[],
+	defaultOption = "Agent default",
 ): string {
+	if (error.includes(OLD_HOST_MARKER)) {
+		return `${hostName} is running an older supervisor that can't apply these settings. Update it, or choose "${defaultOption}".`;
+	}
 	if (error === OUTSIDE_ROOTS) {
 		return `${cwd} isn't inside a directory ${hostName} allows (${trustedRoots.join(", ") || "none set"}).`;
 	}
@@ -323,9 +334,9 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 		preview.normalizedTemplate.cwd !== typedCwd;
 	let cwdReason: string | null = null;
 	if (cwdRewritten) {
-		const example = host?.platform === "win32" ? "C:\\work\\project" : "/home/you/project";
+		const example = pathExample(host?.platform);
 		cwdReason = typedCwd.startsWith("~")
-			? "Write the full path instead of ~, for example /Users/you/project."
+			? `Write the full path instead of ~, for example ${example}.`
 			: `Enter a full path on ${host ? hostLabel(host) : "the host"}, for example ${example}.`;
 	}
 
@@ -337,9 +348,12 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 					typedCwd,
 					host ? hostLabel(host) : "the host",
 					host?.trustedRoots ?? [],
+					form.agentType === "claude_code" && form.launchMode === "headless"
+						? "Use my Claude settings"
+						: "Agent default",
 				),
 			),
-		[hostRow, typedCwd, host, hostLabel],
+		[hostRow, typedCwd, host, hostLabel, form.agentType, form.launchMode],
 	);
 	const shownWarnings = useMemo(
 		() =>
@@ -503,6 +517,7 @@ export function useQuickLaunch(options: QuickLaunchOptions = {}) {
 		checking,
 		hostRow,
 		hostErrors,
+		cwdReason,
 		warnings,
 		notes,
 		lines,

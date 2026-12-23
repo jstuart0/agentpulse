@@ -120,7 +120,8 @@ export function NewSessionDialog({
 		footerNote: useId(),
 	};
 	const errorRef = useRef<HTMLDivElement>(null);
-	const restoredRef = useRef<HTMLParagraphElement>(null);
+	const recentRef = useRef<HTMLDivElement>(null);
+	const wasRetrying = useRef(false);
 	const directoryRef = useRef<HTMLInputElement>(null);
 	const advancedRef = useRef<HTMLDetailsElement>(null);
 	const focusDirectoryAfterEdit = useRef(false);
@@ -132,11 +133,6 @@ export function NewSessionDialog({
 	useEffect(() => {
 		if (q.submitError && !locked) errorRef.current?.focus();
 	}, [q.submitError, locked]);
-
-	// A launch that may not have started: say so first, where the person is reading.
-	useEffect(() => {
-		if (q.phase === "restored" || q.phase === "maybe_stored") restoredRef.current?.focus();
-	}, [q.phase]);
 
 	// Once the hosts are in, the directory is the next thing to fill, unless the person already moved on.
 	const hostsReady = q.hosts.phase === "ready";
@@ -156,6 +152,15 @@ export function NewSessionDialog({
 			directoryRef.current?.focus();
 		}
 	}, [locked]);
+
+	// A Retry that worked moves focus to the list it filled, since the button that had it is gone.
+	useEffect(() => {
+		if (q.recentLaunchesRetrying) wasRetrying.current = true;
+		else if (wasRetrying.current) {
+			wasRetrying.current = false;
+			if (!q.recentLaunchesError) recentRef.current?.focus();
+		}
+	}, [q.recentLaunchesRetrying, q.recentLaunchesError]);
 
 	// The acknowledgement can sit in Advanced: open it when one is needed so it can't be missed.
 	const ackInAdvanced =
@@ -178,9 +183,11 @@ export function NewSessionDialog({
 
 	let announce = "";
 	if (q.previewError) announce = `Can't start: ${q.previewError}`;
+	else if (q.cwdReason && q.reasons[0] === q.cwdReason) announce = q.cwdReason;
 	else if (q.previewSettled) {
-		announce =
-			q.canStart || locked ? "Checked. Ready to start." : `Can't start: ${q.reasons[0] ?? ""}`;
+		if (q.hostErrors.length > 0) announce = `Can't start: ${q.hostErrors[0]}`;
+		else if (q.canStart || locked) announce = "Checked. Ready to start.";
+		else announce = `Can't start: ${q.reasons[0] ?? ""}`;
 	}
 
 	const header = (
@@ -232,11 +239,13 @@ export function NewSessionDialog({
 			<div className="space-y-4">
 				{q.phase === "maybe_stored" || q.phase === "restored" || locked ? (
 					<div className={WARN_BOX} data-testid="maybe-stored">
-						<p ref={restoredRef} role="alert" tabIndex={-1} className="focus:outline-none">
+						<p data-autofocus="" role="alert" tabIndex={-1} className="focus:outline-none">
 							{q.submitError ?? q.pendingNotice}
 						</p>
 						<div className="mt-2">
-							<div className="font-medium">Your recent launches</div>
+							<div ref={recentRef} tabIndex={-1} className="font-medium focus:outline-none">
+								Your recent launches
+							</div>
 							{q.recentLaunchesError ? (
 								<p>
 									Couldn't load them.{" "}
@@ -334,7 +343,11 @@ export function NewSessionDialog({
 				{q.oldHost && (
 					<p className={cn("text-sm font-medium", NOTE_TONE)}>
 						Update the supervisor on {q.host ? hostLabel(q.host) : "that host"}. Until then, it can
-						only run with Agent default.
+						only run with{" "}
+						{form.agentType === "claude_code" && form.launchMode === "headless"
+							? "Use my Claude settings"
+							: "Agent default"}
+						.
 					</p>
 				)}
 

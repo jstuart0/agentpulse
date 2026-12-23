@@ -248,13 +248,63 @@ describe("useQuickLaunch", () => {
 		const h = await mounted();
 		await fillCwd(h, "~/proj");
 		expect(h.current.value?.reasons[0]).toBe(
-			"Write the full path instead of ~, for example /Users/you/project.",
+			"Write the full path instead of ~, for example /home/you/project.",
 		);
 		expect(h.current.value?.canStart).toBe(false);
 		await fillCwd(h, "proj");
 		expect(h.current.value?.reasons[0]).toBe(
 			"Enter a full path on h1-name, for example /home/you/project.",
 		);
+		await h.unmount();
+	});
+
+	test("the path example follows the host's platform in both messages", async () => {
+		for (const [platform, example] of [
+			["darwin", "/Users/you/project"],
+			["linux", "/home/you/project"],
+		]) {
+			stubApi({
+				getSupervisors: () =>
+					Promise.resolve({ supervisors: [host("h1", { platform })], total: 1 }),
+				previewTemplate: (body: { cwd: string }) => {
+					const p = previewFor(body);
+					p.normalizedTemplate.cwd = `/base/${body.cwd}`;
+					return Promise.resolve(p);
+				},
+			});
+			const h = await mounted();
+			await fillCwd(h, "~/p");
+			expect(h.current.value?.cwdReason).toBe(
+				`Write the full path instead of ~, for example ${example}.`,
+			);
+			await fillCwd(h, "p");
+			expect(h.current.value?.cwdReason).toBe(
+				`Enter a full path on h1-name, for example ${example}.`,
+			);
+			await h.unmount();
+			forgetQuickLaunchMemory();
+		}
+	});
+
+	test("an old-host error names the option the dialog shows, without the server's second sentence", async () => {
+		stubApi({
+			previewTemplate: (body: never) =>
+				Promise.resolve(
+					previewFor(body, {
+						ok: false,
+						errors: [
+							"h1-name is running an older supervisor that doesn't apply approval policy or sandbox mode, so this launch would run without them. Update the supervisor on that host, or clear both settings.",
+						],
+						warnings: [],
+					}),
+				),
+		});
+		const h = await mounted();
+		await fillCwd(h);
+		expect(h.current.value?.hostErrors).toEqual([
+			'h1-name is running an older supervisor that can\'t apply these settings. Update it, or choose "Use my Claude settings".',
+		]);
+		expect(h.current.value?.oldHost).toBe(true);
 		await h.unmount();
 	});
 

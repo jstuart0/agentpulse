@@ -20,7 +20,7 @@ export function EffectivePrivilegesSummary({
 	// and "(permissive)" would contradict the sandbox line's own wording.
 	const plain = Boolean(lines);
 	const showApproval = !plain || approval.source === "agent_default";
-	const showSandbox = !plain || sandbox.source === "agent_default";
+	const showSandbox = !plain || (sandbox.source === "agent_default" && !lines?.sandbox);
 	const showMeaning = !plain || showApproval || showSandbox;
 	return (
 		<div className="rounded-md border border-border bg-background/60 p-3 text-xs space-y-1">

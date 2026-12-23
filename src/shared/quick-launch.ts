@@ -158,6 +158,10 @@ export const QUICK_LAUNCH_SUPPRESSED_WARNINGS: readonly string[] = [
 	"No explicit model selected. The provider default will be used.",
 	"No explicit sandbox mode: Claude Code will use its own default (no flag is added).",
 	"No explicit sandbox mode: Codex will use its own default (no flag is added).",
+	"No explicit approval policy: Claude Code will use its own default (no flag is added).",
+	"No explicit approval policy: Codex will use its own default (no flag is added).",
+	"No explicit approval policy and sandbox mode: Claude Code will use its own default (no flag is added).",
+	"No explicit approval policy and sandbox mode: Codex will use its own default (no flag is added).",
 	"A headless Claude launch has nobody to approve tool calls, so with permission mode 'default' anything that needs permission is denied.",
 ];
 
