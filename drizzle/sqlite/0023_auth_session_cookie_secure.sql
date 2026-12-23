@@ -1,0 +1,1 @@
+ALTER TABLE `auth_sessions` ADD `cookie_secure` integer DEFAULT false NOT NULL;

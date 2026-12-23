@@ -1367,6 +1367,8 @@ async function runLegacySqliteInit(sqlite: Database): Promise<void> {
 		"ALTER TABLE auth_sessions ADD COLUMN sso_subject TEXT",
 		"ALTER TABLE auth_sessions ADD COLUMN sso_username TEXT",
 		"ALTER TABLE auth_sessions ADD COLUMN provider TEXT",
+		// A row's cookie was issued with the Secure attribute. Pre-existing rows get 0.
+		"ALTER TABLE auth_sessions ADD COLUMN cookie_secure INTEGER NOT NULL DEFAULT 0",
 		// AGEN-9: API key scopes. DEFAULT '["ingest"]' backfills all existing rows
 		// to ingest-only, closing the supervisor-management escalation hole.
 		"ALTER TABLE api_keys ADD COLUMN scopes TEXT NOT NULL DEFAULT '[\"ingest\"]'",

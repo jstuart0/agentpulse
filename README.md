@@ -793,6 +793,7 @@ AgentPulse ships a `Content-Security-Policy-Report-Only` header (as of 0.3.0). T
 | `FORWARDAUTH_HEADER_UID` | `X-Authentik-Uid` | Header carrying the unique user identifier. |
 | `FORWARDAUTH_HEADER_VERIFY` | `X-Authentik-Verify` | Header used to carry the trust secret from Traefik to AgentPulse. |
 | `FORWARDAUTH_HEADER_STRIP_PREFIX` | `X-Authentik-` | Prefix of IdP identity headers stripped before forwardauth runs. |
+| `AGENTPULSE_INSECURE_COOKIES` | (unset) | `true` (exactly) sends the `ap_session` cookie without Secure on a **solo** production server reached over plain HTTP on a trusted network. Serve over HTTPS instead where you can. Team mode refuses to start or switch while it's on. Each browser session records whether it was issued Secure; a server sending Secure cookies refuses any session that wasn't, so turning the flag off (or upgrading to the release that added this) signs out every browser session not issued Secure, which on that upgrade is all of them. Safari doesn't keep a Secure cookie on `http://localhost`. |
 | `AGENTPULSE_SSO_SESSION_DURATION_MS` | `28800000` (8 h) | Lifetime in milliseconds of the `ap_session` cookie minted by the forwardauth session bridge. Local-auth sessions use a separate 30-day TTL and are unaffected. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `AGENTPULSE_TELEMETRY` | `on` | Set `off` to disable anonymous telemetry |

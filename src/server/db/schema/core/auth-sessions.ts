@@ -3,8 +3,8 @@
  * Active local-auth sessions. Primary key is the hash of the session token.
  */
 import { sql } from "drizzle-orm";
-import { pgTable, text as pgText } from "drizzle-orm/pg-core";
-import { sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { boolean as pgBoolean, pgTable, text as pgText } from "drizzle-orm/pg-core";
+import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { tsColumn } from "../factory.js";
 
 export const authSessionsSqlite = sqliteTable("auth_sessions", {
@@ -23,6 +23,9 @@ export const authSessionsSqlite = sqliteTable("auth_sessions", {
 	ssoSubject: text("sso_subject"),
 	ssoUsername: text("sso_username"),
 	provider: text("provider"),
+	// Whether the cookie for this row was issued with the Secure attribute.
+	// A server that issues Secure cookies refuses a row where this is false.
+	cookieSecure: integer("cookie_secure", { mode: "boolean" }).notNull().default(false),
 });
 
 export const authSessionsPg = pgTable("auth_sessions", {
@@ -37,4 +40,5 @@ export const authSessionsPg = pgTable("auth_sessions", {
 	ssoSubject: pgText("sso_subject"),
 	ssoUsername: pgText("sso_username"),
 	provider: pgText("provider"),
+	cookieSecure: pgBoolean("cookie_secure").notNull().default(false),
 });

@@ -1,5 +1,6 @@
 import packageJson from "../../package.json" with { type: "json" };
 import { logAuthOffBootRule } from "./auth/request-origin.js";
+import { sessionCookieBootWarnings } from "./auth/session-cookie.js";
 import { config } from "./config.js";
 import { initializeDatabase } from "./db/client.js";
 import { MigrationLedgerError } from "./db/sqlite-migration-ledger.js";
@@ -184,6 +185,7 @@ try {
 	console.error(`[boot] ${err instanceof Error ? err.message : String(err)}`);
 	process.exit(1);
 }
+for (const line of sessionCookieBootWarnings()) console.warn(`[boot] WARNING: ${line}`);
 // A summary the previous process left "generating" is marked interrupted now, not after its lease
 // (single-replica SQLite only; the function does nothing on Postgres).
 await recoverInterruptedSummaries().catch((err) => {

@@ -22,6 +22,7 @@ import { and, eq, gt, isNull } from "drizzle-orm";
 import { SCOPE_MANAGE, SCOPE_RESPOND, createApiKey } from "../auth/api-key.js";
 import { rateLimitKeyForIp } from "../auth/client-ip.js";
 import { OwnerDisabledError } from "../auth/owner-state.js";
+import { sessionRowAcceptable } from "../auth/session-cookie.js";
 import { config } from "../config.js";
 import { getDb } from "../db/client.js";
 import { apiKeys, authSessions, pairingCodes } from "../db/schema/index.js";
@@ -142,11 +143,11 @@ async function minterStillActive(
 	}
 	if (credential.startsWith("session:")) {
 		const [row] = await db
-			.select({ expiresAt: authSessions.expiresAt })
+			.select({ expiresAt: authSessions.expiresAt, cookieSecure: authSessions.cookieSecure })
 			.from(authSessions)
 			.where(eq(authSessions.tokenHash, credential.slice(8)))
 			.limit(1);
-		return row !== undefined && row.expiresAt > nowIso;
+		return row !== undefined && row.expiresAt > nowIso && sessionRowAcceptable(row);
 	}
 	return false;
 }
