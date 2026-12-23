@@ -363,7 +363,7 @@ export function trustedFileSignature(
 	}
 	try {
 		const st = fs.lstatSync(filePath);
-		return `${dirPart}|f:${st.dev}:${st.ino}:${st.mode}:${st.uid}:${st.nlink}:${st.size}:${st.mtimeMs}`;
+		return `${dirPart}|f:${st.dev}:${st.ino}:${st.mode}:${st.uid}:${st.nlink}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
 	} catch (err) {
 		return `${dirPart}|f!${code(err)}`;
 	}

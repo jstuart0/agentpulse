@@ -5,7 +5,9 @@ import {
 	mkdtempSync,
 	realpathSync,
 	rmSync,
+	statSync,
 	symlinkSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -149,6 +151,20 @@ describe("createEnrollmentWatch", () => {
 		writeFileSync(join(h, ".agentpulse", "codex-observer-enroll"), "abcdefgh\nijklmnop\n");
 		expect(watch.isEnrolled("ijklmnop")).toBe(true);
 		expect(watch.counters().loads).toBe(2);
+	});
+
+	test("L4: a same-size rewrite with the old mtime put back is still seen (ctime is in the signature)", () => {
+		const h = home("abcdefgh\n");
+		const file = join(h, ".agentpulse", "codex-observer-enroll");
+		// A whole-second mtime, so it can be put back exactly.
+		utimesSync(file, 1_700_000_000, 1_700_000_000);
+		const watch = createEnrollmentWatch({ home: h });
+		expect(watch.isEnrolled("abcdefgh")).toBe(true);
+		writeFileSync(file, "ijklmnop\n");
+		utimesSync(file, 1_700_000_000, 1_700_000_000);
+		expect(statSync(file).mtimeMs).toBe(1_700_000_000_000);
+		expect(watch.isEnrolled("ijklmnop")).toBe(true);
+		expect(watch.isEnrolled("abcdefgh")).toBe(false);
 	});
 
 	test("removing an id stops it at the next call", () => {
