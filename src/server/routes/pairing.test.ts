@@ -771,6 +771,55 @@ describe("who the key belongs to", () => {
 	});
 });
 
+describe("a code minted by a session that wasn't issued Secure", () => {
+	const mutableConfig = config as Record<string, unknown>;
+	const original = { isProduction: config.isProduction, insecureCookies: config.insecureCookies };
+	afterEach(() => {
+		mutableConfig.isProduction = original.isProduction;
+		mutableConfig.insecureCookies = original.insecureCookies;
+	});
+	const secureConfig = () => {
+		mutableConfig.isProduction = true;
+		mutableConfig.insecureCookies = false;
+	};
+
+	test("is refused at redemption under a secure config, and redeems under a non-production one", async () => {
+		const minter = await person("minter-loose");
+		const refusedCode = await mintedFor(minter.headers);
+		const okCode = await mintedFor(minter.headers);
+
+		secureConfig();
+		const refused = await redeemOverHttp(refusedCode.code);
+		expect(refused.status).toBe(400);
+		expect(await refused.json()).toEqual({ error: "invalid_code" });
+		const rows = await getDb().select().from(pairingCodes);
+		expect(rows.find((r) => r.id === refusedCode.id)?.redeemedAt).toBeNull();
+
+		mutableConfig.isProduction = false;
+		expect((await redeemOverHttp(okCode.code)).status).toBe(201);
+	});
+
+	test("end to end: the cookie is retired by an ordinary request, then the code is invalid_code", async () => {
+		const minter = await person("minter-retired");
+		const minted = await mintedFor(minter.headers);
+
+		secureConfig();
+		const me = await app.request("/api/v1/auth/me", { headers: minter.headers });
+		expect((await me.json()) as { authenticated?: boolean }).not.toMatchObject({
+			authenticated: true,
+		});
+		const rows = await getDb()
+			.select()
+			.from(authSessions)
+			.where(eq(authSessions.userId, minter.user.id));
+		expect(rows).toHaveLength(0);
+
+		const res = await redeemOverHttp(minted.code);
+		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({ error: "invalid_code" });
+	});
+});
+
 describe("a code dies with the credential that minted it", () => {
 	const redeemAttempt = (code: string) => redeemOverHttp(code);
 

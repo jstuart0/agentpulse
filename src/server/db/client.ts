@@ -22,6 +22,7 @@ import * as schema from "./schema/index.js";
 import { SESSION_CHILD_FK_TARGETS } from "./session-child-fks.js";
 import { SESSION_USAGE_DDL_SQLITE } from "./session-usage-ddl.js";
 import { describeLedgerReport, reconcileSqliteMigrationLedger } from "./sqlite-migration-ledger.js";
+import { TRANSCRIPT_CURSORS_DDL_SQLITE } from "./transcript-cursors-ddl.js";
 import { AI_DISPATCH_AUDIT_TRIGGERS_SQLITE, DEDUPE_OPEN_RUNS_SQL } from "./watcher-modes-ddl.js";
 
 // Hand-written DDL shared with drizzle/sqlite/0012 (see watcher-modes-ddl.ts).
@@ -1131,7 +1132,9 @@ async function runLegacySqliteInit(sqlite: Database): Promise<void> {
 		"CREATE INDEX IF NOT EXISTS idx_managed_delivery_receipts_created_at ON managed_delivery_receipts(created_at)",
 		// Migration 0022 (AGEN-123): the owner-only record of what each fork tool call ran.
 		...FORK_TOOL_CALLS_DDL_SQLITE,
-		// Migration 0023 (AGEN-164): session usage counters, additive-report receipts, the managed index.
+		// Migration 0024 (AGEN-163): where the transcript sync stands in each session's file.
+		...TRANSCRIPT_CURSORS_DDL_SQLITE,
+		// Migration 0025 (AGEN-164): session usage counters, additive-report receipts, the managed index.
 		...SESSION_USAGE_DDL_SQLITE,
 		// Migration 0020 (AGEN-87): Codex approvals and their append-only audit. The
 		// approvals table is born with its cascade FK, so it is not in
@@ -1371,6 +1374,8 @@ async function runLegacySqliteInit(sqlite: Database): Promise<void> {
 		"ALTER TABLE auth_sessions ADD COLUMN sso_subject TEXT",
 		"ALTER TABLE auth_sessions ADD COLUMN sso_username TEXT",
 		"ALTER TABLE auth_sessions ADD COLUMN provider TEXT",
+		// A row's cookie was issued with the Secure attribute. Pre-existing rows get 0.
+		"ALTER TABLE auth_sessions ADD COLUMN cookie_secure INTEGER NOT NULL DEFAULT 0",
 		// AGEN-9: API key scopes. DEFAULT '["ingest"]' backfills all existing rows
 		// to ingest-only, closing the supervisor-management escalation hole.
 		"ALTER TABLE api_keys ADD COLUMN scopes TEXT NOT NULL DEFAULT '[\"ingest\"]'",

@@ -1,7 +1,7 @@
 {
 	"version": "6",
 	"dialect": "sqlite",
-	"id": "bd373c6d-feb5-4d23-a660-967335c35e4c",
+	"id": "de61794f-e623-492c-b48b-417718fce64c",
 	"prevId": "31f8fe55-0aec-462f-bd3f-5c186d5be9cb",
 	"tables": {
 		"ai_action_requests": {
@@ -1538,6 +1538,14 @@
 					"primaryKey": false,
 					"notNull": false,
 					"autoincrement": false
+				},
+				"cookie_secure": {
+					"name": "cookie_secure",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false,
+					"default": false
 				}
 			},
 			"indexes": {},
@@ -2954,13 +2962,7 @@
 					"default": "(datetime('now'))"
 				}
 			},
-			"indexes": {
-				"idx_managed_sessions_provider_thread_id": {
-					"name": "idx_managed_sessions_provider_thread_id",
-					"columns": ["provider_thread_id"],
-					"isUnique": false
-				}
-			},
+			"indexes": {},
 			"foreignKeys": {},
 			"compositePrimaryKeys": {},
 			"uniqueConstraints": {},
@@ -3794,208 +3796,6 @@
 			"uniqueConstraints": {},
 			"checkConstraints": {}
 		},
-		"session_usage": {
-			"name": "session_usage",
-			"columns": {
-				"session_id": {
-					"name": "session_id",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"model": {
-					"name": "model",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"run_key": {
-					"name": "run_key",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"source": {
-					"name": "source",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"input_tokens": {
-					"name": "input_tokens",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false,
-					"default": 0
-				},
-				"cache_read_tokens": {
-					"name": "cache_read_tokens",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false,
-					"default": 0
-				},
-				"cache_write_5m_tokens": {
-					"name": "cache_write_5m_tokens",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false,
-					"default": 0
-				},
-				"cache_write_1h_tokens": {
-					"name": "cache_write_1h_tokens",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false,
-					"default": 0
-				},
-				"output_tokens": {
-					"name": "output_tokens",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false,
-					"default": 0
-				},
-				"reasoning_tokens": {
-					"name": "reasoning_tokens",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false,
-					"default": 0
-				},
-				"context_tokens": {
-					"name": "context_tokens",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"context_window": {
-					"name": "context_window",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"est_cost_micro_usd": {
-					"name": "est_cost_micro_usd",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"cost_lower_bound": {
-					"name": "cost_lower_bound",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false,
-					"default": false
-				},
-				"observed_at": {
-					"name": "observed_at",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"updated_at": {
-					"name": "updated_at",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				}
-			},
-			"indexes": {
-				"idx_session_usage_updated_at": {
-					"name": "idx_session_usage_updated_at",
-					"columns": ["updated_at"],
-					"isUnique": false
-				}
-			},
-			"foreignKeys": {
-				"session_usage_session_id_sessions_session_id_fk": {
-					"name": "session_usage_session_id_sessions_session_id_fk",
-					"tableFrom": "session_usage",
-					"tableTo": "sessions",
-					"columnsFrom": ["session_id"],
-					"columnsTo": ["session_id"],
-					"onDelete": "cascade",
-					"onUpdate": "no action"
-				}
-			},
-			"compositePrimaryKeys": {
-				"session_usage_session_id_model_run_key_pk": {
-					"columns": ["session_id", "model", "run_key"],
-					"name": "session_usage_session_id_model_run_key_pk"
-				}
-			},
-			"uniqueConstraints": {},
-			"checkConstraints": {}
-		},
-		"session_usage_runs": {
-			"name": "session_usage_runs",
-			"columns": {
-				"session_id": {
-					"name": "session_id",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"run_key": {
-					"name": "run_key",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"created_at": {
-					"name": "created_at",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				}
-			},
-			"indexes": {
-				"idx_session_usage_runs_created_at": {
-					"name": "idx_session_usage_runs_created_at",
-					"columns": ["created_at"],
-					"isUnique": false
-				}
-			},
-			"foreignKeys": {
-				"session_usage_runs_session_id_sessions_session_id_fk": {
-					"name": "session_usage_runs_session_id_sessions_session_id_fk",
-					"tableFrom": "session_usage_runs",
-					"tableTo": "sessions",
-					"columnsFrom": ["session_id"],
-					"columnsTo": ["session_id"],
-					"onDelete": "cascade",
-					"onUpdate": "no action"
-				}
-			},
-			"compositePrimaryKeys": {
-				"session_usage_runs_session_id_run_key_pk": {
-					"columns": ["session_id", "run_key"],
-					"name": "session_usage_runs_session_id_run_key_pk"
-				}
-			},
-			"uniqueConstraints": {},
-			"checkConstraints": {}
-		},
 		"sessions": {
 			"name": "sessions",
 			"columns": {
@@ -4607,13 +4407,6 @@
 				},
 				"outbox_state": {
 					"name": "outbox_state",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"codex_rate_limits": {
-					"name": "codex_rate_limits",
 					"type": "text",
 					"primaryKey": false,
 					"notNull": false,

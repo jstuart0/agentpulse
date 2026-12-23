@@ -15,6 +15,7 @@
  */
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { Actor } from "../auth/actor.js";
+import { insecureCookiesInEffect } from "../auth/session-cookie.js";
 import { deactivateCreatorlessEnrollmentTokens } from "../auth/supervisor-auth.js";
 import { config } from "../config.js";
 import { awaitSeamInsideAdminLock, withAdminLock } from "../db/admin-lock.js";
@@ -48,6 +49,15 @@ export class TeamRequiresAuthError extends Error {
 	constructor() {
 		super("Team mode needs authentication; it can't be turned on while DISABLE_AUTH=true.");
 		this.name = "TeamRequiresAuthError";
+	}
+}
+
+export class TeamRequiresSecureCookiesError extends Error {
+	constructor() {
+		super(
+			"Team mode needs secure cookies. Serve AgentPulse over HTTPS and unset AGENTPULSE_INSECURE_COOKIES.",
+		);
+		this.name = "TeamRequiresSecureCookiesError";
 	}
 }
 
@@ -185,6 +195,8 @@ export async function getInstanceCounts(): Promise<InstanceCounts> {
  * Refuses (throws) to start in a configuration that can't work:
  *  - AGENTPULSE_MODE set to something other than solo or team;
  *  - team mode with DISABLE_AUTH=true, however the mode was chosen;
+ *  - team mode while AGENTPULSE_INSECURE_COOKIES is in effect (this message
+ *    leads with HTTPS, not solo, because solo is a downgrade);
  *  - team mode locked by env with no way to sign in as an admin.
  * Every message names AGENTPULSE_MODE=solo first, as the way out. A stored
  * team mode with no admin still boots: an admin made the switch, and the last
@@ -204,6 +216,14 @@ export async function assertBootable(): Promise<void> {
 	if (config.disableAuth) {
 		throw new Error(
 			"Team mode needs authentication, but DISABLE_AUTH=true. Set AGENTPULSE_MODE=solo to run without authentication, or turn DISABLE_AUTH off.",
+		);
+	}
+
+	if (insecureCookiesInEffect()) {
+		// Leads with HTTPS rather than solo (unlike the other refusals): solo is a
+		// downgrade, and the right fix is to serve over HTTPS.
+		throw new Error(
+			"Team mode needs secure cookies, but AGENTPULSE_INSECURE_COOKIES=true. Serve AgentPulse over HTTPS and unset AGENTPULSE_INSECURE_COOKIES. AGENTPULSE_MODE=solo also lets it start, but that is a downgrade: solo mode has no owners and no ownership checks.",
 		);
 	}
 
@@ -277,6 +297,7 @@ export async function warnAboutRiskySubjectSourceAdmins(): Promise<void> {
 
 /**
  * Switch the mode. Order of refusals: locked by env, team under DISABLE_AUTH,
+ * team with insecure cookies in effect,
  * then — inside the admin lock — an actor that isn't an active admin signed in
  * as a human, invalid or missing service-key decisions. Everything else is
  * one transaction: the decisions and the mode commit together or not at all.
@@ -292,6 +313,8 @@ export async function warnAboutRiskySubjectSourceAdmins(): Promise<void> {
 export async function setMode(input: SetModeInput, actor: Actor): Promise<SetModeResult> {
 	if (config.modeEnv !== null) throw new ModeLockedByEnvError();
 	if (input.mode === "team" && config.disableAuth) throw new TeamRequiresAuthError();
+	if (input.mode === "team" && insecureCookiesInEffect())
+		throw new TeamRequiresSecureCookiesError();
 
 	const outcome = await withAdminLock(async (tx) => {
 		await awaitSeamInsideAdminLock(modeSwitchStepHook, "lock-acquired");

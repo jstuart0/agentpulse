@@ -1,5 +1,5 @@
 /**
- * session_usage and session_usage_runs — dual-dialect (migration 0023, AGEN-164).
+ * session_usage and session_usage_runs — dual-dialect (migration 0025, AGEN-164).
  *
  * session_usage: one row per (session_id, model, run_key) of token counters (normalized: input_tokens is
  * uncached input). session_usage_runs: receipts for additive reports, so a replay is a no-op. Only

@@ -238,3 +238,23 @@ describe("refusals and exclusion", () => {
 		expect(JSON.stringify(h.observerState)).not.toContain("perModel");
 	});
 });
+
+describe("structural observer", () => {
+	test("usage leaves only for an enrolled thread", async () => {
+		for (const [enrolled, expected] of [
+			[true, 1],
+			[false, 0],
+		] as const) {
+			const h = harness();
+			await h.run({
+				shape: {
+					mode: "structural",
+					enrollment: {
+						current: () => ({ ids: new Set(enrolled ? ["codex-usage-synth-1"] : []) }),
+					},
+				},
+			});
+			expect(h.usageCalls().length).toBe(expected);
+		}
+	});
+});

@@ -7,8 +7,12 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ## [Unreleased]
 
-### Added
+### Security (AGEN-163)
+- **The server no longer reads whatever file a session's `transcript_path` names.** The path is judged first: absolute, under the agent's own transcript directory, named for the session, a regular file you own, opened without following a link, and checked again after the open. A hostile hook can no longer point the sync at another file on the server.
+- **Transcript sync honours this machine's exclude rules**, read-only. It stays off by itself (`rules_unverifiable`) when the server runs in a container that can't see the exclude file; `AGENTPULSE_TRANSCRIPT_SYNC=on` overrides that.
+- Reads are bounded (1 MiB a pass), the position is kept per file identity in `transcript_cursors`, and `GET /instance` reports the sync's state (the server's home path only to an admin).
 
+### Added
 - **Token usage and estimated cost (AGEN-164, in progress).** The relay reports usage for observed Claude Code sessions from their transcripts. Managed Claude sessions (launched, prompted and continued) report their usage too, with a separate on-disk lane that keeps headless reports while the server is unreachable. Sessions show the tokens they used and an estimated cost
   from published list prices (an estimate, never a bill; models with no published price count tokens only). The
   Codex observer reports usage from the rollout files it already reads (`POST /api/v1/hooks/usage`, a separate route
@@ -19,8 +23,36 @@ section with a `⚠ breaking` prefix so they're easy to spot.
   the only Codex source. A second report for one model with two run keys is folded before pricing, additive
   totals are capped in SQL, and the dashboard's cached totals are dropped the moment a session changes owner,
   is claimed, reset or deleted.
-  Upgrade note: migration `0023_session_usage` (two tables and one index; the number is renumbered at merge). Upgrade
-  the server first, then supervisors.
+- **Structural Codex observer** (`AGENTPULSE_CODEX_OBSERVER=structural`): only threads listed in `~/.agentpulse/codex-observer-enroll` are reported, and only their ids, event names, a fixed set of tool and model names (anything else is `other`) and turn ids. No text, directories or transcript paths leave the machine. Exclusion rules still win over enrollment. Codex's own native hooks are a separate channel and are not limited by it.
+- Hosts advertise `codex_observer_full|structural|off` (and `codex_native_hooks_seen`); the Hosts page shows what the observer reports, as of the supervisor's start.
+- **`AGENTPULSE_INSECURE_COOKIES=true`** sends the sign-in cookie without Secure on a solo production server reached over plain HTTP. Boot and the team-mode switch refuse it; Settings shows a notice while it's on. A development server listening beyond loopback with auth on now warns that its cookies aren't Secure, and a server in team mode whose cookies aren't Secure warns at boot that sessions are sent over plain HTTP. Thanks to Narwalrus (fork).
+- Idea from the khdvkv fork (hudi-dlp-observer).
+
+### Changed (AGEN-163, Codex observer)
+- `AGENTPULSE_CODEX_OBSERVER` now accepts `full`, `structural` and `off` (and `on`/`true`/`1`/`yes`, `false`/`0`), trimmed and case-insensitively. **An unrecognised value now turns the observer off** (before, only the exact `off` did); the supervisor logs the value once.
+- `CODEX_HOME` is used only when it is an absolute path, in every installer, `agentpulse setup`, the relay and the supervisor. A relative or drive-relative value is ignored with a warning and `~/.codex` is used. The relay's protected-directory check follows it.
+- On Windows `CODEX_HOME` counts only as a drive path (`C:\`, `C:/`) or a UNC path; `\Codex` and `/Codex` are ignored, the same in the relay, the supervisor, `agentpulse setup` and the PowerShell installer.
+- Transcript sync refuses a file with more than one hard link (`multiple_links`), judges a `cwd` however its key is spelled, commits the rows and the cursor together, and reads at most 4 MiB in a pass.
+- Excluded transcript rows are judged again when the rules change (removing a rule re-enables sync), and rejected rows expire after 24 hours.
+
+### Upgrade notes
+- Migration `0025_session_usage` (both dialects) adds `session_usage`, `session_usage_runs`, `supervisors.codex_rate_limits` and one index on `managed_sessions`. Upgrade the server first, then supervisors.
+- Migration `0024_transcript_cursors` (both dialects) adds the `transcript_cursors` table. Upgrade the server first.
+- **Transcript sync now runs only in solo mode by default** (`AGENTPULSE_TRANSCRIPT_SYNC=auto`). In team mode the server no longer reads transcript files unless you set `on`. Set `off` to stop reading them anywhere.
+- Migration `0023` adds a column to `auth_sessions` (both databases).
+- **Every browser session that existed before this release is signed out once**, the first time it is used on the upgraded server. AgentPulse can't tell which old sessions were issued with the Secure attribute, so it retires all of them. ForwardAuth users are signed in again automatically; **every local (cookie) session is signed out once and must sign in again, and any pairing code minted from such a session stops working** (mint a new one). From then on, a server sending Secure cookies refuses any session that wasn't issued Secure, including one issued while `AGENTPULSE_INSECURE_COOKIES` was on, or by an older pod during a rolling update (you may be asked to sign in more than once until the rollout finishes). Open dashboard tabs keep their live connection until the server restarts, which an upgrade does.
+- If you ran a server built with plain `bun run build` (or installed with `install-local.ps1`), it printed the default API key, which has `ingest` and `manage`, to its log. Revoke that key in Settings → API keys and mint a new one.
+- A production server reached over plain http (`install-local.sh` with auth on, Docker or Kubernetes without TLS) sends a Secure cookie the browser drops, so local sign-in can't hold a session. Serve it over HTTPS. For a solo server on a trusted LAN only, `AGENTPULSE_INSECURE_COOKIES=true` turns Secure off. Team mode over plain http isn't supported: it refuses to start with that flag.
+- Safari doesn't keep a Secure cookie on `http://localhost` (Chrome and Firefox do).
+- Over plain http with `AGENTPULSE_INSECURE_COOKIES` off, a browser that still holds a pre-upgrade cookie sends it on every request. Behind ForwardAuth each such request mints a new session row that the browser drops: one database write per request until you serve over HTTPS or set the flag (solo only).
+
+### Changed
+- **The server reads a transcript only from the agent's own directory.** A session's `transcript_path` is text the sender chose, so the sync judges it first: absolute, no `.` or `..` segments, no UNC form, a regular file under the Claude or Codex transcript directory on this machine, named for the session, opened without following a link. Anything else is skipped and counted (Settings shows what the sync is doing).
+- **Transcript sync honours this machine's `~/.agentpulse/exclude`.** A session whose working directory a rule covers is never read while the rule stands (removing the rule resumes it). An invalid rules file stops the sync and says so.
+- The read position is kept in `transcript_cursors` (not in session metadata), reset when the file is replaced or shortened, and a pass reads at most 1 MiB or 500 lines. Sessions are served fairly: the 400 most recently active first, plus a sweep of the rest.
+
+### Fixed
+- `bun run build` builds the server in production mode (`build:server` sets `NODE_ENV=production`). Before, `bun run build && bun run start` and Windows `install-local.ps1` installs served no web UI, printed the default API key, set cookies without Secure, accepted requests from the Vite dev port 5173, and reported their telemetry install class as `dev`. The Windows fix should apply but hasn't been run on Windows. CI now fails if the built server bundle isn't a production build. Thanks to ChenLiangzai97 (fork).
 
 ## [0.13.0] — 2026-12-19
 

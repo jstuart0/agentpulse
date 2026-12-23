@@ -36,6 +36,11 @@ const {
 	issueSession,
 	resolveSessionByToken,
 } = await import("../services/local-auth-service.js");
+const { sessionCookieSecure } = await import("./session-cookie.js");
+const { authSessions } = await import("../db/schema/index.js");
+const { getDb } = await import("../db/client.js");
+const { eq } = await import("drizzle-orm");
+const { hashToken } = await import("../services/local-auth-service.js");
 const { Hono } = await import("hono");
 const { authRouter } = await import("../routes/auth.js");
 
@@ -172,8 +177,8 @@ describe("AC 2 — valid forwardauth headers → exactly one Set-Cookie with cor
 		expect(cookie).not.toBeNull();
 		expect(cookie?.name).toBe(SESSION_COOKIE_NAME);
 		expect(cookie?.httpOnly).toBe(true);
-		// Secure=false in test mode (isProduction is false). Assert the attr matches.
-		expect(cookie?.secure).toBe(config.isProduction);
+		// Secure=false in test mode (isProduction is false). Assert the attr matches the one rule.
+		expect(cookie?.secure).toBe(sessionCookieSecure());
 		expect(cookie?.sameSite).toBe("Lax");
 		expect(cookie?.path).toBe("/");
 		expect(cookie?.maxAge).toBe(Math.floor(SSO_SESSION_DURATION_MS / 1000));
@@ -184,6 +189,64 @@ describe("AC 2 — valid forwardauth headers → exactly one Set-Cookie with cor
 		const res = await testApp.request("/", { headers: forwardauthHeaders() });
 		// Response may be 404 in test mode (no SPA), but the bridge should still set the cookie.
 		expect(countSessionSetCookies(res)).toBe(1);
+	});
+});
+
+// ─── The Secure rule and the issuance record ─────────────────────────────────
+
+describe("Secure cookies — the attribute and the row agree", () => {
+	const mutableConfig = config as Record<string, unknown>;
+	const originalProduction = config.isProduction;
+	const originalInsecure = config.insecureCookies;
+	afterAll(() => {
+		mutableConfig.isProduction = originalProduction;
+		mutableConfig.insecureCookies = originalInsecure;
+	});
+
+	async function rowSecure(token: string): Promise<boolean | undefined> {
+		const [row] = await getDb()
+			.select({ cookieSecure: authSessions.cookieSecure })
+			.from(authSessions)
+			.where(eq(authSessions.tokenHash, hashToken(token)))
+			.limit(1);
+		return row?.cookieSecure;
+	}
+
+	test("under a production config the Set-Cookie is Secure and the row records it", async () => {
+		mutableConfig.isProduction = true;
+		mutableConfig.insecureCookies = false;
+		const res = await makeBridgeApp().request("/api/v1/auth/me", {
+			headers: forwardauthHeaders({ "X-Authentik-Uid": "secure-subject-1" }),
+		});
+		const cookie = getSessionSetCookie(res);
+		expect(cookie?.secure).toBe(true);
+		expect(await rowSecure(cookie?.value ?? "")).toBe(true);
+	});
+
+	test("a cookie whose row wasn't issued Secure is re-minted with Secure under a secure config", async () => {
+		mutableConfig.isProduction = false;
+		const subject = "secure-subject-2";
+		const first = await makeBridgeApp().request("/api/v1/auth/me", {
+			headers: forwardauthHeaders({ "X-Authentik-Uid": subject }),
+		});
+		const old = getSessionSetCookie(first);
+		expect(old?.secure).toBe(false);
+		expect(await rowSecure(old?.value ?? "")).toBe(false);
+
+		mutableConfig.isProduction = true;
+		mutableConfig.insecureCookies = false;
+		const second = await makeBridgeApp().request("/api/v1/auth/me", {
+			headers: forwardauthHeaders({
+				"X-Authentik-Uid": subject,
+				Cookie: `${SESSION_COOKIE_NAME}=${old?.value}`,
+			}),
+		});
+		const fresh = getSessionSetCookie(second);
+		expect(fresh).not.toBeNull();
+		expect(fresh?.secure).toBe(true);
+		expect(fresh?.value).not.toBe(old?.value);
+		expect(await rowSecure(fresh?.value ?? "")).toBe(true);
+		expect(await rowSecure(old?.value ?? "")).toBeUndefined();
 	});
 });
 

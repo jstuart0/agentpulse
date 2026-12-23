@@ -1,5 +1,5 @@
 {
-	"id": "4329c5bc-433c-4c8f-b615-a29615fb8f7b",
+	"id": "51d35b35-65ef-4766-b5aa-203fa8b35779",
 	"prevId": "c2b67bae-c756-49e8-8d23-1e75bd048cf4",
 	"version": "7",
 	"dialect": "postgresql",
@@ -1713,6 +1713,13 @@
 					"type": "text",
 					"primaryKey": false,
 					"notNull": false
+				},
+				"cookie_secure": {
+					"name": "cookie_secure",
+					"type": "boolean",
+					"primaryKey": false,
+					"notNull": true,
+					"default": false
 				}
 			},
 			"indexes": {},
@@ -3211,23 +3218,7 @@
 					"default": "CURRENT_TIMESTAMP"
 				}
 			},
-			"indexes": {
-				"idx_managed_sessions_provider_thread_id": {
-					"name": "idx_managed_sessions_provider_thread_id",
-					"columns": [
-						{
-							"expression": "provider_thread_id",
-							"isExpression": false,
-							"asc": true,
-							"nulls": "last"
-						}
-					],
-					"isUnique": false,
-					"concurrently": false,
-					"method": "btree",
-					"with": {}
-				}
-			},
+			"indexes": {},
 			"foreignKeys": {
 				"managed_sessions_session_id_sessions_session_id_fk": {
 					"name": "managed_sessions_session_id_sessions_session_id_fk",
@@ -4126,215 +4117,6 @@
 			"checkConstraints": {},
 			"isRLSEnabled": false
 		},
-		"public.session_usage": {
-			"name": "session_usage",
-			"schema": "",
-			"columns": {
-				"session_id": {
-					"name": "session_id",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true
-				},
-				"model": {
-					"name": "model",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true
-				},
-				"run_key": {
-					"name": "run_key",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true
-				},
-				"source": {
-					"name": "source",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true
-				},
-				"input_tokens": {
-					"name": "input_tokens",
-					"type": "bigint",
-					"primaryKey": false,
-					"notNull": true,
-					"default": 0
-				},
-				"cache_read_tokens": {
-					"name": "cache_read_tokens",
-					"type": "bigint",
-					"primaryKey": false,
-					"notNull": true,
-					"default": 0
-				},
-				"cache_write_5m_tokens": {
-					"name": "cache_write_5m_tokens",
-					"type": "bigint",
-					"primaryKey": false,
-					"notNull": true,
-					"default": 0
-				},
-				"cache_write_1h_tokens": {
-					"name": "cache_write_1h_tokens",
-					"type": "bigint",
-					"primaryKey": false,
-					"notNull": true,
-					"default": 0
-				},
-				"output_tokens": {
-					"name": "output_tokens",
-					"type": "bigint",
-					"primaryKey": false,
-					"notNull": true,
-					"default": 0
-				},
-				"reasoning_tokens": {
-					"name": "reasoning_tokens",
-					"type": "bigint",
-					"primaryKey": false,
-					"notNull": true,
-					"default": 0
-				},
-				"context_tokens": {
-					"name": "context_tokens",
-					"type": "bigint",
-					"primaryKey": false,
-					"notNull": false
-				},
-				"context_window": {
-					"name": "context_window",
-					"type": "bigint",
-					"primaryKey": false,
-					"notNull": false
-				},
-				"est_cost_micro_usd": {
-					"name": "est_cost_micro_usd",
-					"type": "bigint",
-					"primaryKey": false,
-					"notNull": false
-				},
-				"cost_lower_bound": {
-					"name": "cost_lower_bound",
-					"type": "boolean",
-					"primaryKey": false,
-					"notNull": true,
-					"default": false
-				},
-				"observed_at": {
-					"name": "observed_at",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false
-				},
-				"updated_at": {
-					"name": "updated_at",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true
-				}
-			},
-			"indexes": {
-				"idx_session_usage_updated_at": {
-					"name": "idx_session_usage_updated_at",
-					"columns": [
-						{
-							"expression": "updated_at",
-							"isExpression": false,
-							"asc": true,
-							"nulls": "last"
-						}
-					],
-					"isUnique": false,
-					"concurrently": false,
-					"method": "btree",
-					"with": {}
-				}
-			},
-			"foreignKeys": {
-				"session_usage_session_id_sessions_session_id_fk": {
-					"name": "session_usage_session_id_sessions_session_id_fk",
-					"tableFrom": "session_usage",
-					"tableTo": "sessions",
-					"columnsFrom": ["session_id"],
-					"columnsTo": ["session_id"],
-					"onDelete": "cascade",
-					"onUpdate": "no action"
-				}
-			},
-			"compositePrimaryKeys": {
-				"session_usage_session_id_model_run_key_pk": {
-					"name": "session_usage_session_id_model_run_key_pk",
-					"columns": ["session_id", "model", "run_key"]
-				}
-			},
-			"uniqueConstraints": {},
-			"policies": {},
-			"checkConstraints": {},
-			"isRLSEnabled": false
-		},
-		"public.session_usage_runs": {
-			"name": "session_usage_runs",
-			"schema": "",
-			"columns": {
-				"session_id": {
-					"name": "session_id",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true
-				},
-				"run_key": {
-					"name": "run_key",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true
-				},
-				"created_at": {
-					"name": "created_at",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true
-				}
-			},
-			"indexes": {
-				"idx_session_usage_runs_created_at": {
-					"name": "idx_session_usage_runs_created_at",
-					"columns": [
-						{
-							"expression": "created_at",
-							"isExpression": false,
-							"asc": true,
-							"nulls": "last"
-						}
-					],
-					"isUnique": false,
-					"concurrently": false,
-					"method": "btree",
-					"with": {}
-				}
-			},
-			"foreignKeys": {
-				"session_usage_runs_session_id_sessions_session_id_fk": {
-					"name": "session_usage_runs_session_id_sessions_session_id_fk",
-					"tableFrom": "session_usage_runs",
-					"tableTo": "sessions",
-					"columnsFrom": ["session_id"],
-					"columnsTo": ["session_id"],
-					"onDelete": "cascade",
-					"onUpdate": "no action"
-				}
-			},
-			"compositePrimaryKeys": {
-				"session_usage_runs_session_id_run_key_pk": {
-					"name": "session_usage_runs_session_id_run_key_pk",
-					"columns": ["session_id", "run_key"]
-				}
-			},
-			"uniqueConstraints": {},
-			"policies": {},
-			"checkConstraints": {},
-			"isRLSEnabled": false
-		},
 		"public.sessions": {
 			"name": "sessions",
 			"schema": "",
@@ -4919,12 +4701,6 @@
 				},
 				"outbox_state": {
 					"name": "outbox_state",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false
-				},
-				"codex_rate_limits": {
-					"name": "codex_rate_limits",
 					"type": "text",
 					"primaryKey": false,
 					"notNull": false

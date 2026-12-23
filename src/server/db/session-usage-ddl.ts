@@ -1,6 +1,6 @@
 /**
  * The legacy SQLite init's statements for session_usage and session_usage_runs plus the managed_sessions
- * provider-thread index (migration 0023, AGEN-164). Both tables are born with their cascade FK, so neither
+ * provider-thread index (migration 0025, AGEN-164). Both tables are born with their cascade FK, so neither
  * is in rebuildSessionChildFks. Same columns, index names and column order as the Drizzle schema and the
  * migration; legacy-init-parity.test.ts fails when they drift.
  */

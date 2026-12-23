@@ -65,6 +65,7 @@ export type AiWatcherPolicy = WatcherPolicy;
 export type { AskMessageRole, DecisionKind, HitlReplyKind } from "../../shared/types.js";
 import type { ForkToolCallDto, ForkToolCallIndexList } from "../../shared/fork-tool-calls.js";
 import type { ForkOptionsRequest } from "../../shared/session-resume.js";
+import type { TranscriptSyncStatus } from "../../shared/transcript-sync-status.js";
 import type { UpdateStatusWire } from "../../shared/update-status.js";
 import {
 	RELOAD_PROBE_TIMEOUT_MS,
@@ -633,7 +634,11 @@ export const api = {
 
 	/** What this server can do (the features the dialog's fork options are gated on). Observe-readable. */
 	getCapabilities: () =>
-		request<{ features?: Record<string, boolean>; update?: UpdateStatusWire }>("/capabilities"),
+		request<{
+			features?: Record<string, boolean>;
+			update?: UpdateStatusWire;
+			auth?: { required?: boolean; insecureCookies?: boolean };
+		}>("/capabilities"),
 
 	/** Asks the server to read the release feed now (admin; 429 inside a minute). Starts nothing anywhere. */
 	checkForUpdates: () => request<{ update: UpdateStatusWire }>("/update/check", { method: "POST" }),
@@ -881,9 +886,13 @@ export const api = {
 
 	// --- Instance mode, people, ownership ---
 	getInstance: () =>
-		request<{ mode: "solo" | "team"; modeLockedByEnv: boolean; counts: InstanceCounts }>(
-			"/instance",
-		),
+		request<{
+			mode: "solo" | "team";
+			modeLockedByEnv: boolean;
+			counts: InstanceCounts;
+			/** Absent from a server older than AGEN-163. */
+			transcriptSync?: TranscriptSyncStatus;
+		}>("/instance"),
 
 	/** An admin hands a session to a person, or clears its owner. */
 	setSessionOwner: (sessionId: string, ownerUserId: string | null) =>

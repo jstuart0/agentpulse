@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router-dom";
 import { toast } from "sonner";
 import type { LaunchRequest, SupervisorRecord } from "../../shared/types.js";
 import { HostUpdateNotice } from "../components/HostUpdateNotice.js";
+import { InsecureCookiesNotice } from "../components/InsecureCookiesNotice.js";
 import { LabsBadge } from "../components/LabsBadge.js";
 import { AccountPanel } from "../components/settings/AccountPanel.js";
 import { AdminSettingsGroup } from "../components/settings/AdminSettingsGroup.js";
@@ -28,6 +29,7 @@ import {
 	resolveInitialTheme,
 	themeToApply,
 } from "../lib/theme.js";
+import { transcriptSyncNotice } from "../lib/transcript-sync-notice.js";
 import { useLabsStore } from "../stores/labs-store.js";
 import { useUiPrefsStore } from "../stores/ui-prefs-store.js";
 import { useUpdateStore } from "../stores/update-store.js";
@@ -64,6 +66,7 @@ export function SettingsPage() {
 	const location = useLocation();
 	const panelToOpen = useSettingsPanelToReveal(location.search);
 	const [apiKeys, setApiKeys] = useState<ApiKeyRow[]>([]);
+	const [transcriptNotice, setTranscriptNotice] = useState<string | null>(null);
 	const [loading, setLoading] = useState(true);
 	// A fetch that failed is not an empty answer: each section knows which it has.
 	const [keysStatus, setKeysStatus] = useState<FetchStatus>("loading");
@@ -115,14 +118,21 @@ export function SettingsPage() {
 	// not blank the rest of the page.
 	useEffect(() => {
 		async function load() {
-			const [keysRes, settingsRes, supervisorsRes, launchesRes, healthRes] =
+			const [keysRes, settingsRes, supervisorsRes, launchesRes, healthRes, instanceRes] =
 				await Promise.allSettled([
 					api.getApiKeys(),
 					api.getSettings(),
 					api.getSupervisors(),
 					api.getLaunches(),
 					api.getHealth(),
+					api.getInstance(),
 				]);
+			// A refused or older server leaves the notice out; it is a hint, not a requirement.
+			setTranscriptNotice(
+				instanceRes.status === "fulfilled"
+					? transcriptSyncNotice(instanceRes.value.transcriptSync)
+					: null,
+			);
 			if (keysRes.status === "fulfilled") setApiKeys(keysRes.value.keys || []);
 			setKeysStatus(keysRes.status === "fulfilled" ? "ok" : "failed");
 			setSettingsStatus(settingsRes.status === "fulfilled" ? "ok" : "failed");
@@ -376,6 +386,9 @@ export function SettingsPage() {
 									Retry
 								</button>
 							</p>
+						)}
+						{transcriptNotice && (
+							<p className="mb-3 text-sm text-muted-foreground">{transcriptNotice}</p>
 						)}
 						<fieldset disabled={settingsLoad.inputsDisabled} className="m-0 min-w-0 border-0 p-0">
 							<div className="space-y-4">
@@ -641,6 +654,7 @@ export function SettingsPage() {
 			<p className="text-sm text-muted-foreground mb-6">
 				Manage API keys, appearance, and dashboard configuration.
 			</p>
+			<InsecureCookiesNotice />
 
 			{settingsSectionOrder(ui.showTeamCopy).map((id) => (
 				<Fragment key={id}>{sections[id]}</Fragment>

@@ -31,6 +31,7 @@ export {
 	sessionUsageRunsSqlite as sessionUsageRuns,
 	sessionUsageSqlite as sessionUsage,
 } from "./core/session-usage.js";
+export { transcriptCursorsSqlite as transcriptCursors } from "./core/transcript-cursors.js";
 export { usersSqlite as users } from "./core/users.js";
 export { authSessionsSqlite as authSessions } from "./core/auth-sessions.js";
 export { apiKeysSqlite as apiKeys } from "./core/api-keys.js";

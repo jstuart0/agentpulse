@@ -72,20 +72,64 @@ describe("soloRowState", () => {
 	const admin = { role: "admin" as const, source: "local" as const };
 
 	test("an admin on an install with auth can turn team mode on", () => {
-		expect(soloRowState({ disableAuth: false, modeLockedByEnv: false, viewer: admin })).toEqual({
+		expect(
+			soloRowState({
+				disableAuth: false,
+				insecureCookies: false,
+				modeLockedByEnv: false,
+				viewer: admin,
+			}),
+		).toEqual({
 			kind: "available",
 		});
 	});
 
 	test("with auth disabled it says why", () => {
-		expect(soloRowState({ disableAuth: true, modeLockedByEnv: false, viewer: admin })).toEqual({
+		expect(
+			soloRowState({
+				disableAuth: true,
+				insecureCookies: false,
+				modeLockedByEnv: false,
+				viewer: admin,
+			}),
+		).toEqual({
 			kind: "auth_disabled",
 			reason: "Team mode needs sign-in. Unset DISABLE_AUTH to use it.",
 		});
 	});
 
+	test("insecure cookies in effect explains itself, and auth_disabled wins over it", () => {
+		expect(
+			soloRowState({
+				disableAuth: false,
+				insecureCookies: true,
+				modeLockedByEnv: false,
+				viewer: admin,
+			}),
+		).toEqual({
+			kind: "insecure_cookies",
+			reason:
+				"Team mode needs HTTPS. Unset AGENTPULSE_INSECURE_COOKIES and serve AgentPulse over HTTPS.",
+		});
+		expect(
+			soloRowState({
+				disableAuth: true,
+				insecureCookies: true,
+				modeLockedByEnv: false,
+				viewer: admin,
+			}).kind,
+		).toBe("auth_disabled");
+	});
+
 	test("locked by the environment", () => {
-		expect(soloRowState({ disableAuth: false, modeLockedByEnv: true, viewer: admin })).toEqual({
+		expect(
+			soloRowState({
+				disableAuth: false,
+				insecureCookies: false,
+				modeLockedByEnv: true,
+				viewer: admin,
+			}),
+		).toEqual({
 			kind: "env_locked",
 			reason: "Set by AGENTPULSE_MODE.",
 		});
@@ -95,6 +139,7 @@ describe("soloRowState", () => {
 		expect(
 			soloRowState({
 				disableAuth: false,
+				insecureCookies: false,
 				modeLockedByEnv: false,
 				viewer: { role: "user", source: "local" },
 			}),
@@ -108,6 +153,7 @@ describe("soloRowState", () => {
 	test("an SSO user who isn't an admin also learns how to become one", () => {
 		const state = soloRowState({
 			disableAuth: false,
+			insecureCookies: false,
 			modeLockedByEnv: false,
 			viewer: { role: "user", source: "forwardauth" },
 		});
@@ -122,6 +168,7 @@ describe("soloRowState", () => {
 		expect(
 			soloRowState({
 				disableAuth: false,
+				insecureCookies: false,
 				modeLockedByEnv: false,
 				viewer: { role: "admin", source: "api_key" },
 			}).kind,
@@ -129,12 +176,18 @@ describe("soloRowState", () => {
 	});
 
 	test("auth disabled wins over everything else, then the environment lock", () => {
-		expect(soloRowState({ disableAuth: true, modeLockedByEnv: true, viewer: null }).kind).toBe(
-			"auth_disabled",
-		);
+		expect(
+			soloRowState({
+				disableAuth: true,
+				insecureCookies: false,
+				modeLockedByEnv: true,
+				viewer: null,
+			}).kind,
+		).toBe("auth_disabled");
 		expect(
 			soloRowState({
 				disableAuth: false,
+				insecureCookies: false,
 				modeLockedByEnv: true,
 				viewer: { role: "user", source: "local" },
 			}).kind,

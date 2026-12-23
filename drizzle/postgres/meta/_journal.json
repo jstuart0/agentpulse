@@ -166,8 +166,22 @@
 		{
 			"idx": 23,
 			"version": "7",
-			"when": 1798041301112,
-			"tag": "0023_session_usage",
+			"when": 1798041243181,
+			"tag": "0023_auth_session_cookie_secure",
+			"breakpoints": true
+		},
+		{
+			"idx": 24,
+			"version": "7",
+			"when": 1798041406958,
+			"tag": "0024_transcript_cursors",
+			"breakpoints": true
+		},
+		{
+			"idx": 25,
+			"version": "7",
+			"when": 1798063687444,
+			"tag": "0025_session_usage",
 			"breakpoints": true
 		}
 	]
