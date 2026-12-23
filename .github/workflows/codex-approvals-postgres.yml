@@ -59,6 +59,13 @@ on:
       - "src/server/services/fork-tool-detail*"
       - "src/server/routes/fork-tool-calls*"
       - "src/server/services/retention-service.ts"
+      # AGEN-165: analysis reports
+      - "src/server/services/ai/analysis/**"
+      - "src/server/services/retention-analysis*"
+      - "src/server/routes/ai-analysis*"
+      - "src/server/routes/analysis-consent*"
+      - "src/server/db/analysis-*"
+      - "src/server/services/session-owner-admin.ts"
       - ".github/workflows/codex-approvals-postgres.yml"
 
 concurrency:
@@ -164,3 +171,34 @@ jobs:
             echo "A Claude turn guard test was skipped on Postgres." >&2
             exit 1
           fi
+
+      - name: Analysis reports (Postgres backend; binding cases must run and pass)
+        env:
+          AGENTPULSE_TEST_BACKEND: postgres
+          AGENTPULSE_TEST_PG_URL: postgres://agentpulse_test:agentpulse_test@localhost:5432/agentpulse_test
+          DATABASE_URL: postgres://agentpulse_test:agentpulse_test@localhost:5432/agentpulse_test
+        shell: bash
+        run: |
+          bun test --reporter=junit --reporter-outfile=analysis-junit.xml \
+            src/server/db/analysis-migration.test.ts \
+            src/server/services/ai/analysis/consent.test.ts \
+            src/server/services/ai/analysis/consent.race.test.ts \
+            src/server/services/ai/analysis/owner-trigger.test.ts \
+            src/server/routes/analysis-consent.test.ts \
+            src/server/services/ai/analysis/runs-store.test.ts \
+            src/server/services/ai/analysis/runs-store.invariant.test.ts \
+            src/server/services/ai/analysis/runs-store.concurrency.test.ts \
+            src/server/services/ai/analysis/scope.plans.test.ts \
+            src/server/services/ai/analysis/executor.test.ts \
+            src/server/services/ai/analysis/executor-spend.test.ts \
+            src/server/routes/ai-analysis.test.ts \
+            src/server/services/retention-analysis.test.ts
+          bun scripts/check-junit-cases.ts analysis-junit.xml \
+            "concurrent grant and owner change never leave a valid consent behind" \
+            "two claimers take one run" \
+            "cancel versus claim: exactly one wins" \
+            "two concurrent creates for one subject: one run, one run_in_progress" \
+            "invariant holds after boot recovery" \
+            "member cannot read another member's run" \
+            "session delete purges on the next pass" \
+            "quota row tied to a queued or running run is kept"

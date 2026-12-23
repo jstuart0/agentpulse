@@ -40,6 +40,20 @@ export const EXPECTED_SUITES: readonly string[] = [
 	// AGEN-94: an open approval row keeps a session from being completed (sweep, SessionEnd, replay), and the sweep statement's plan.
 	"src/server/services/codex-approvals-sweep-hold.test.ts",
 	"src/server/services/codex-approvals-plans.test.ts",
+	// AGEN-165: analysis reports (consent, the owner trigger, the run store's slot and quota, retention).
+	"src/server/db/analysis-migration.test.ts",
+	"src/server/services/ai/analysis/consent.test.ts",
+	"src/server/services/ai/analysis/consent.race.test.ts",
+	"src/server/services/ai/analysis/owner-trigger.test.ts",
+	"src/server/routes/analysis-consent.test.ts",
+	"src/server/services/ai/analysis/runs-store.test.ts",
+	"src/server/services/ai/analysis/runs-store.invariant.test.ts",
+	"src/server/services/ai/analysis/runs-store.concurrency.test.ts",
+	"src/server/services/ai/analysis/scope.plans.test.ts",
+	"src/server/services/ai/analysis/executor.test.ts",
+	"src/server/services/ai/analysis/executor-spend.test.ts",
+	"src/server/routes/ai-analysis.test.ts",
+	"src/server/services/retention-analysis.test.ts",
 ];
 
 /** Every path-like token of every `run:` block (folded `>-`, literal `|` or one line). */
