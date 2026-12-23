@@ -103,7 +103,17 @@ function mineOf(viewer: RunViewer, run: Pick<RunRow, "requestedByUserId" | "requ
 
 export type CreateRunResult =
 	| { ok: true; id: string }
-	| { ok: false; code: "run_in_progress" | "daily_run_limit" };
+	| { ok: false; code: "run_in_progress" | "daily_run_limit" | "schedule_conflict" };
+
+/** What makes a run a work-log run (AGEN-166): its date, the zone that date was cut in, its unique key and priority. */
+export interface WorklogRunInput {
+	date: string;
+	timezone: string;
+	/** `worklog:<subject>:<date>:<auto|manual>:<n>`, unique: a conflict means another request took that attempt. */
+	scheduleKey: string;
+	/** 0 is claimed ahead of 1: a person's own request before the scheduler's. */
+	priority: 0 | 1;
+}
 
 export interface CreateRunInput {
 	subject: string;
@@ -113,10 +123,13 @@ export interface CreateRunInput {
 	timeTo: string;
 	scope: AnalysisScopeSession[];
 	now?: Date;
+	worklog?: WorklogRunInput;
+	/** Sessions the run knows it is leaving out (a work log's candidates beyond its cap). */
+	excludedSessionIds?: string[];
 }
 
 class CreateRefused extends Error {
-	constructor(readonly code: "run_in_progress" | "daily_run_limit") {
+	constructor(readonly code: "run_in_progress" | "daily_run_limit" | "schedule_conflict") {
 		super(code);
 	}
 }
@@ -143,10 +156,31 @@ export async function createRun(input: CreateRunInput): Promise<CreateRunResult>
 					createdAt: stamp,
 					updatedAt: stamp,
 					scopeSessions: input.scope,
+					...(input.excludedSessionIds ? { excludedSessionIds: input.excludedSessionIds } : {}),
+					...(input.worklog
+						? {
+								kind: "worklog",
+								worklogDate: input.worklog.date,
+								worklogTimezone: input.worklog.timezone,
+								scheduleKey: input.worklog.scheduleKey,
+								priority: input.worklog.priority,
+							}
+						: {}),
 				})
 				.onConflictDoNothing()
 				.returning({ id: aiAnalysisRuns.id });
-			if (inserted.length === 0) throw new CreateRefused("run_in_progress");
+			if (inserted.length === 0) {
+				// Two unique keys can conflict: the one-active-run slot, or this attempt's schedule key.
+				if (input.worklog) {
+					const [taken] = await tx
+						.select({ id: aiAnalysisRuns.id })
+						.from(aiAnalysisRuns)
+						.where(eq(aiAnalysisRuns.scheduleKey, input.worklog.scheduleKey))
+						.limit(1);
+					if (taken) throw new CreateRefused("schedule_conflict");
+				}
+				throw new CreateRefused("run_in_progress");
+			}
 			await tx
 				.insert(aiAnalysisQuota)
 				.values({ subject: input.subject, capDate, used: 0 })
@@ -176,6 +210,52 @@ export async function createRun(input: CreateRunInput): Promise<CreateRunResult>
 		throw error;
 	}
 	return { ok: true, id };
+}
+
+export interface NoSessionsRunInput {
+	subject: string;
+	requestedByUserId: string | null;
+	date: string;
+	timezone: string;
+	timeFrom: string;
+	timeTo: string;
+	now?: Date;
+}
+
+/**
+ * A work-log date with nothing to log (AGEN-166, W5): one terminal succeeded row that holds no slot, takes no quota
+ * unit and reserves no spend. The key makes it once per date; false means another replica wrote it first.
+ */
+export async function createNoSessionsRun(input: NoSessionsRunInput): Promise<boolean> {
+	const stamp = (input.now ?? new Date()).toISOString();
+	const inserted = await getDb()
+		.insert(aiAnalysisRuns)
+		.values({
+			id: crypto.randomUUID(),
+			status: "succeeded",
+			requestedByUserId: input.requestedByUserId,
+			requestedByKeyId: null,
+			subject: input.subject,
+			capDate: capDateOf(input.now ?? new Date()),
+			activeSubject: null,
+			quotaReleased: true,
+			timeFrom: input.timeFrom,
+			timeTo: input.timeTo,
+			createdAt: stamp,
+			updatedAt: stamp,
+			startedAt: stamp,
+			completedAt: stamp,
+			scopeSessions: [],
+			kind: "worklog",
+			worklogDate: input.date,
+			worklogTimezone: input.timezone,
+			noSessions: true,
+			scheduleKey: `worklog:${input.subject}:${input.date}:none`,
+			priority: 1,
+		})
+		.onConflictDoNothing()
+		.returning({ id: aiAnalysisRuns.id });
+	return inserted.length > 0;
 }
 
 // ── ending a run ────────────────────────────────────────────────────────────
@@ -275,7 +355,7 @@ export interface ClaimedRun {
 	leaseToken: string;
 }
 
-/** Takes the oldest queued run. Two claimers can read the same candidate; the status guard lets one win. */
+/** Takes the oldest queued run, a person's own request (priority 0) ahead of the scheduler's. Two claimers can read the same candidate; the status guard lets one win. */
 export async function claimNextRun(
 	leaseSeconds: number,
 	now = new Date(),
@@ -284,7 +364,7 @@ export async function claimNextRun(
 		.select({ id: aiAnalysisRuns.id })
 		.from(aiAnalysisRuns)
 		.where(eq(aiAnalysisRuns.status, "queued"))
-		.orderBy(asc(aiAnalysisRuns.createdAt), asc(aiAnalysisRuns.id))
+		.orderBy(asc(aiAnalysisRuns.priority), asc(aiAnalysisRuns.createdAt), asc(aiAnalysisRuns.id))
 		.limit(1);
 	if (!candidate) return null;
 	const leaseToken = crypto.randomUUID();
@@ -785,7 +865,7 @@ export async function buildRunView(
 	};
 }
 
-async function readHidden(runId: string): Promise<boolean> {
+export async function readHidden(runId: string): Promise<boolean> {
 	const rows = await executeRows<{ hidden: unknown }>(
 		getDb(),
 		sql`SELECT ${hiddenExpression} AS hidden FROM ${aiAnalysisRuns} WHERE ${aiAnalysisRuns.id} = ${runId}`,
@@ -828,6 +908,9 @@ export async function getRunMetaForViewer(
 		timeTo: row.timeTo,
 		errorCode: row.lastErrorCode,
 		costCents: row.costCents,
+		runKind: row.kind === "worklog" ? "worklog" : "report",
+		worklogDate: row.worklogDate ?? null,
+		noSessions: row.noSessions === true,
 		sessions: links.map((l) => {
 			const c = bySession.get(l.sessionId);
 			return {
@@ -845,11 +928,12 @@ export async function getRunMetaForViewer(
 export async function listRunsForViewer(
 	viewer: RunViewer,
 	limit = ANALYSIS_LIST_LIMIT,
+	kind: "report" | "worklog" = "report",
 ): Promise<AnalysisRunListEntry[]> {
 	const capped = Math.max(1, Math.min(limit, ANALYSIS_LIST_LIMIT));
 	const rows = await executeRows<Record<string, unknown>>(
 		getDb(),
-		sql`SELECT ${aiAnalysisRuns.id} AS id, ${aiAnalysisRuns.status} AS status, ${aiAnalysisRuns.createdAt} AS created_at, ${aiAnalysisRuns.completedAt} AS completed_at, ${aiAnalysisRuns.requestedByUserId} AS requested_by_user_id, ${aiAnalysisRuns.requestedByKeyId} AS requested_by_key_id, ${aiAnalysisRuns.timeFrom} AS time_from, ${aiAnalysisRuns.timeTo} AS time_to, ${aiAnalysisRuns.lastErrorCode} AS last_error_code, ${aiAnalysisRuns.purgedReason} AS purged_reason, ${aiAnalysisRuns.purgedAt} AS purged_at, ${hiddenExpression} AS hidden FROM ${aiAnalysisRuns} WHERE ${ownsRunCondition(viewer)} ORDER BY ${aiAnalysisRuns.createdAt} DESC, ${aiAnalysisRuns.id} DESC LIMIT ${capped}`,
+		sql`SELECT ${aiAnalysisRuns.id} AS id, ${aiAnalysisRuns.status} AS status, ${aiAnalysisRuns.createdAt} AS created_at, ${aiAnalysisRuns.completedAt} AS completed_at, ${aiAnalysisRuns.requestedByUserId} AS requested_by_user_id, ${aiAnalysisRuns.requestedByKeyId} AS requested_by_key_id, ${aiAnalysisRuns.timeFrom} AS time_from, ${aiAnalysisRuns.timeTo} AS time_to, ${aiAnalysisRuns.lastErrorCode} AS last_error_code, ${aiAnalysisRuns.purgedReason} AS purged_reason, ${aiAnalysisRuns.purgedAt} AS purged_at, ${aiAnalysisRuns.worklogDate} AS worklog_date, ${aiAnalysisRuns.noSessions} AS no_sessions, ${hiddenExpression} AS hidden FROM ${aiAnalysisRuns} WHERE ${aiAnalysisRuns.kind} = ${kind} AND ${ownsRunCondition(viewer)} ORDER BY ${aiAnalysisRuns.createdAt} DESC, ${aiAnalysisRuns.id} DESC LIMIT ${capped}`,
 	);
 	if (rows.length === 0) return [];
 	const ids = rows.map((r) => String(r.id));
@@ -899,6 +983,13 @@ export async function listRunsForViewer(
 			timeTo: String(r.time_to),
 			errorCode: r.last_error_code === null ? null : String(r.last_error_code),
 			sessionCount: named.length,
+			runKind: kind,
+			worklogDate: r.worklog_date === null ? null : String(r.worklog_date),
+			noSessions:
+				r.no_sessions === true ||
+				r.no_sessions === 1 ||
+				r.no_sessions === "1" ||
+				r.no_sessions === "t",
 		};
 	});
 }

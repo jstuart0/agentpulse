@@ -188,6 +188,10 @@ export interface AnalysisRunListItem {
 	timeTo: string;
 	errorCode: AnalysisErrorCode | string | null;
 	sessionCount: number;
+	/** Work log (AGEN-166); a report's `worklogDate` is null. Named `runKind` because `kind` is the union tag. */
+	runKind?: "report" | "worklog";
+	worklogDate?: string | null;
+	noSessions?: boolean;
 }
 
 /** What a hidden or purged run shows on every surface: no scope, no names, no machines, no text. */
@@ -214,6 +218,9 @@ export interface AnalysisRunMeta {
 	timeTo: string;
 	errorCode: AnalysisErrorCode | string | null;
 	costCents: number | null;
+	runKind?: "report" | "worklog";
+	worklogDate?: string | null;
+	noSessions?: boolean;
 	sessions: Array<{
 		sessionId: string;
 		included: boolean | null;

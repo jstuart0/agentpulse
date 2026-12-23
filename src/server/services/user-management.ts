@@ -24,6 +24,7 @@ import {
 	getUserByUsername,
 	revokeAllSessionsForUser,
 } from "./local-auth-service.js";
+import { disableWorklogForUser } from "./ai/analysis/worklog.js";
 import { listSupervisorIdsOwnedByUser, revokeSupervisor } from "./supervisor-registry.js";
 
 export class LastAdminError extends Error {
@@ -161,6 +162,7 @@ export async function disableUser(
 		await revokeAllSessionsForUser(targetUserId, tx);
 		await deactivateApiKeysOwnedByUser(targetUserId, tx);
 		await deactivateEnrollmentTokensCreatedByUser(targetUserId, tx);
+		await disableWorklogForUser(tx, targetUserId);
 
 		await awaitSeamInsideAdminLock(_disableUserStepHookForTest, "credentials-deactivated");
 

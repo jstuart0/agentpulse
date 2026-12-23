@@ -352,7 +352,9 @@ aiAnalysisRouter.post("/ai/analysis/runs", limitBody, async (c) => {
 		timeTo: parsed.to.toISOString(),
 		scope,
 	});
-	if (!result.ok) return refuse(c, { error: result.code });
+	if (!result.ok) {
+		return refuse(c, { error: result.code === "schedule_conflict" ? "busy" : result.code });
+	}
 	logAdminAction("analysis_run_requested", actor, {
 		runId: result.id,
 		sessionCount: scope.length,

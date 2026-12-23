@@ -132,6 +132,16 @@ async function todaysAnalysisCents(): Promise<number> {
 	return Number(row?.total ?? 0) + open;
 }
 
+/**
+ * Is there room for another run today: the unknown-outcome ceiling isn't reached and the analysis share of the
+ * daily cap isn't spent (work-log scheduling, W5). A cheap pre-check; the run's own reservation is the authority.
+ */
+export async function analysisHasHeadroom(): Promise<boolean> {
+	if (unknownOutcomeCents() >= unknownOutcomeCeilingCents()) return false;
+	const share = Math.floor((DEFAULT_DAILY_CAP_CENTS * ANALYSIS_SPEND_SHARE_PERCENT) / 100);
+	return (await todaysAnalysisCents()) < share;
+}
+
 /** Prefixes the ids that open each ledger line with the session's ordinal: `E12,E13` becomes `S2E12,S2E13`. */
 export function compositeIds(ledgerText: string, ordinal: number): string {
 	return ledgerText
@@ -300,7 +310,9 @@ export async function executeRun(run: ClaimedRun, options: ExecuteOptions): Prom
 	const subject = run.row.subject;
 	let spend: Spend | null = null;
 	let links: LinkOutcome[] = [];
-	let excluded: string[] = [];
+	// A work log's candidates beyond its cap are named at creation; every ending keeps them.
+	const named = (run.row.excludedSessionIds ?? []) as string[];
+	let excluded: string[] = named;
 
 	const fail = async (code: AnalysisErrorCode, cost?: number) => {
 		await failRun(runId, run.leaseToken, code, {
@@ -345,7 +357,7 @@ export async function executeRun(run: ClaimedRun, options: ExecuteOptions): Prom
 			return;
 		}
 		links = assembled.links;
-		excluded = assembled.excluded;
+		excluded = [...new Set([...named, ...assembled.excluded])];
 		if (assembled.sections.length === 0) return await fail("no_sessions");
 
 		const built = buildAnalysisPrompt(assembled.sections, {
@@ -493,7 +505,7 @@ export async function executeRun(run: ClaimedRun, options: ExecuteOptions): Prom
 				report: verified.report,
 				coverage,
 				provenance,
-				excludedSessionIds: assembled.excluded,
+				excludedSessionIds: [...new Set([...named, ...assembled.excluded])],
 				scope,
 				promptVersion: ANALYSIS_PROMPT_VERSION,
 				providerKind: provider.kind,

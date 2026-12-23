@@ -14,7 +14,9 @@ import {
 	type SQL,
 	type SQLWrapper,
 	and,
+	desc,
 	eq,
+	gte,
 	inArray,
 	isNull,
 	or,
@@ -27,6 +29,7 @@ import { getDb } from "../../../db/client.js";
 import { analysisConsents, sessions } from "../../../db/schema/index.js";
 import { executeRows } from "../../../db/sql-helpers.js";
 import { assertCanGrantAnalysisConsent, canReadSession } from "../../authorization.js";
+import { EFFECTIVE_MACHINE } from "../../effective-machine.js";
 import { getMode, getModeOn } from "../../instance-mode.js";
 
 export const CONSENT_STATE_MAX_IDS = 200;
@@ -262,4 +265,67 @@ export async function listConsentedSessions(
 			grantedAt: row.grantedAt as string,
 			ownerUserId: row.ownerUserId ?? null,
 		}));
+}
+
+export interface WorklogCandidate {
+	sessionId: string;
+	label: string;
+	agentType: string;
+	machine: string | null;
+	projectId: string | null;
+	lastActivityAt: string | null;
+}
+
+export interface WorklogCandidateQuery {
+	/** Team mode: only this owner's sessions. Null: every consented session (solo, and auth off). */
+	onlyOwnerUserId: string | null;
+	/** `toDbTimestamp` of the window's start: a safe lower bound on `last_activity_at`. */
+	startDb: string;
+	/** The exact id range of the window (`resolveWindowRange`). */
+	lo: number;
+	hi: number;
+	limit: number;
+}
+
+/**
+ * A work log's candidates (AGEN-166, W2), in one statement: the consents are the outer loop, joined to `sessions`
+ * by primary key. `last_activity_at >= start` is a safe prefilter (every event moved it to at least its own time
+ * and nothing moves it back; a stored `T` sorts after a space, so the other timestamp form errs towards keeping a
+ * row), and the `EXISTS` is a covering seek on `(session_id, id)` over the exact id range. A consent counts only
+ * while it was granted for the session's current owner.
+ */
+export async function listWorklogCandidates(
+	query: WorklogCandidateQuery,
+): Promise<WorklogCandidate[]> {
+	const rows = await getDb()
+		.select({
+			sessionId: sessions.sessionId,
+			displayName: sessions.displayName,
+			agentType: sessions.agentType,
+			projectId: sessions.projectId,
+			lastActivityAt: sessions.lastActivityAt,
+			machine: EFFECTIVE_MACHINE,
+		})
+		.from(analysisConsents)
+		.innerJoin(sessions, eq(sessions.sessionId, analysisConsents.sessionId))
+		.where(
+			and(
+				nullSafeEquals(analysisConsents.grantedForOwnerId, sessions.ownerUserId),
+				gte(sessions.lastActivityAt, query.startDb),
+				query.onlyOwnerUserId === null
+					? undefined
+					: eq(sessions.ownerUserId, query.onlyOwnerUserId),
+				sql`EXISTS (SELECT 1 FROM events WHERE events.session_id = ${sessions.sessionId} AND events.id BETWEEN ${query.lo} AND ${query.hi})`,
+			),
+		)
+		.orderBy(desc(sessions.lastActivityAt), sessions.sessionId)
+		.limit(query.limit);
+	return rows.map((row) => ({
+		sessionId: row.sessionId,
+		label: row.displayName?.trim() || row.sessionId.slice(0, 8),
+		agentType: row.agentType,
+		machine: row.machine ?? null,
+		projectId: row.projectId ?? null,
+		lastActivityAt: row.lastActivityAt ?? null,
+	}));
 }
