@@ -9,7 +9,7 @@ import {
 	type AnalysisRunListEntry,
 	type AnalysisRunResponse,
 } from "../../shared/analysis-report.js";
-import { PAGE } from "../lib/analysis-copy.js";
+import { PAGE, PURGE_REASON_SHORT, RUN_STATUS_LABEL } from "../lib/analysis-copy.js";
 
 export const MAX_PICK = ANALYSIS_MAX_SESSIONS;
 export const POLL_MS = 2500;
@@ -66,15 +66,15 @@ export function startState(
 	busy: boolean,
 ): StartState {
 	if (busy) return { ok: false, reason: null };
-	if (picked.length === 0) return { ok: false, reason: "Choose at least one session." };
-	if (!range || !preview) return { ok: false, reason: "Preview the coverage first." };
+	if (picked.length === 0) return { ok: false, reason: PAGE.choose };
+	if (!range || !preview) return { ok: false, reason: PAGE.previewFirst };
 	const previewed = preview.sessions.map((s) => s.sessionId);
 	const same =
 		previewed.length === picked.length &&
 		picked.every((id) => previewed.includes(id)) &&
 		preview.from === range.from &&
 		preview.to === range.to;
-	if (!same) return { ok: false, reason: "Preview the coverage again: the choices changed." };
+	if (!same) return { ok: false, reason: PAGE.previewAgain };
 	if (preview.sessions.some((s) => !s.consented)) return { ok: false, reason: PAGE.notConsented };
 	return { ok: true, reason: null };
 }
@@ -95,7 +95,24 @@ export function shouldPoll(
 export function entryTitle(entry: AnalysisRunListEntry): string {
 	if (entry.kind === "tombstone")
 		return entry.state === "purged" ? "Removed report" : "Hidden report";
-	return `${entry.sessionCount} session${entry.sessionCount === 1 ? "" : "s"}`;
+	return `${entry.sessionCount} ${entry.sessionCount === 1 ? "session" : "sessions"}`;
+}
+
+/** The status words beside a list row: a removed report says "Removed" and why, never its old status. */
+export function entryStatusText(entry: AnalysisRunListEntry): string {
+	if (entry.kind === "run") return RUN_STATUS_LABEL[entry.status];
+	if (entry.state === "hidden") return PAGE.hiddenLabel;
+	const reason = entry.purgedReason ? PURGE_REASON_SHORT[entry.purgedReason] : null;
+	return reason ? `${PAGE.removedLabel}: ${reason}` : PAGE.removedLabel;
+}
+
+/** "Report on 2 sessions, <from> to <to>", the range in the reader's own locale. */
+export function reportHeading(count: number, from: string, to: string): string {
+	const show = (iso: string) => {
+		const t = Date.parse(iso);
+		return Number.isNaN(t) ? iso : new Date(t).toLocaleString();
+	};
+	return PAGE.reportHeading(count, show(from), show(to));
 }
 
 /** What a viewer may do about consent for one session (display only; the server decides). */
@@ -111,4 +128,18 @@ export function consentControl(
 	if (owner === null) return viewer.effectiveRole === "admin" ? "toggle" : "withdraw_only";
 	if (viewer.userId != null && viewer.userId === owner) return "toggle";
 	return viewer.effectiveRole === "admin" ? "withdraw_only" : "hidden";
+}
+
+/**
+ * What the consent control offers. The Labs flag gates only turning consent on (C17): a session that is already
+ * included keeps its control while the flag is off, so it can always be removed.
+ */
+export function consentOffer(
+	flagOn: boolean,
+	consented: boolean,
+	control: ConsentControl,
+): { visible: boolean; mayTurnOn: boolean } {
+	if (control === "hidden") return { visible: false, mayTurnOn: false };
+	if (!flagOn && !consented) return { visible: false, mayTurnOn: false };
+	return { visible: true, mayTurnOn: flagOn && control === "toggle" };
 }

@@ -8,7 +8,7 @@ import type {
 	WorklogDayView,
 	WorklogSettings,
 } from "../../shared/analysis-worklog.js";
-import { WORKLOG } from "../lib/analysis-copy.js";
+import { RUN_ERROR_LABEL, WORKLOG } from "../lib/analysis-copy.js";
 
 export const WORKLOG_POLL_MS = 3000;
 
@@ -48,6 +48,28 @@ export interface GenerateState {
 	reason: string | null;
 }
 
+/**
+ * The days list with the person's yesterday on it when the server has no entry for it, so the first manual
+ * Generate is reachable the day the log is turned on. Only on or after the day the log started.
+ */
+export function daysWithYesterday(
+	days: readonly WorklogDayEntry[],
+	settings: WorklogSettings | null,
+	now: Date,
+): WorklogDayEntry[] {
+	const yesterday = settings?.enabled ? yesterdayFor(settings, now) : null;
+	if (!yesterday || !settings?.enabledOn || yesterday < settings.enabledOn) return [...days];
+	if (days.some((d) => d.date === yesterday)) return [...days];
+	const none: WorklogDayEntry = {
+		date: yesterday,
+		state: "none",
+		runId: null,
+		status: null,
+		errorCode: null,
+	};
+	return [none, ...days].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+}
+
 /** Offered for the person's own yesterday while the log is on and the day has attempts left. */
 export function generateState(
 	date: string,
@@ -57,8 +79,11 @@ export function generateState(
 	busy: boolean,
 ): GenerateState {
 	if (busy) return { ok: false, reason: null };
-	if (!settings?.enabled) return { ok: false, reason: null };
+	if (!settings?.enabled) return { ok: false, reason: WORKLOG.disabledReason };
 	if (date !== yesterdayFor(settings, now)) return { ok: false, reason: WORKLOG.onlyYesterday };
+	if (settings.enabledOn && date < settings.enabledOn) {
+		return { ok: false, reason: WORKLOG.beforeStart };
+	}
 	if (view?.latest && (view.latest.status === "queued" || view.latest.status === "running")) {
 		return { ok: false, reason: WORKLOG.generating };
 	}
@@ -68,12 +93,15 @@ export function generateState(
 	return { ok: true, reason: null };
 }
 
-/** Poll while the shown day, or any listed day, is being written. */
+/** Poll while the shown day, or any listed day, is being written, or its newest attempt is not done. */
 export function shouldPollWorklog(
 	days: readonly WorklogDayEntry[],
 	view: WorklogDayView | null,
 ): boolean {
 	if (view?.state === "pending") return true;
+	if (view?.latest && (view.latest.status === "queued" || view.latest.status === "running")) {
+		return true;
+	}
 	return days.some((d) => d.state === "pending");
 }
 
@@ -99,12 +127,48 @@ export function coverageNote(view: WorklogDayView): CoverageNote | null {
 	};
 }
 
-/** The zone field pre-fills with the saved zone, else this server's. */
-export function zoneDraft(settings: WorklogSettings | null): string {
-	return settings?.timezone ?? settings?.serverTimezone ?? "UTC";
+/** The zone the person has chosen last: a pending change wins over the one in force. */
+export function chosenZone(settings: WorklogSettings | null): string | null {
+	return settings?.pending?.timezone ?? settings?.timezone ?? null;
 }
 
-/** Does saving this zone change the zone in force? Then the warning is shown. */
+/** The zone field pre-fills with the chosen zone, else this browser's, else this server's. */
+export function zoneDraft(
+	settings: WorklogSettings | null,
+	browserZone: string | null = null,
+): string {
+	return chosenZone(settings) ?? browserZone ?? settings?.serverTimezone ?? "UTC";
+}
+
+/** Does saving this zone change the zone the person last chose? Then the warning is shown. */
 export function zoneWillChange(settings: WorklogSettings | null, draft: string): boolean {
-	return settings?.timezone != null && draft.trim() !== settings.timezone;
+	const chosen = chosenZone(settings);
+	return chosen !== null && draft.trim() !== chosen;
+}
+
+/** Does this browser know the zone? The server decides again. */
+export function isKnownZone(zone: string): boolean {
+	try {
+		new Intl.DateTimeFormat("en-CA", { timeZone: zone.trim() });
+		return zone.trim() !== "";
+	} catch {
+		return false;
+	}
+}
+
+export function browserZone(): string | null {
+	try {
+		return Intl.DateTimeFormat().resolvedOptions().timeZone ?? null;
+	} catch {
+		return null;
+	}
+}
+
+/** Why the newest attempt for this day didn't finish, in words; null when it did or is still going. */
+export function lastAttemptNote(view: WorklogDayView): string | null {
+	if (view.latest?.status !== "failed") return null;
+	const code = view.latest.errorCode;
+	const reason =
+		code && code in RUN_ERROR_LABEL ? RUN_ERROR_LABEL[code as keyof typeof RUN_ERROR_LABEL] : null;
+	return reason ? WORKLOG.lastAttemptFailed(reason) : WORKLOG.lastAttemptFailedNoReason;
 }

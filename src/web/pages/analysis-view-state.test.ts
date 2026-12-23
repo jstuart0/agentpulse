@@ -7,8 +7,12 @@ import type {
 import {
 	MAX_PICK,
 	consentControl,
+	consentOffer,
+	entryStatusText,
+	entryTitle,
 	previewNotes,
 	rangeFor,
+	reportHeading,
 	shouldPoll,
 	startState,
 	togglePick,
@@ -121,5 +125,44 @@ describe("consent control", () => {
 		expect(
 			consentControl(true, { ownerUserId: null }, { userId: "m", effectiveRole: "member" }),
 		).toBe("withdraw_only");
+	});
+});
+
+describe("list rows and headings", () => {
+	const tomb = (state: "hidden" | "purged", purgedReason: "retention" | null = null) =>
+		({
+			kind: "tombstone",
+			id: "r",
+			status: "succeeded",
+			createdAt: "2033-03-09T00:00:00.000Z",
+			completedAt: null,
+			mine: true,
+			state,
+			purgedReason,
+		}) as AnalysisRunListEntry;
+
+	test("a removed report says Removed and why, never its old status", () => {
+		expect(entryStatusText(tomb("purged", "retention"))).toBe("Removed: retention period passed");
+		expect(entryStatusText(tomb("purged"))).toBe("Removed");
+		expect(entryStatusText(tomb("hidden"))).toBe("Hidden");
+		expect(entryTitle(tomb("purged"))).toBe("Removed report");
+	});
+
+	test("the report heading carries the count with its plural and both ends of the range", () => {
+		expect(reportHeading(1, "2033-03-09T00:00:00.000Z", "2033-03-10T00:00:00.000Z")).toMatch(
+			/^Report on 1 session, .+ to .+$/,
+		);
+		expect(reportHeading(3, "x", "y")).toBe("Report on 3 sessions, x to y");
+	});
+});
+
+describe("consent offer with the Labs flag off", () => {
+	test("an included session keeps its control so it can be removed; a new grant is gone", () => {
+		expect(consentOffer(false, true, "toggle")).toEqual({ visible: true, mayTurnOn: false });
+		expect(consentOffer(false, true, "withdraw_only")).toEqual({ visible: true, mayTurnOn: false });
+		expect(consentOffer(false, false, "toggle")).toEqual({ visible: false, mayTurnOn: false });
+		expect(consentOffer(true, false, "toggle")).toEqual({ visible: true, mayTurnOn: true });
+		expect(consentOffer(true, false, "withdraw_only")).toEqual({ visible: true, mayTurnOn: false });
+		expect(consentOffer(true, true, "hidden")).toEqual({ visible: false, mayTurnOn: false });
 	});
 });

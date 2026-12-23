@@ -10,8 +10,11 @@ import {
 } from "../../shared/analysis-report.js";
 import { WORKLOG_DAY_STATES, WORKLOG_REFUSAL_CODES } from "../../shared/analysis-worklog.js";
 import {
+	CONSENT,
 	EXCLUSION_LABEL,
+	PAGE,
 	PURGE_REASON_LABEL,
+	PURGE_REASON_SHORT,
 	REFUSAL_LABEL,
 	RUN_ERROR_LABEL,
 	RUN_STATUS_LABEL,
@@ -67,5 +70,35 @@ describe("analysis copy covers every code", () => {
 				expect(text).not.toMatch(/[<>]/);
 			}
 		}
+	});
+});
+
+describe("consent and reads copy", () => {
+	test("the short purge reasons cover every purge reason", () => {
+		expect(keys(PURGE_REASON_SHORT)).toEqual(sorted(ANALYSIS_PURGE_REASONS));
+	});
+
+	test("the consent help says what is sent and who in a team can read it", () => {
+		expect(CONSENT.help).toContain(
+			"A report reads its recorded prompts, messages and tool activity and sends excerpts of them to the model provider set up for this AgentPulse.",
+		);
+		expect(CONSENT.help).toContain(
+			"In team mode, an admin can read every report that includes this session.",
+		);
+		expect(PAGE.adminNote).toBe(
+			"Admins can read every report, including ones other people started.",
+		);
+	});
+
+	test("the reads note is the loader's real limits", () => {
+		expect(PAGE.readsNote).toBe(
+			"AgentPulse reads up to 300 key events and 800 actions per session, newest first, from the session's newest 50,000 events.",
+		);
+	});
+
+	test("coverage text has plurals and a truncated note", () => {
+		expect(PAGE.coverageUsed(1, 1)).toBe("1 key event, 1 action read");
+		expect(PAGE.coverageUsed(2, 0)).toBe("2 key events, 0 actions read");
+		expect(PAGE.coverageTruncated).toMatch(/had more than a report reads/);
 	});
 });

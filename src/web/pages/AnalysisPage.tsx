@@ -1,23 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
 	AnalysisCandidateSession,
-	AnalysisItem,
 	AnalysisPreview,
 	AnalysisRunListEntry,
 	AnalysisRunResponse,
 	AnalysisRunView,
 } from "../../shared/analysis-report.js";
+import { AGENT_METADATA } from "../../shared/constants.js";
 import { LabsBadge } from "../components/LabsBadge.js";
+import { ReportBody } from "../components/analysis/ReportBody.js";
+import { type AnalysisTabId, AnalysisTabs, TAB_IDS } from "../components/analysis/analysis-tabs.js";
 import {
-	EXCLUSION_LABEL,
 	PAGE,
 	PURGE_REASON_LABEL,
 	REFUSAL_LABEL,
 	RUN_ERROR_LABEL,
 	RUN_STATUS_LABEL,
 	TOMBSTONE_LABEL,
-	VALIDATION_OUTCOME_LABEL,
-	VERIFICATION_LABEL,
 	WORKLOG,
 } from "../lib/analysis-copy.js";
 import { plainErrorMessage } from "../lib/api-errors.js";
@@ -29,9 +28,11 @@ import {
 	POLL_MS,
 	WINDOW_PRESETS,
 	type WindowPreset,
+	entryStatusText,
 	entryTitle,
 	previewNotes,
 	rangeFor,
+	reportHeading,
 	shouldPoll,
 	startState,
 	togglePick,
@@ -51,7 +52,7 @@ function errorText(code: string | null): string | null {
 
 /** Cross-session analysis reports. Every string from the server is shown as React text, never markup. */
 export function AnalysisPage() {
-	const [tab, setTab] = useState<"reports" | "worklog">("reports");
+	const [tab, setTab] = useState<AnalysisTabId>("reports");
 	const [candidates, setCandidates] = useState<AnalysisCandidateSession[] | null>(null);
 	const [picked, setPicked] = useState<string[]>([]);
 	const [pickNote, setPickNote] = useState<string | null>(null);
@@ -59,17 +60,25 @@ export function AnalysisPage() {
 	const [preview, setPreview] = useState<AnalysisPreview | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const [runs, setRuns] = useState<AnalysisRunListEntry[]>([]);
+	const [loadError, setLoadError] = useState<string | null>(null);
+	const [runs, setRuns] = useState<AnalysisRunListEntry[] | null>(null);
 	const [selected, setSelected] = useState<string | null>(null);
 	const [detail, setDetail] = useState<AnalysisRunResponse | null>(null);
+	const [announcement, setAnnouncement] = useState("");
+	const [focusDetail, setFocusDetail] = useState(false);
 	const alive = useRef(true);
+	const headingRef = useRef<HTMLHeadingElement>(null);
+	const lastStatus = useRef<string | null>(null);
 
 	const loadRuns = useCallback(async () => {
 		try {
 			const res = await api.listAnalysisRuns();
-			if (alive.current) setRuns(res.runs);
+			if (alive.current) {
+				setRuns(res.runs);
+				setLoadError(null);
+			}
 		} catch (err) {
-			if (alive.current) setError(refusalText(err));
+			if (alive.current) setLoadError(refusalText(err));
 		}
 	}, []);
 
@@ -78,28 +87,50 @@ export function AnalysisPage() {
 			const res = await api.getAnalysisRun(id);
 			if (alive.current) setDetail(res);
 		} catch (err) {
-			if (alive.current) setError(refusalText(err));
+			if (alive.current) setLoadError(refusalText(err));
 		}
+	}, []);
+
+	const loadCandidates = useCallback(() => {
+		api
+			.getAnalysisCandidates()
+			.then((res) => alive.current && setCandidates(res.sessions))
+			.catch((err) => alive.current && setLoadError(refusalText(err)));
 	}, []);
 
 	useEffect(() => {
 		alive.current = true;
-		api
-			.getAnalysisCandidates()
-			.then((res) => alive.current && setCandidates(res.sessions))
-			.catch((err) => alive.current && setError(refusalText(err)));
+		loadCandidates();
 		void loadRuns();
 		return () => {
 			alive.current = false;
 		};
-	}, [loadRuns]);
+	}, [loadRuns, loadCandidates]);
 
 	useEffect(() => {
+		lastStatus.current = null;
 		if (selected) void loadDetail(selected);
 		else setDetail(null);
 	}, [selected, loadDetail]);
 
-	const polling = shouldPoll(runs, detail);
+	useEffect(() => {
+		if (!focusDetail || !detail || detail.id !== selected) return;
+		headingRef.current?.focus();
+		headingRef.current?.scrollIntoView?.({ block: "start" });
+		setFocusDetail(false);
+	}, [focusDetail, detail, selected]);
+
+	// What a screen reader hears when a report you started changes state.
+	useEffect(() => {
+		if (!detail || detail.kind !== "run" || detail.id !== selected) return;
+		const before = lastStatus.current;
+		lastStatus.current = detail.status;
+		if (before === null || before === detail.status) return;
+		if (detail.status === "succeeded") setAnnouncement(PAGE.reportReady);
+		if (detail.status === "failed") setAnnouncement(PAGE.reportFailed);
+	}, [detail, selected]);
+
+	const polling = shouldPoll(runs ?? [], detail);
 	useEffect(() => {
 		if (!polling) return;
 		const timer = setInterval(() => {
@@ -112,7 +143,15 @@ export function AnalysisPage() {
 	const range = preview ? { from: preview.from, to: preview.to } : null;
 	const start = startState(picked, range, preview, busy);
 
+	function retryLoads() {
+		setLoadError(null);
+		loadCandidates();
+		void loadRuns();
+		if (selected) void loadDetail(selected);
+	}
+
 	async function runPreview() {
+		if (busy || picked.length === 0) return;
 		setBusy(true);
 		setError(null);
 		try {
@@ -126,7 +165,7 @@ export function AnalysisPage() {
 	}
 
 	async function startRun() {
-		if (!preview) return;
+		if (!preview || !start.ok) return;
 		setBusy(true);
 		setError(null);
 		try {
@@ -136,6 +175,8 @@ export function AnalysisPage() {
 				to: preview.to,
 			});
 			setSelected(made.id);
+			setFocusDetail(true);
+			setAnnouncement(PAGE.started);
 			await loadRuns();
 		} catch (err) {
 			setError(refusalText(err));
@@ -154,6 +195,11 @@ export function AnalysisPage() {
 		}
 	}
 
+	function choose(id: string) {
+		setSelected(id);
+		setFocusDetail(true);
+	}
+
 	return (
 		<div className="p-4 md:p-6 space-y-4 max-w-5xl mx-auto">
 			<header>
@@ -161,198 +207,250 @@ export function AnalysisPage() {
 					<h1 className="text-xl font-semibold">{PAGE.title}</h1>
 					<LabsBadge />
 				</div>
-				<p className="text-xs text-muted-foreground">{PAGE.intro}</p>
 			</header>
 
-			<div role="tablist" aria-label={PAGE.title} className="flex gap-2">
-				{(["reports", "worklog"] as const).map((id) => (
-					<button
-						key={id}
-						type="button"
-						role="tab"
-						aria-selected={tab === id}
-						onClick={() => setTab(id)}
-						className={`text-xs px-3 py-2 rounded border border-border min-h-[44px] ${
-							tab === id ? "bg-muted font-medium" : "bg-background hover:bg-muted"
-						}`}
-					>
-						{id === "reports" ? WORKLOG.tabReports : WORKLOG.tabWorklog}
-					</button>
-				))}
+			<output aria-live="polite" className="sr-only">
+				{announcement}
+			</output>
+
+			<AnalysisTabs
+				label={PAGE.title}
+				tabs={[
+					{ id: "reports", label: WORKLOG.tabReports },
+					{ id: "worklog", label: WORKLOG.tabWorklog },
+				]}
+				active={tab}
+				onSelect={setTab}
+			/>
+
+			<div
+				role="tabpanel"
+				id={TAB_IDS.worklog.panel}
+				aria-labelledby={TAB_IDS.worklog.tab}
+				hidden={tab !== "worklog"}
+			>
+				{tab === "worklog" && <WorklogTab />}
 			</div>
 
-			{tab === "worklog" && <WorklogTab />}
+			<div
+				role="tabpanel"
+				id={TAB_IDS.reports.panel}
+				aria-labelledby={TAB_IDS.reports.tab}
+				hidden={tab !== "reports"}
+				className="space-y-4"
+			>
+				{tab === "reports" && (
+					<>
+						<p className="text-xs text-muted-foreground">{PAGE.intro}</p>
 
-			{tab === "reports" && error && (
-				<div
-					role="alert"
-					className="rounded border border-red-500/30 bg-red-500/10 text-red-300 p-3 text-xs"
-				>
-					{error}
-				</div>
-			)}
+						{loadError && (
+							<div
+								role="alert"
+								className="flex flex-wrap items-center gap-2 rounded border border-red-500/30 bg-red-500/10 text-red-800 dark:text-red-300 p-3 text-xs"
+							>
+								<span>{loadError}</span>
+								<button
+									type="button"
+									onClick={retryLoads}
+									className="px-3 py-1 min-h-[44px] md:min-h-0 rounded border border-border bg-background hover:bg-muted text-foreground"
+								>
+									{PAGE.retry}
+								</button>
+							</div>
+						)}
+						{error && (
+							<div
+								role="alert"
+								className="rounded border border-red-500/30 bg-red-500/10 text-red-800 dark:text-red-300 p-3 text-xs"
+							>
+								{error}
+							</div>
+						)}
 
-			{tab === "reports" && (
-				<section
-					className="rounded border border-border bg-card p-3 space-y-3"
-					aria-labelledby="an-pick"
-				>
-					<h2 id="an-pick" className="text-sm font-medium">
-						{PAGE.pickHeading}
-					</h2>
-					{candidates === null ? (
-						<p className="text-xs text-muted-foreground">Loading…</p>
-					) : candidates.length === 0 ? (
-						<p className="text-xs text-muted-foreground">{PAGE.noCandidates}</p>
-					) : (
-						<ul className="space-y-1">
-							{candidates.map((c) => (
-								<li key={c.sessionId}>
-									<label className="flex items-center gap-2 text-xs min-h-[32px]">
-										<input
-											type="checkbox"
-											checked={picked.includes(c.sessionId)}
-											onChange={() => {
-												const next = togglePick(picked, c.sessionId);
-												setPicked(next.ids);
-												setPreview(null);
-												setPickNote(next.refused ? REFUSAL_LABEL.too_many_sessions : null);
-											}}
-										/>
-										<span className="font-medium">{c.label}</span>
-										<span className="text-muted-foreground">
-											{c.agentType}
-											{c.machine ? ` · ${c.machine}` : ""}
-										</span>
-									</label>
-								</li>
-							))}
-						</ul>
-					)}
-					<p className="text-[11px] text-muted-foreground" aria-live="polite">
-						{pickNote ?? `${picked.length} of ${MAX_PICK} chosen`}
-					</p>
-
-					<div className="flex flex-wrap items-center gap-2">
-						<label className="text-xs" htmlFor="an-window">
-							{PAGE.windowHeading}
-						</label>
-						<select
-							id="an-window"
-							value={preset}
-							onChange={(e) => {
-								setPreset(e.target.value as WindowPreset);
-								setPreview(null);
-							}}
-							className="text-xs rounded border border-border bg-background px-2 py-1"
+						<section
+							className="rounded border border-border bg-card p-3 space-y-3"
+							aria-labelledby="an-pick"
 						>
-							{WINDOW_PRESETS.map((p) => (
-								<option key={p.id} value={p.id}>
-									{p.label}
-								</option>
-							))}
-						</select>
-						<button
-							type="button"
-							onClick={() => void runPreview()}
-							disabled={busy || picked.length === 0}
-							className="text-xs px-3 py-1 rounded border border-border bg-background hover:bg-muted disabled:opacity-50"
-						>
-							{PAGE.previewButton}
-						</button>
-						<button
-							type="button"
-							onClick={() => void startRun()}
-							disabled={!start.ok}
-							className="text-xs px-3 py-1 rounded border border-border bg-primary text-primary-foreground disabled:opacity-50"
-						>
-							{PAGE.startButton}
-						</button>
-					</div>
-					{start.reason && <p className="text-[11px] text-muted-foreground">{start.reason}</p>}
-					<p className="text-[11px] text-muted-foreground">{PAGE.readsNote}</p>
-
-					{preview && (
-						<ul className="space-y-1 text-xs">
-							{preview.sessions.map((s) => (
-								<li key={s.sessionId} className="rounded border border-border/70 p-2">
-									<span className="font-medium">{s.label}</span>
-									<span className="text-muted-foreground">
-										{" "}
-										· {s.eventsInRange} events in range
-									</span>
-									{previewNotes(s).map((n) => (
-										<p key={n} className="text-[11px] text-muted-foreground">
-											{n}
-										</p>
+							<h2 id="an-pick" className="text-sm font-medium">
+								{PAGE.pickHeading}
+							</h2>
+							{candidates === null ? (
+								<p className="text-xs text-muted-foreground">{PAGE.loading}</p>
+							) : candidates.length === 0 ? (
+								<p className="text-xs text-muted-foreground">{PAGE.noCandidates}</p>
+							) : (
+								<ul className="space-y-1">
+									{candidates.map((c) => (
+										<li key={c.sessionId}>
+											<label className="flex items-center gap-2 text-xs min-h-[44px] md:min-h-[32px]">
+												<input
+													type="checkbox"
+													className="h-4 w-4"
+													checked={picked.includes(c.sessionId)}
+													onChange={() => {
+														const next = togglePick(picked, c.sessionId);
+														setPicked(next.ids);
+														setPreview(null);
+														setPickNote(next.refused ? REFUSAL_LABEL.too_many_sessions : null);
+													}}
+												/>
+												<span className="font-medium">{c.label}</span>
+												<span className="text-muted-foreground">
+													{PAGE.candidateLine(
+														AGENT_METADATA[c.agentType as keyof typeof AGENT_METADATA]?.label ??
+															c.agentType,
+														c.machine,
+														c.lastActivityAt ? formatTimeAgo(c.lastActivityAt) : null,
+													)}
+												</span>
+											</label>
+										</li>
 									))}
-								</li>
-							))}
-						</ul>
-					)}
-				</section>
-			)}
+								</ul>
+							)}
+							<p className="text-[11px] text-muted-foreground" aria-live="polite">
+								{pickNote ?? `${picked.length} of ${MAX_PICK} chosen`}
+							</p>
 
-			{tab === "reports" && (
-				<section className="space-y-2" aria-labelledby="an-runs">
-					<h2 id="an-runs" className="text-sm font-medium">
-						{PAGE.runsHeading}
-					</h2>
-					{runs.length === 0 ? (
-						<p className="text-xs text-muted-foreground">{PAGE.noRuns}</p>
-					) : (
-						<ul className="space-y-1">
-							{runs.map((r) => (
-								<li key={r.id}>
-									<button
-										type="button"
-										onClick={() => setSelected(r.id)}
-										aria-current={selected === r.id}
-										className="w-full text-left rounded border border-border bg-card px-3 py-2 text-xs hover:bg-muted min-h-[44px]"
-									>
-										<span className="font-medium">{entryTitle(r)}</span>
-										<span className="text-muted-foreground">
-											{" "}
-											· {RUN_STATUS_LABEL[r.status]} · {formatTimeAgo(r.createdAt)}
-										</span>
-									</button>
-								</li>
-							))}
-						</ul>
-					)}
-					<p className="text-[11px] text-muted-foreground">{PAGE.adminNote}</p>
-				</section>
-			)}
+							<div className="flex flex-wrap items-center gap-2">
+								<label className="text-xs" htmlFor="an-window">
+									{PAGE.windowHeading}
+								</label>
+								<select
+									id="an-window"
+									value={preset}
+									onChange={(e) => {
+										setPreset(e.target.value as WindowPreset);
+										setPreview(null);
+									}}
+									className="text-xs rounded border border-border bg-background px-2 py-1 min-h-[44px] md:min-h-0"
+								>
+									{WINDOW_PRESETS.map((p) => (
+										<option key={p.id} value={p.id}>
+											{p.label}
+										</option>
+									))}
+								</select>
+								<button
+									type="button"
+									onClick={() => void runPreview()}
+									aria-disabled={busy || picked.length === 0}
+									className="text-xs px-3 py-1 min-h-[44px] md:min-h-0 rounded border border-border bg-background hover:bg-muted aria-disabled:opacity-50"
+								>
+									{PAGE.previewButton}
+								</button>
+								<button
+									type="button"
+									onClick={() => void startRun()}
+									aria-disabled={!start.ok}
+									aria-describedby={start.reason ? "an-start-reason" : undefined}
+									className="text-xs px-3 py-1 min-h-[44px] md:min-h-0 rounded border border-border bg-primary text-primary-foreground aria-disabled:opacity-50"
+								>
+									{PAGE.startButton}
+								</button>
+							</div>
+							{start.reason && (
+								<p id="an-start-reason" className="text-[11px] text-muted-foreground">
+									{start.reason}
+								</p>
+							)}
+							<p className="text-[11px] text-muted-foreground">{PAGE.readsNote}</p>
 
-			{tab === "reports" && detail && (
-				<RunDetail run={detail} onCancel={() => void cancel(detail.id)} />
-			)}
+							{preview && (
+								<ul className="space-y-1 text-xs">
+									{preview.sessions.map((s) => (
+										<li key={s.sessionId} className="rounded border border-border/70 p-2">
+											<span className="font-medium">{s.label}</span>
+											<span className="text-muted-foreground">
+												{" "}
+												· {s.eventsInRange} {s.eventsInRange === 1 ? "event" : "events"} in range
+											</span>
+											{previewNotes(s).map((n) => (
+												<p key={n} className="text-[11px] text-muted-foreground">
+													{n}
+												</p>
+											))}
+										</li>
+									))}
+								</ul>
+							)}
+						</section>
+
+						<section className="space-y-2" aria-labelledby="an-runs">
+							<h2 id="an-runs" className="text-sm font-medium">
+								{PAGE.runsHeading}
+							</h2>
+							{runs === null ? (
+								<p className="text-xs text-muted-foreground">{PAGE.loadingRuns}</p>
+							) : runs.length === 0 ? (
+								<p className="text-xs text-muted-foreground">{PAGE.noRuns}</p>
+							) : (
+								<ul className="space-y-1">
+									{runs.map((r) => (
+										<li key={r.id}>
+											<button
+												type="button"
+												onClick={() => choose(r.id)}
+												aria-current={selected === r.id ? "true" : undefined}
+												className={`w-full text-left rounded border px-3 py-2 text-xs hover:bg-muted min-h-[44px] ${
+													selected === r.id ? "border-primary bg-muted" : "border-border bg-card"
+												}`}
+											>
+												<span className="font-medium">{entryTitle(r)}</span>
+												<span className="text-muted-foreground">
+													{" "}
+													· {entryStatusText(r)} · {formatTimeAgo(r.createdAt)}
+												</span>
+												{selected === r.id && (
+													<span className="sr-only"> ({PAGE.selectedRun})</span>
+												)}
+											</button>
+										</li>
+									))}
+								</ul>
+							)}
+							<p className="text-[11px] text-muted-foreground">{PAGE.adminNote}</p>
+						</section>
+
+						{detail && (
+							<RunDetail
+								run={detail}
+								headingRef={headingRef}
+								onCancel={() => void cancel(detail.id)}
+							/>
+						)}
+					</>
+				)}
+			</div>
 		</div>
 	);
 }
 
-function Items({ heading, items }: { heading: string; items: AnalysisItem[] }) {
-	if (items.length === 0) return null;
-	return (
-		<section className="space-y-1">
-			<h3 className="text-sm font-medium">{heading}</h3>
-			<ul className="space-y-2">
-				{items.map((item, i) => (
-					// biome-ignore lint/suspicious/noArrayIndexKey: report items have no id
-					<li key={i} className="text-xs">
-						<p>{item.summary}</p>
-						{item.detail && <p className="text-muted-foreground">{item.detail}</p>}
-					</li>
-				))}
-			</ul>
-		</section>
-	);
-}
+type HeadingRef = React.RefObject<HTMLHeadingElement | null>;
 
-function RunDetail({ run, onCancel }: { run: AnalysisRunResponse; onCancel: () => void }) {
+function RunDetail({
+	run,
+	headingRef,
+	onCancel,
+}: {
+	run: AnalysisRunResponse;
+	headingRef: HeadingRef;
+	onCancel: () => void;
+}) {
 	if (run.kind === "tombstone") {
 		return (
-			<section className="rounded border border-border bg-card p-3 text-xs" aria-label="Report">
+			<section
+				className="rounded border border-border bg-card p-3 text-xs space-y-1"
+				aria-labelledby="an-detail-heading"
+			>
+				<h2
+					id="an-detail-heading"
+					ref={headingRef}
+					tabIndex={-1}
+					className="text-sm font-medium outline-none"
+				>
+					{run.state === "purged" ? PAGE.removedLabel : PAGE.hiddenLabel}
+				</h2>
 				<p>{TOMBSTONE_LABEL[run.state]}</p>
 				{run.purgedReason && (
 					<p className="text-muted-foreground">{PURGE_REASON_LABEL[run.purgedReason]}</p>
@@ -360,86 +458,46 @@ function RunDetail({ run, onCancel }: { run: AnalysisRunResponse; onCancel: () =
 			</section>
 		);
 	}
-	return <ViewDetail run={run} onCancel={onCancel} />;
+	return <ViewDetail run={run} headingRef={headingRef} onCancel={onCancel} />;
 }
 
-function ViewDetail({ run, onCancel }: { run: AnalysisRunView; onCancel: () => void }) {
-	const report = run.report;
+function ViewDetail({
+	run,
+	headingRef,
+	onCancel,
+}: {
+	run: AnalysisRunView;
+	headingRef: HeadingRef;
+	onCancel: () => void;
+}) {
 	const reason = errorText(run.errorCode);
 	return (
-		<section className="rounded border border-border bg-card p-3 space-y-3" aria-label="Report">
+		<section
+			className="rounded border border-border bg-card p-3 space-y-3"
+			aria-labelledby="an-detail-heading"
+		>
+			<h2
+				id="an-detail-heading"
+				ref={headingRef}
+				tabIndex={-1}
+				className="text-sm font-medium outline-none"
+			>
+				{reportHeading(run.scope.length, run.timeFrom, run.timeTo)}
+			</h2>
 			<div className="flex items-center justify-between gap-2">
-				<p className="text-xs font-medium">{RUN_STATUS_LABEL[run.status]}</p>
+				<output className="text-xs font-medium">{RUN_STATUS_LABEL[run.status]}</output>
 				{run.status === "queued" && run.mine && (
 					<button
 						type="button"
 						onClick={onCancel}
-						className="text-xs px-3 py-1 rounded border border-border hover:bg-muted"
+						className="text-xs px-3 py-1 min-h-[44px] md:min-h-0 rounded border border-border hover:bg-muted"
 					>
 						{PAGE.cancelButton}
 					</button>
 				)}
 			</div>
-			{reason && <p className="text-xs text-red-300">{reason}</p>}
-			{report && (
-				<>
-					<section>
-						<h3 className="text-sm font-medium">{PAGE.overviewHeading}</h3>
-						<p className="text-xs whitespace-pre-wrap">{report.overview}</p>
-					</section>
-					<section className="space-y-1">
-						<h3 className="text-sm font-medium">{PAGE.accomplishmentsHeading}</h3>
-						<ul className="space-y-2">
-							{report.accomplishments.map((a, i) => (
-								// biome-ignore lint/suspicious/noArrayIndexKey: report items have no id
-								<li key={i} className="text-xs">
-									<p>{a.summary}</p>
-									<p className="text-[11px] text-muted-foreground">
-										{VERIFICATION_LABEL[a.verification]}
-									</p>
-								</li>
-							))}
-						</ul>
-					</section>
-					<section className="space-y-1">
-						<h3 className="text-sm font-medium">{PAGE.validationsHeading}</h3>
-						<ul className="space-y-2">
-							{report.validations.map((v, i) => (
-								// biome-ignore lint/suspicious/noArrayIndexKey: report items have no id
-								<li key={i} className="text-xs">
-									<p>{v.summary}</p>
-									<p className="text-[11px] text-muted-foreground">
-										{VALIDATION_OUTCOME_LABEL[v.outcome]}
-									</p>
-								</li>
-							))}
-						</ul>
-					</section>
-					<Items heading={PAGE.unfinishedHeading} items={report.unfinished} />
-					<Items heading={PAGE.decisionsHeading} items={report.decisions} />
-				</>
-			)}
-			{run.coverage && (
-				<section className="space-y-1">
-					<h3 className="text-sm font-medium">{PAGE.coverageHeading}</h3>
-					<ul className="space-y-1 text-xs">
-						{run.coverage.sessions.map((s) => (
-							<li key={s.sessionId}>
-								<span className="font-medium">{s.label}</span>
-								<span className="text-muted-foreground">
-									{" "}
-									·{" "}
-									{s.included
-										? `${s.keyEventsUsed} events, ${s.actionsUsed} actions`
-										: s.exclusion
-											? EXCLUSION_LABEL[s.exclusion]
-											: ""}
-								</span>
-							</li>
-						))}
-					</ul>
-				</section>
-			)}
+			{reason && <p className="text-xs text-red-800 dark:text-red-300">{reason}</p>}
+			<ReportBody report={run.report} coverage={run.coverage} />
 		</section>
 	);
 }

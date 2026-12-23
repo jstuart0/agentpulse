@@ -129,7 +129,7 @@ export function SessionOverflowMenu({
 							}}
 						/>
 					)}
-					<AnalysisConsentToggle session={session} />
+					<AnalysisConsentToggle session={session} variant="menu" />
 					{canStopTurn && onStopTurn && (
 						<MenuItem
 							label={stoppingTurn ? STOPPING_TURN_LABEL : STOP_TURN_LABEL}

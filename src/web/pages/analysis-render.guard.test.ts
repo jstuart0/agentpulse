@@ -14,6 +14,8 @@ const FILES = [
 	"pages/worklog-view-state.ts",
 	"lib/analysis-copy.ts",
 	"components/session-detail/AnalysisConsentToggle.tsx",
+	"components/analysis/ReportBody.tsx",
+	"components/analysis/analysis-tabs.tsx",
 ];
 
 describe("analysis UI renders text only", () => {
