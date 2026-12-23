@@ -46,6 +46,8 @@ export type TranscriptFs = {
 	lstat(path: string): Promise<StatBig>;
 	open(path: string, flags: number): Promise<FileHandle>;
 	fstat(handle: FileHandle): Promise<StatBig>;
+	/** Where the kernel says an open descriptor points (Linux `/proc/self/fd/N`); null where that is unavailable. */
+	fdPath?(fd: number): Promise<string | null>;
 };
 
 const realFs: TranscriptFs = {
@@ -56,6 +58,14 @@ const realFs: TranscriptFs = {
 	lstat: (path) => fsp.lstat(path, { bigint: true }) as Promise<StatBig>,
 	open: (path, flags) => fsp.open(path, flags),
 	fstat: (handle) => handle.stat({ bigint: true }) as Promise<StatBig>,
+	fdPath: async (fd) => {
+		if (process.platform !== "linux") return null;
+		try {
+			return await fsp.readlink(`/proc/self/fd/${fd}`);
+		} catch {
+			return null;
+		}
+	},
 };
 
 const OPEN_FLAGS =
@@ -295,6 +305,13 @@ export async function openTranscript(i: {
 			await handle.close().catch(() => undefined);
 			return operational("changed_while_opening");
 		}
+		// 10. the judged name still names the opened file (M2): a parent directory swapped for a link between
+		// the realpath and the open would otherwise leave us holding a file nobody judged.
+		const after = await verifyAfterOpen({ fs, handle, real, roots, i, platform });
+		if (after) {
+			await handle.close().catch(() => undefined);
+			return after;
+		}
 		return {
 			ok: true,
 			handle,
@@ -307,4 +324,31 @@ export async function openTranscript(i: {
 		await handle.close().catch(() => undefined);
 		return operational("unreadable");
 	}
+}
+
+/** Null when the opened descriptor still names `real`; else the refusal. Re-runs the root and name checks. */
+async function verifyAfterOpen(v: {
+	fs: TranscriptFs;
+	handle: FileHandle;
+	real: string;
+	roots: TranscriptRoot[];
+	i: { agentType: AgentType; sessionId: string };
+	platform: NodeJS.Platform;
+}): Promise<OpenTranscriptResult | null> {
+	let again: string;
+	try {
+		again = await v.fs.realpath(v.real);
+	} catch {
+		return operational("changed_while_opening");
+	}
+	if (again !== v.real) return operational("changed_while_opening");
+	if (v.fs.fdPath) {
+		const viaFd = await v.fs.fdPath(v.handle.fd).catch(() => null);
+		if (viaFd !== null && viaFd !== v.real) return operational("changed_while_opening");
+	}
+	if (!underAnyRoot(again, v.roots, v.platform, "real")) return policy("outside_root");
+	if (!transcriptNameMatches(v.i.agentType, v.i.sessionId, basenameOf(again, v.platform))) {
+		return policy("name_mismatch");
+	}
+	return null;
 }

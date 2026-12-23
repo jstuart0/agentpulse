@@ -260,6 +260,66 @@ describe("through the fs seam", () => {
 		expect(closed).toBe(true);
 	});
 
+	function swapCase(over: Partial<TranscriptFs>) {
+		let closed = false;
+		let read = false;
+		const handle = {
+			fd: 7,
+			close: async () => {
+				closed = true;
+			},
+			read: async () => {
+				read = true;
+			},
+		} as never;
+		return {
+			state: () => ({ closed, read }),
+			run: () =>
+				openTranscript({
+					agentType: "claude_code",
+					sessionId: "sess-seam",
+					path: file,
+					roots,
+					uid: 1000,
+					platform: "linux",
+					fs: seam({ open: async () => handle, ...over }),
+				}),
+		};
+	}
+
+	test("M2: a parent directory swapped for a link between realpath and open reads nothing", async () => {
+		let calls = 0;
+		const c = swapCase({
+			// The first realpath judges the file; once it is open the same name resolves elsewhere.
+			realpath: async (p) => (++calls >= 2 && p === file ? "/etc/elsewhere/sess-seam.jsonl" : p),
+		});
+		const result = await c.run();
+		expect(result).toEqual({ ok: false, kind: "operational", reason: "changed_while_opening" });
+		expect(c.state()).toEqual({ closed: true, read: false });
+	});
+
+	test("M2: the descriptor's own path disagreeing with the judged one reads nothing", async () => {
+		const c = swapCase({ fdPath: async () => "/somewhere/else/sess-seam.jsonl" });
+		expect(await c.run()).toEqual({
+			ok: false,
+			kind: "operational",
+			reason: "changed_while_opening",
+		});
+		expect(c.state()).toEqual({ closed: true, read: false });
+	});
+
+	test("M2 control: when both re-checks agree the file is returned", async () => {
+		const c = swapCase({ fdPath: async () => file });
+		const result = await c.run();
+		expect(result.ok).toBe(true);
+		expect(c.state().closed).toBe(false);
+	});
+
+	test("M2: no /proc answer (fdPath null) falls back to the second realpath alone", async () => {
+		const c = swapCase({ fdPath: async () => null });
+		expect((await c.run()).ok).toBe(true);
+	});
+
 	test("any other open failure is unreadable", async () => {
 		const result = await openTranscript({
 			agentType: "claude_code",
