@@ -589,6 +589,7 @@ export function createControlActionHandler(
 			const response = await providers.promptClaudeHeadlessSession(
 				{
 					sessionId,
+					actionId: action.id,
 					prompt: text,
 					cwd: spawnCwd,
 					model,

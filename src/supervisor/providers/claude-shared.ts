@@ -48,6 +48,8 @@ export type LaunchCallbacks = {
 
 export type ClaudePromptAction = {
 	sessionId: string;
+	/** The prompt's control action id; names the run to the usage receipts. */
+	actionId?: string;
 	/**
 	 * The launch's recorded privileges, re-applied when a resume starts a new process.
 	 * `undefined` means the action didn't carry them, and a resume refuses to start.

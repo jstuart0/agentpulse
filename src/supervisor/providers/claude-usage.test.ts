@@ -78,3 +78,32 @@ describe("claude usage from a result frame", () => {
 		expect(e?.input).toBe(4);
 	});
 });
+
+describe("a real Claude Code 2.1.319 result frame", () => {
+	test("int-bash-key.jsonl: the last result maps to its own integers, with no text or cost field", async () => {
+		const { readFileSync } = await import("node:fs");
+		const { join } = await import("node:path");
+		const lines = readFileSync(
+			join(import.meta.dir, "__fixtures__/claude-2.1.319/int-bash-key.jsonl"),
+			"utf-8",
+		)
+			.trim()
+			.split("\n")
+			.map((l) => JSON.parse(l) as { dir: string; frame: Record<string, unknown> })
+			.filter((l) => l.dir === "out" && l.frame.type === "result");
+		expect(lines.length).toBe(2);
+		const last = lines.at(-1)?.frame as Record<string, unknown>;
+		const body = claudeUsageBody("s1", last, "additive", "act-1");
+		const models = body?.usage.models ?? [];
+		expect(models.length).toBe(1);
+		expect(models[0]).toMatchObject({
+			model: "claude-haiku-5-5",
+			runKey: "act-1",
+			input: 4,
+			output: 99,
+			cachedInput: 16154,
+		});
+		expect(JSON.stringify(body)).not.toContain("costUSD");
+		expect(JSON.stringify(body)).not.toContain(String(last.result ?? "\u0000no-result"));
+	});
+});

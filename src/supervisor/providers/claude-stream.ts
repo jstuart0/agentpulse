@@ -1018,17 +1018,13 @@ export class ClaudeStreamRuntime {
 
 	private onResult(turn: Turn, result: ClaudeMessage): void {
 		turn.resultSeen = true;
-		// Running totals for this process: the server max-merges them under this process's own key (AGEN-164).
-		const usageBody = claudeUsageBody(this.sessionId, result, "cumulative", this.usageRunKey);
-		if (usageBody && this.callbacks.reportUsage) {
-			void this.callbacks.reportUsage(usageBody).catch(() => undefined);
-		}
 		if (this.stopRequested) {
 			// The interrupt of a person's Stop ends the turn: the Stop reports `stopped`, and an idle report here would undo it.
 			this.port?.turnEnded();
 			this.turn = null;
 			void this.observeTurn(turn, "stopped");
 			turn.resolve({ ok: false, code: "stopped", error: STOPPED_BY_PERSON_ERROR });
+			this.reportTurnUsage(result);
 			return;
 		}
 		const apiError = result.terminal_reason === "api_error";
@@ -1052,6 +1048,22 @@ export class ClaudeStreamRuntime {
 							? { ok: false, code: "turn_error", error: TURN_ERRORED_AFTER_STOP }
 							: { ok: false, code: "turn_error", error: TURN_ERROR_MESSAGE };
 		void this.finishTurn(turn, outcome);
+		this.reportTurnUsage(result);
+	}
+
+	/**
+	 * Running totals for this process, sent after the turn's own result handling and never able to disturb it:
+	 * the server max-merges them under this process's key (AGEN-164).
+	 */
+	private reportTurnUsage(result: ClaudeMessage): void {
+		try {
+			const usageBody = claudeUsageBody(this.sessionId, result, "cumulative", this.usageRunKey);
+			if (usageBody && this.callbacks.reportUsage) {
+				void this.callbacks.reportUsage(usageBody).catch(() => undefined);
+			}
+		} catch {
+			// a usage report that fails to build is dropped
+		}
 	}
 
 	/**

@@ -208,6 +208,8 @@ function createHeadlessMetadata(
 export async function streamHeadlessClaude(opts: {
 	sessionId: string;
 	launchRequestId?: string;
+	/** What names this run to the server's receipts: the prompt's control action (or the launch), stable across a retry of the same send. */
+	usageRunKey?: string;
 	cwd: string;
 	model?: string | null;
 	configCapabilities: Record<string, unknown>;
@@ -324,9 +326,9 @@ export async function streamHeadlessClaude(opts: {
 		await callbacks.reportEvents([opts.startEvent]);
 	}
 
-	// One process is one additive run: a retry of the same body carries the same key, so the server's
-	// receipt makes it a no-op (AGEN-164).
-	const usageRunKey = crypto.randomUUID();
+	// One prompt is one additive run, named by its control action (or the launch): a retry of the same send
+	// carries the same key, so the server's receipt makes it a no-op (AGEN-164).
+	const usageRunKey = opts.usageRunKey ?? crypto.randomUUID();
 	let usageResult: unknown = null;
 	const stdoutTask = readTextStream(proc.stdout as ReadableStream<Uint8Array>, async (line) => {
 		if (callbacks?.reportUsage && line.includes('"modelUsage"')) {
@@ -377,10 +379,6 @@ export async function streamHeadlessClaude(opts: {
 			new Date(metadata.completedAt as string).getTime() - new Date(metadata.startedAt).getTime();
 
 		if (callbacks) {
-			if (callbacks.reportUsage && usageResult !== null) {
-				const body = claudeUsageBody(sessionId, usageResult, "additive", usageRunKey);
-				if (body) void callbacks.reportUsage(body).catch(() => undefined);
-			}
 			if (metadata.output.activity.length > emittedActivityCount) {
 				const newActivity = metadata.output.activity.slice(emittedActivityCount);
 				emittedActivityCount = metadata.output.activity.length;
@@ -432,6 +430,15 @@ export async function streamHeadlessClaude(opts: {
 						},
 					]),
 				);
+			}
+			// Last, and never able to disturb the lines above: the usage is an extra, sent without waiting.
+			try {
+				if (callbacks.reportUsage && usageResult !== null) {
+					const body = claudeUsageBody(sessionId, usageResult, "additive", usageRunKey);
+					if (body) void callbacks.reportUsage(body).catch(() => undefined);
+				}
+			} catch {
+				// a usage report that fails to build is dropped
 			}
 		}
 
@@ -494,6 +501,7 @@ export async function launchClaudeHeadlessRequest(
 	return streamHeadlessClaude({
 		sessionId: launch.launchCorrelationId,
 		launchRequestId: launch.id,
+		usageRunKey: `launch-${launch.id}`,
 		cwd: launch.cwd,
 		model: launch.model ?? null,
 		configCapabilities: config.capabilities as unknown as Record<string, unknown>,
@@ -584,6 +592,7 @@ export async function promptClaudeHeadlessSession(
 
 	return streamHeadlessClaude({
 		sessionId: action.sessionId,
+		...(action.actionId ? { usageRunKey: `act-${action.actionId}` } : {}),
 		cwd: action.cwd,
 		model: action.model ?? null,
 		configCapabilities: config.capabilities as unknown as Record<string, unknown>,
