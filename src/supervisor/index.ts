@@ -467,7 +467,11 @@ async function main() {
 				() =>
 					request(`/supervisors/${registration.supervisor.id}/heartbeat`, {
 						method: "POST",
-						body: heartbeatBody(gate.rulesState(), heartbeatOutbox(outbox.summary(), Date.now())),
+						body: heartbeatBody(
+							gate.rulesState(),
+							heartbeatOutbox(outbox.summary(), Date.now()),
+							usageState.offers() ? usageState.rateLimitsSnapshot() : null,
+						),
 					}) as Promise<{ serverFeatures?: string[] } | null>,
 			);
 			serverFeatures.set(beat?.serverFeatures);

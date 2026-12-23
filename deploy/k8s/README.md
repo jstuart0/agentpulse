@@ -1313,6 +1313,21 @@ supervisor sends detail, so an upgraded server with older supervisors behaves as
 - **Rollback.** Rolling the server back below `0022` leaves the table and its ciphertext in place and nothing
   prunes it. Drop it by hand when you are sure: `DROP TABLE fork_tool_calls;`.
 
+## Upgrading to migration 0023 (SQLite and Postgres): token usage and estimated cost (AGEN-164)
+
+Migration `0023_session_usage` adds `session_usage` (one row per session, model and run, with token counters and an
+estimated cost), `session_usage_runs` (receipts for additive reports), the nullable `supervisors.codex_rate_limits` column
+and the index `idx_managed_sessions_provider_thread_id` (`CREATE INDEX IF NOT EXISTS`, so a large Postgres install may
+create it out of band with `CONCURRENTLY` first). Both tables start empty and cascade with their session. The number is
+renumbered if another migration lands first.
+
+- **Upgrade order.** Server first, then supervisors: an older server never advertises `session_usage`, so a newer
+  supervisor posts nothing to it.
+- **Costs are estimates** from published list prices, never a bill. A model with no published price counts tokens only.
+- **Retention.** Receipts are pruned by the retention pass even when event retention is off; usage rows are kept with
+  their session.
+- **Rollback.** Rolling back below `0023` leaves the tables in place; drop them by hand when sure.
+
 ## Moving an existing SQLite install to Drizzle migrate (AGEN-67)
 
 An existing SQLite install boots on the legacy init path by default. `AGENTPULSE_LEGACY_INIT=false` makes it boot

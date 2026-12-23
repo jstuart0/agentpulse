@@ -96,6 +96,7 @@ import {
 	recordHeartbeatExcludeState,
 } from "../services/supervisor-exclude-state.js";
 import { parseOutboxState } from "../services/supervisor-outbox-state.js";
+import { parseRateLimits } from "../services/supervisor-rate-limits.js";
 import {
 	enrollSupervisor,
 	getSupervisor,
@@ -465,7 +466,12 @@ supervisorsAgentRouter.post(
 		const supervisorId = c.req.param("id") ?? "";
 		const body = await readHeartbeatBody(c);
 		await recordHeartbeatExcludeState(supervisorId, body);
-		const supervisor = await heartbeatSupervisor(supervisorId, parseOutboxState(body));
+		const supervisor = await heartbeatSupervisor(
+			supervisorId,
+			parseOutboxState(body),
+			undefined,
+			parseRateLimits(body),
+		);
 		if (!supervisor) return c.json({ error: "Supervisor not found" }, 404);
 		return c.json({ supervisor, serverFeatures: currentServerFeatures() });
 	},

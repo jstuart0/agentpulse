@@ -4,6 +4,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog.js";
 import { HostExcludeNotice } from "../components/HostExcludeNotice.js";
 import { HostOutboxNotice } from "../components/HostOutboxNotice.js";
 import { HostOwnerDialog } from "../components/HostOwnerDialog.js";
+import { HostRateLimits } from "../components/HostRateLimits.js";
 import { HostUpdateNotice } from "../components/HostUpdateNotice.js";
 import { useCopyFeedback } from "../hooks/useCopyFeedback.js";
 import { useHostsClock } from "../hooks/useHostsClock.js";
@@ -467,6 +468,7 @@ export function HostsPage() {
 
 										<HostExcludeNotice supervisor={supervisor} now={now} />
 										<HostOutboxNotice supervisor={supervisor} now={now} />
+										<HostRateLimits supervisor={supervisor} now={now} />
 										<HostUpdateNotice
 											supervisor={supervisor}
 											server={serverUpdate}

@@ -79,9 +79,10 @@ describe("src/supervisor/index.ts heartbeat", () => {
 
 	test("posts the gate's rules state through heartbeatBody, and nothing else rides along", () => {
 		expect(call).toContain('method: "POST"');
-		expect(call).toContain(
-			"heartbeatBody(gate.rulesState(), heartbeatOutbox(outbox.summary(), Date.now()))",
-		);
+		expect(call).toContain("heartbeatBody(");
+		expect(call).toContain("gate.rulesState()");
+		expect(call).toContain("heartbeatOutbox(outbox.summary(), Date.now())");
+		expect(call).toContain("usageState.offers() ? usageState.rateLimitsSnapshot() : null");
 		expect(call).not.toContain("JSON.stringify(");
 		expect(call).not.toContain("cwd");
 		expect(call).not.toContain("trustedRoots");
@@ -186,5 +187,42 @@ describe("src/supervisor/index.ts keeps the host alive and offline-aware (AGEN-8
 
 	test("a credential rejection can only end the supervisor when the server is https or local", () => {
 		expect(code).toContain("canConfirm: credentialRejectionMayConfirm(config.serverUrl)");
+	});
+});
+
+describe("the Codex windows on the heartbeat (AGEN-164, phase 4)", () => {
+	const WIDEST = {
+		observedAt: "2026-12-23T12:00:00.000Z",
+		windows: [
+			{ windowMinutes: 50_400, usedPercent: 100, resetsAt: "2026-12-30T12:00:00.000Z" },
+			{ windowMinutes: 10_080, usedPercent: 99.9, resetsAt: "2026-12-30T12:00:00.000Z" },
+		],
+	};
+
+	test("they ride with the exclude state and are left off when there are none", () => {
+		const body = JSON.parse(heartbeatBody("none", undefined, WIDEST) as string);
+		expect(body).toEqual({ excludeRulesState: "none", codexRateLimits: WIDEST });
+		expect(heartbeatBody("none", undefined, null)).toBeUndefined();
+	});
+
+	test("the widest windows are within 320 bytes, and the whole worst-case body within 1024", () => {
+		expect(Buffer.byteLength(JSON.stringify(WIDEST))).toBeLessThanOrEqual(320);
+		const worst = heartbeatBody(
+			"invalid",
+			{
+				pending: 10_000_000,
+				oldestPendingAt: "2026-11-01T12:00:00.000Z",
+				lastFlushAt: "2026-11-01T12:00:00.000Z",
+				lastFlushDelivered: 10_000_000,
+				lastFlushLost: 10_000_000,
+			},
+			WIDEST,
+		) as string;
+		expect(Buffer.byteLength(worst)).toBeLessThanOrEqual(1024);
+	});
+
+	test("a set of windows over 320 bytes is dropped, never sent", () => {
+		const fat = { ...WIDEST, windows: [...WIDEST.windows, ...WIDEST.windows, ...WIDEST.windows] };
+		expect(heartbeatBody("none", undefined, fat)).toBeUndefined();
 	});
 });

@@ -1,4 +1,30 @@
 import { randomUUID } from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
+import {
+	CODEX_SYNC_TIMEOUT_MS,
+	type CodexApprovalLive,
+	type CodexApprovalReportRequest,
+	type CodexApprovalReportResponse,
+	type CodexApprovalResolved,
+	type ParsedApprovalSyncResponse,
+	parseApprovalReportResponse,
+	parseApprovalSyncResponse,
+} from "../../shared/codex-approvals.js";
+import {
+	type LoadExcludeRulesResult,
+	MAX_CWD_LENGTH,
+	evaluateExclusion,
+} from "../../shared/exclude-rules.js";
+import type { ForkToolCallsReportBody } from "../../shared/fork-tool-calls.js";
+import {
+	DELIVERY_ID_HEADER,
+	REPLAY_HEADER,
+	SUPERVISOR_EXCLUDE_STATE_STAMP_RELATIVE_PATH,
+} from "../../shared/hook-headers.js";
+import { clampEventContent } from "../../shared/managed-report-limits.js";
+import { writePrivateFileAtomicNoFollow } from "../../shared/private-file.js";
+import type { AppliedForkOptions } from "../../shared/session-resume.js";
 /**
  * The one place a supervisor report about a session leaves the machine.
  *
@@ -47,32 +73,7 @@ import { randomUUID } from "node:crypto";
  * The supervisor does not see AGENTPULSE_SKIP of the agent it launched; the path
  * rules are what cover it.
  */
-import { existsSync, realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
-import {
-	CODEX_SYNC_TIMEOUT_MS,
-	type CodexApprovalLive,
-	type CodexApprovalReportRequest,
-	type CodexApprovalReportResponse,
-	type CodexApprovalResolved,
-	type ParsedApprovalSyncResponse,
-	parseApprovalReportResponse,
-	parseApprovalSyncResponse,
-} from "../../shared/codex-approvals.js";
-import {
-	type LoadExcludeRulesResult,
-	MAX_CWD_LENGTH,
-	evaluateExclusion,
-} from "../../shared/exclude-rules.js";
-import type { ForkToolCallsReportBody } from "../../shared/fork-tool-calls.js";
-import {
-	DELIVERY_ID_HEADER,
-	REPLAY_HEADER,
-	SUPERVISOR_EXCLUDE_STATE_STAMP_RELATIVE_PATH,
-} from "../../shared/hook-headers.js";
-import { clampEventContent } from "../../shared/managed-report-limits.js";
-import { writePrivateFileAtomicNoFollow } from "../../shared/private-file.js";
-import type { AppliedForkOptions } from "../../shared/session-resume.js";
+import type { SupervisorRateLimits } from "../../shared/types.js";
 import type {
 	ManagedSession,
 	ManagedSessionEventInput,
@@ -392,12 +393,22 @@ export function heartbeatOutbox(summary: OutboxSummary, nowMs: number): OutboxSu
 export function heartbeatBody(
 	state: "none" | "ok" | "invalid",
 	outbox?: OutboxSummary,
+	rateLimits?: SupervisorRateLimits | null,
 ): string | undefined {
-	if (state !== "invalid" && !outbox) return undefined;
+	const limits = rateLimits ? boundedRateLimits(rateLimits) : null;
+	if (state !== "invalid" && !outbox && !limits) return undefined;
 	return JSON.stringify({
 		excludeRulesState: state === "invalid" ? "invalid" : "none",
 		...(outbox ? { outbox } : {}),
+		...(limits ? { codexRateLimits: limits } : {}),
 	});
+}
+
+/** The most bytes the Codex windows may take on the heartbeat (AGEN-164); over it they are left off. */
+export const HEARTBEAT_RATE_LIMITS_MAX_BYTES = 320;
+
+function boundedRateLimits(limits: SupervisorRateLimits): SupervisorRateLimits | null {
+	return JSON.stringify(limits).length <= HEARTBEAT_RATE_LIMITS_MAX_BYTES ? limits : null;
 }
 
 export function launchRefusalBody() {
