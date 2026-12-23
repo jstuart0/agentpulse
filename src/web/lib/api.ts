@@ -61,6 +61,13 @@ export type { Inbox, InboxFilter, InboxSeverity, InboxWorkItem };
 export type AiProviderKind = ProviderKind;
 export type AiWatcherPolicy = WatcherPolicy;
 export type { AskMessageRole, DecisionKind, HitlReplyKind } from "../../shared/types.js";
+import type {
+	AnalysisCandidateSession,
+	AnalysisConsentState,
+	AnalysisPreview,
+	AnalysisRunListEntry,
+	AnalysisRunResponse,
+} from "../../shared/analysis-report.js";
 import type { ForkToolCallDto, ForkToolCallIndexList } from "../../shared/fork-tool-calls.js";
 import type { ForkOptionsRequest } from "../../shared/session-resume.js";
 import type { UpdateStatusWire } from "../../shared/update-status.js";
@@ -1083,6 +1090,35 @@ export const api = {
 			throw err;
 		}
 	},
+
+	// --- Analysis reports (AGEN-165) ---
+	getAnalysisConsent: (sessionId: string) =>
+		request<AnalysisConsentState>(`/sessions/${encodeURIComponent(sessionId)}/analysis-consent`),
+	setAnalysisConsent: (sessionId: string, consented: boolean) =>
+		request<AnalysisConsentState>(`/sessions/${encodeURIComponent(sessionId)}/analysis-consent`, {
+			method: "PUT",
+			body: JSON.stringify({ consented }),
+		}),
+	getAnalysisCandidates: () =>
+		request<{ sessions: AnalysisCandidateSession[] }>("/ai/analysis/sessions"),
+	previewAnalysis: (body: { sessionIds: string[]; from: string; to: string }) =>
+		request<AnalysisPreview>("/ai/analysis/preview", {
+			method: "POST",
+			body: JSON.stringify(body),
+		}),
+	createAnalysisRun: (body: { sessionIds: string[]; from: string; to: string }) =>
+		request<{ id: string; status: "queued" }>("/ai/analysis/runs", {
+			method: "POST",
+			body: JSON.stringify(body),
+		}),
+	listAnalysisRuns: () => request<{ runs: AnalysisRunListEntry[] }>("/ai/analysis/runs"),
+	getAnalysisRun: (runId: string) =>
+		request<AnalysisRunResponse>(`/ai/analysis/runs/${encodeURIComponent(runId)}`),
+	cancelAnalysisRun: (runId: string) =>
+		request<AnalysisRunResponse>(`/ai/analysis/runs/${encodeURIComponent(runId)}/cancel`, {
+			method: "POST",
+			body: "{}",
+		}),
 
 	// --- Vector search ---
 	getVectorSearchStatus: () =>
