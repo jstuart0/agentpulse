@@ -617,20 +617,25 @@ async function onConsentWithdrawn(
 		leaseToken: string | null;
 		purgedAt: string | null;
 	}>) {
+		// The status above was read a moment ago. On Postgres a success write can commit in between, so a
+		// guarded end that matches nothing means the run moved on: purge it if it is finished now (purging is a
+		// no-op for a run that isn't terminal).
 		if (run.status === "queued") {
-			await endRun(tx, run.id, {
+			const ended = await endRun(tx, run.id, {
 				status: "cancelled",
 				code: "consent_withdrawn",
 				guard: { from: "queued" },
 				now,
 			});
+			if (!ended) await purgeRunInTx(tx, run.id, "consent_withdrawn", now);
 		} else if (run.status === "running" && run.leaseToken !== null) {
-			await endRun(tx, run.id, {
+			const ended = await endRun(tx, run.id, {
 				status: "failed",
 				code: "consent_withdrawn",
 				guard: { from: "running", leaseToken: run.leaseToken },
 				now,
 			});
+			if (!ended) await purgeRunInTx(tx, run.id, "consent_withdrawn", now);
 		} else if (run.purgedAt === null) {
 			await purgeRunInTx(tx, run.id, "consent_withdrawn", now);
 		}

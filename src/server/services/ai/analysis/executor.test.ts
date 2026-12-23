@@ -141,7 +141,15 @@ describe("a run", () => {
 			release = resolve;
 		});
 		const jobs: Promise<unknown>[] = [];
-		for (let i = 0; i < 300; i++) jobs.push(runInOwnTurn(() => held).catch(() => undefined));
+		const fill = () => {
+			for (let i = 0; i < 300; i++) jobs.push(runInOwnTurn(() => held).catch(() => undefined));
+		};
+		fill();
+		// The first job starts on a later turn and frees one place in the queue: let it start, then fill the
+		// place again, so the queue is full for the whole run whichever dialect's awaits take macrotasks.
+		await new Promise((resolve) => setImmediate(resolve));
+		await new Promise((resolve) => setImmediate(resolve));
+		fill();
 		await A.drain();
 		release();
 		await Promise.all(jobs);
