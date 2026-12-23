@@ -7,6 +7,7 @@ import { useSignOut } from "../hooks/useSignOut.js";
 import { useUpdateSync } from "../hooks/useUpdateSync.js";
 import { isAiDisabledError } from "../lib/api-errors.js";
 import { type InboxWorkItem, type LabsFlag, api } from "../lib/api.js";
+import { isAnyDialogOpen } from "../lib/dialog-open.js";
 import { formatProviderLabel } from "../lib/formatProviderLabel.js";
 import { readInboxViewed, writeInboxViewed } from "../lib/inbox-viewed.js";
 import { drawerItems } from "../lib/nav-items.js";
@@ -102,9 +103,11 @@ export function Layout() {
 
 	// Global search shortcut: `/` or `⌘K` navigates to /search (U-M3).
 	// Guard: skip when focus is inside any text-entry element so typing
-	// normal characters isn't hijacked.
+	// normal characters isn't hijacked, and while a modal dialog is open (a button
+	// inside it would otherwise navigate the page away behind it).
 	useEffect(() => {
 		function onKeyDown(e: KeyboardEvent) {
+			if (isAnyDialogOpen()) return;
 			const tag = (e.target as HTMLElement).tagName;
 			const isTyping =
 				tag === "INPUT" ||

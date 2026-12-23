@@ -3,6 +3,7 @@ import type { Project } from "../../shared/types.js";
 import { useDialogFocusTrap } from "../hooks/useDialogFocusTrap.js";
 import { describeApiError } from "../lib/api-errors.js";
 import { api } from "../lib/api.js";
+import { registerOpenDialog } from "../lib/dialog-open.js";
 
 interface CleanupWorkareaModalProps {
 	project: Project;
@@ -60,6 +61,8 @@ export function CleanupWorkareaModal({ project, onClose, onCleanedUp }: CleanupW
 	}, []);
 
 	useDialogFocusTrap(dialogRef, submitting ? undefined : onClose);
+
+	useEffect(() => registerOpenDialog(), []);
 
 	const canConfirm = !submitting && confirmText.trim().toLowerCase() === CONFIRM_PHRASE;
 

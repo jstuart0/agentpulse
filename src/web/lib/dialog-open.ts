@@ -25,6 +25,11 @@ export function registerOpenDialog(): () => void {
 	};
 }
 
+/** Is a modal open right now? For handlers outside React (a document-level shortcut). */
+export function isAnyDialogOpen(): boolean {
+	return open > 0;
+}
+
 function subscribe(listener: () => void): () => void {
 	listeners.add(listener);
 	return () => listeners.delete(listener);

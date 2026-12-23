@@ -1,7 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { act } from "react";
 import { installDomStubs, removeDomStubs, renderHook } from "../test-utils/render-hook.js";
-import { registerOpenDialog, useAnyDialogOpen, useToastPosition } from "./dialog-open.js";
+import {
+	isAnyDialogOpen,
+	registerOpenDialog,
+	useAnyDialogOpen,
+	useToastPosition,
+} from "./dialog-open.js";
 
 beforeAll(() => installDomStubs());
 afterAll(() => removeDomStubs());
@@ -28,6 +33,19 @@ describe("open dialogs are counted", () => {
 		});
 		expect(h.current.value).toBe(false);
 		await h.unmount();
+	});
+});
+
+describe("isAnyDialogOpen", () => {
+	test("follows the same count, outside React", () => {
+		expect(isAnyDialogOpen()).toBe(false);
+		const close = registerOpenDialog();
+		const closeAgain = registerOpenDialog();
+		expect(isAnyDialogOpen()).toBe(true);
+		close();
+		expect(isAnyDialogOpen()).toBe(true);
+		closeAgain();
+		expect(isAnyDialogOpen()).toBe(false);
 	});
 });
 

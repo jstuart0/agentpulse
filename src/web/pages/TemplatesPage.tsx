@@ -10,7 +10,6 @@ import type {
 	SessionTemplate,
 	SessionTemplateInput,
 	SupervisorRecord,
-	TemplateHostCompatibility,
 	TemplatePreview,
 } from "../../shared/types.js";
 import {
@@ -24,6 +23,7 @@ import {
 	defaultLaunchModeForAgent,
 	envToLines,
 	getLaunchModeOptions,
+	joinHostCompatibility,
 	parseEnvLines,
 	parseTags,
 	tagsToString,
@@ -379,28 +379,7 @@ export function TemplatesPage() {
 		supervisors.find((supervisor) => supervisor.id === targetSupervisorId) ??
 		connectedSupervisor ??
 		null;
-	const hostCompatibilityMap = new Map(
-		(preview?.hostCompatibility ?? []).map((compatibility) => [
-			compatibility.supervisorId,
-			compatibility,
-		]),
-	);
-	const compatibleHosts = supervisors.map((supervisor) => ({
-		supervisor,
-		compatibility:
-			hostCompatibilityMap.get(supervisor.id) ??
-			({
-				supervisorId: supervisor.id,
-				hostName: supervisor.hostName,
-				status: supervisor.status,
-				platform: supervisor.platform,
-				arch: supervisor.arch,
-				ok: false,
-				errors: ["Preview unavailable for this host."],
-				warnings: [],
-				executablePath: null,
-			} satisfies TemplateHostCompatibility),
-	}));
+	const compatibleHosts = joinHostCompatibility(supervisors, preview);
 	const firstCapableHost =
 		supervisors.find((supervisor) => supervisor.id === preview?.firstCapableHostId) ?? null;
 	const effectiveLaunchSpec = preview
