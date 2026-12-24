@@ -10,7 +10,6 @@ import {
 } from "../../shared/analysis-report.js";
 import { WORKLOG_DAY_STATES, WORKLOG_REFUSAL_CODES } from "../../shared/analysis-worklog.js";
 import {
-	CONSENT,
 	EXCLUSION_LABEL,
 	PAGE,
 	PURGE_REASON_LABEL,
@@ -78,13 +77,7 @@ describe("consent and reads copy", () => {
 		expect(keys(PURGE_REASON_SHORT)).toEqual(sorted(ANALYSIS_PURGE_REASONS));
 	});
 
-	test("the consent help says what is sent and who in a team can read it", () => {
-		expect(CONSENT.help).toContain(
-			"A report reads its recorded prompts, messages and tool activity and sends excerpts of them to the model provider set up for this AgentPulse.",
-		);
-		expect(CONSENT.help).toContain(
-			"In team mode, an admin can read every report that includes this session.",
-		);
+	test("the admin note says reports from other people are readable by an admin", () => {
 		expect(PAGE.adminNote).toBe(
 			"Admins can read every report, including ones other people started.",
 		);
@@ -100,16 +93,5 @@ describe("consent and reads copy", () => {
 		expect(PAGE.coverageUsed(1, 1)).toBe("1 key event, 1 action read");
 		expect(PAGE.coverageUsed(2, 0)).toBe("2 key events, 0 actions read");
 		expect(PAGE.coverageTruncated).toMatch(/had more than a report reads/);
-	});
-});
-
-describe("consent confirmation copy", () => {
-	test("names the session and the count, and says it can't be undone", () => {
-		expect(CONSENT.confirmTitle("slim-frog")).toBe("Remove slim-frog from analysis reports?");
-		expect(CONSENT.confirmBody(2)).toBe(
-			"This deletes 2 finished reports that include it. Turning it back on won't restore them.",
-		);
-		expect(CONSENT.confirmBody(1)).toContain("1 finished report that includes it");
-		expect(CONSENT.confirmBody(2)).toContain("that include it");
 	});
 });

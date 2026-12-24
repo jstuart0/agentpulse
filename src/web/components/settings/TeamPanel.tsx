@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import type { SupervisorRecord } from "../../../shared/types.js";
 import { useOwnershipUi } from "../../hooks/useOwnershipUi.js";
+import { useCapabilities } from "../../hooks/useServerFeatures.js";
 import { describeApiError } from "../../lib/api-errors.js";
 import { type AdminUserRow, type ApiKeyRow, type InstanceCounts, api } from "../../lib/api.js";
 import { addToIdSet, browserStorage, readIdSet, userScopedKey } from "../../lib/id-set-storage.js";
@@ -114,8 +115,10 @@ function SoloRow({ onOpen }: { onOpen: () => void }) {
 	const disableAuth = useUserStore((s) => s.disableAuth);
 	const modeLockedByEnv = useUserStore((s) => s.modeLockedByEnv);
 	const reasonId = useId();
+	const insecureCookies = useCapabilities()?.auth?.insecureCookies === true;
 	const state = soloRowState({
 		disableAuth,
+		insecureCookies,
 		modeLockedByEnv,
 		viewer: user ? { role: user.role, source: user.source } : null,
 	});

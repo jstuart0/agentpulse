@@ -10,6 +10,7 @@ import { AGENT_METADATA } from "../../shared/constants.js";
 import { LabsBadge } from "../components/LabsBadge.js";
 import { ReportBody } from "../components/analysis/ReportBody.js";
 import { type AnalysisTabId, AnalysisTabs, TAB_IDS } from "../components/analysis/analysis-tabs.js";
+import { analysisApi } from "../lib/analysis-api.js";
 import {
 	PAGE,
 	PURGE_REASON_LABEL,
@@ -20,7 +21,7 @@ import {
 	WORKLOG,
 } from "../lib/analysis-copy.js";
 import { plainErrorMessage } from "../lib/api-errors.js";
-import { ApiError, api } from "../lib/api.js";
+import { ApiError } from "../lib/api.js";
 import { formatTimeAgo } from "../lib/utils.js";
 import { WorklogTab } from "./WorklogTab.js";
 import {
@@ -74,7 +75,7 @@ export function AnalysisPage() {
 
 	const loadRuns = useCallback(async () => {
 		try {
-			const res = await api.listAnalysisRuns();
+			const res = await analysisApi.listAnalysisRuns();
 			if (alive.current) {
 				setRuns(res.runs);
 				setLoadError(null);
@@ -86,7 +87,7 @@ export function AnalysisPage() {
 
 	const loadDetail = useCallback(async (id: string) => {
 		try {
-			const res = await api.getAnalysisRun(id);
+			const res = await analysisApi.getAnalysisRun(id);
 			if (alive.current) setDetail(res);
 		} catch (err) {
 			if (alive.current) setLoadError(refusalText(err));
@@ -94,7 +95,7 @@ export function AnalysisPage() {
 	}, []);
 
 	const loadCandidates = useCallback(() => {
-		api
+		analysisApi
 			.getAnalysisCandidates()
 			.then((res) => alive.current && setCandidates(res.sessions))
 			.catch((err) => alive.current && setLoadError(refusalText(err)));
@@ -158,7 +159,7 @@ export function AnalysisPage() {
 		setError(null);
 		try {
 			const r = rangeFor(preset, new Date());
-			setPreview(await api.previewAnalysis({ sessionIds: picked, ...r }));
+			setPreview(await analysisApi.previewAnalysis({ sessionIds: picked, ...r }));
 		} catch (err) {
 			setError(refusalText(err));
 		} finally {
@@ -171,7 +172,7 @@ export function AnalysisPage() {
 		setBusy(true);
 		setError(null);
 		try {
-			const made = await api.createAnalysisRun({
+			const made = await analysisApi.createAnalysisRun({
 				sessionIds: picked,
 				from: preview.from,
 				to: preview.to,
@@ -190,7 +191,7 @@ export function AnalysisPage() {
 	async function cancel(id: string) {
 		setCancelError(null);
 		try {
-			await api.cancelAnalysisRun(id);
+			await analysisApi.cancelAnalysisRun(id);
 			await loadRuns();
 			await loadDetail(id);
 		} catch (err) {

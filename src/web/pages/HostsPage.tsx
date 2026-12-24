@@ -4,6 +4,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog.js";
 import { HostExcludeNotice } from "../components/HostExcludeNotice.js";
 import { HostOutboxNotice } from "../components/HostOutboxNotice.js";
 import { HostOwnerDialog } from "../components/HostOwnerDialog.js";
+import { HostRateLimits } from "../components/HostRateLimits.js";
 import { HostUpdateNotice } from "../components/HostUpdateNotice.js";
 import { useCopyFeedback } from "../hooks/useCopyFeedback.js";
 import { useHostsClock } from "../hooks/useHostsClock.js";
@@ -13,6 +14,7 @@ import { useSecretLifetime } from "../hooks/useSecretLifetime.js";
 import { useSupervisorList } from "../hooks/useSupervisorList.js";
 import { describeApiError } from "../lib/api-errors.js";
 import { ApiError, api } from "../lib/api.js";
+import { codexObserverLabel } from "../lib/codex-observer-label.js";
 import { SECRET_LIFETIME_NOTE } from "../lib/one-time-secret.js";
 import { ownerLabel } from "../lib/owner-label.js";
 import { assignablePeople, withCurrentOwner } from "../lib/people.js";
@@ -467,6 +469,7 @@ export function HostsPage() {
 
 										<HostExcludeNotice supervisor={supervisor} now={now} />
 										<HostOutboxNotice supervisor={supervisor} now={now} />
+										<HostRateLimits supervisor={supervisor} now={now} />
 										<HostUpdateNotice
 											supervisor={supervisor}
 											server={serverUpdate}
@@ -513,6 +516,11 @@ export function HostsPage() {
 												<div className="mt-1 text-foreground">
 													{supervisor.capabilities.features.join(", ") || "None"}
 												</div>
+												{codexObserverLabel(supervisor.capabilities.features) ? (
+													<div className="mt-1 text-xs text-muted-foreground">
+														{codexObserverLabel(supervisor.capabilities.features)}
+													</div>
+												) : null}
 											</div>
 											<div>
 												<div className="text-muted-foreground">Executables</div>

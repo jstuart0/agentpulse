@@ -232,6 +232,7 @@ describeSqliteOnly("initializeDatabase boot routing — SQLite", () => {
 				"ai_session_summaries",
 				"managed_delivery_receipts",
 				"fork_tool_calls",
+				"transcript_cursors",
 				"analysis_consents",
 				"ai_analysis_quota",
 				"ai_analysis_runs",
@@ -270,6 +271,9 @@ describeSqliteOnly("initializeDatabase boot routing — SQLite", () => {
 					`expected column "${col}" on auth_sessions after fresh Drizzle migrate`,
 				).toContain(col);
 			}
+			expect(authSessionCols, "auth_sessions.cookie_secure after fresh Drizzle migrate").toContain(
+				"cookie_secure",
+			);
 
 			// AGEN-9: api_keys.scopes column must be present after fresh Drizzle migrate.
 			const apiKeyCols = getColumnNames(freshDb, "api_keys");
@@ -389,6 +393,8 @@ describeSqliteOnly("initializeDatabase boot routing — SQLite", () => {
 				created_at TEXT NOT NULL DEFAULT (datetime('now')),
 				last_seen_at TEXT NOT NULL DEFAULT (datetime('now'))
 			);
+			INSERT INTO auth_sessions (token_hash, user_id, expires_at)
+			VALUES ('pre-0023-row', 'u1', '2999-01-01T00:00:00.000Z');
 		`);
 
 		// Confirm the SSO columns are absent before the legacy init runs.
@@ -411,6 +417,13 @@ describeSqliteOnly("initializeDatabase boot routing — SQLite", () => {
 				`expected column "${col}" on auth_sessions after legacy init (Phase 1 ALTER migrations)`,
 			).toContain(col);
 		}
+
+		// cookie_secure (migration 0023) is added with a default of 0, so a pre-existing row reads as not Secure.
+		expect(colsAfter).toContain("cookie_secure");
+		const seeded = db
+			.query("SELECT cookie_secure FROM auth_sessions WHERE token_hash = 'pre-0023-row'")
+			.get() as { cookie_secure: number };
+		expect(seeded.cookie_secure).toBe(0);
 
 		// The base columns must still be present.
 		for (const col of [
@@ -808,7 +821,7 @@ describeSqliteOnly("initializeDatabase boot routing — SQLite", () => {
 import { describePostgresOnly, isPostgresTest } from "../test-utils/backend.js";
 
 describePostgresOnly("initializeDatabase boot routing — Postgres", () => {
-	test("TC-1.3 fresh Postgres install creates every table (pairing_codes, ai_session_summaries and ai_watcher_reports among them) + 15 cascade FKs", async () => {
+	test("TC-1.3 fresh Postgres install creates every table (pairing_codes, ai_session_summaries and ai_watcher_reports among them) + 19 cascade FKs", async () => {
 		// Requires DATABASE_URL to point at an empty test database.
 		// Run with: AGENTPULSE_TEST_BACKEND=postgres DATABASE_URL=postgres://... bun test
 		const { default: postgres } = await import("postgres");
@@ -851,6 +864,7 @@ describePostgresOnly("initializeDatabase boot routing — Postgres", () => {
 				"ai_session_summaries",
 				"managed_delivery_receipts",
 				"fork_tool_calls",
+				"transcript_cursors",
 				"analysis_consents",
 				"ai_analysis_quota",
 				"ai_analysis_runs",
@@ -896,6 +910,7 @@ describePostgresOnly("initializeDatabase boot routing — Postgres", () => {
 					`expected column "${col}" on auth_sessions in Postgres after Drizzle migrate`,
 				).toContain(col);
 			}
+			expect(pgAuthColNames, "auth_sessions.cookie_secure in Postgres").toContain("cookie_secure");
 
 			const cascadeFks = (await sql`
 				SELECT tc.table_name, rc.delete_rule
@@ -911,7 +926,7 @@ describePostgresOnly("initializeDatabase boot routing — Postgres", () => {
 				  AND rc.delete_rule = 'CASCADE'
 			`) as Array<{ table_name: string; delete_rule: string }>;
 
-			expect(cascadeFks.length, "expected 15 cascade FKs on sessions(session_id)").toBe(15);
+			expect(cascadeFks.length, "expected 19 cascade FKs on sessions(session_id)").toBe(19);
 			expect(
 				cascadeFks.map((r) => r.table_name),
 				"the summaries table is one of the cascade children",
@@ -932,6 +947,10 @@ describePostgresOnly("initializeDatabase boot routing — Postgres", () => {
 				cascadeFks.map((r) => r.table_name),
 				"and a fork's stored tool detail",
 			).toContain("fork_tool_calls");
+			expect(
+				cascadeFks.map((r) => r.table_name),
+				"and where the transcript sync stands in a session's file",
+			).toContain("transcript_cursors");
 			expect(
 				cascadeFks.map((r) => r.table_name),
 				"the reports table is one of the cascade children",

@@ -14,6 +14,8 @@ interface ChoiceGroupProps<T extends string> {
 	onChange: (value: T) => void;
 	/** Visually hide the legend when the surrounding layout already names the group. */
 	legendHidden?: boolean;
+	/** Every option is disabled (a locked form). */
+	disabled?: boolean;
 }
 
 /**
@@ -28,6 +30,7 @@ export function ChoiceGroup<T extends string>({
 	options,
 	onChange,
 	legendHidden = false,
+	disabled = false,
 }: ChoiceGroupProps<T>) {
 	const name = useId();
 	return (
@@ -53,6 +56,7 @@ export function ChoiceGroup<T extends string>({
 								name={name}
 								value={option.value}
 								checked={selected}
+								disabled={disabled}
 								onChange={() => onChange(option.value)}
 								className="sr-only"
 							/>

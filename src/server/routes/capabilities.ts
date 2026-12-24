@@ -9,6 +9,7 @@ import {
 	resolveEffectiveRole,
 	scopesIncludeManage,
 } from "../auth/route-scope-policy.js";
+import { insecureCookiesInEffect } from "../auth/session-cookie.js";
 import { config } from "../config.js";
 import { isAiActive, isAiBuildEnabled, isVectorSearchActive } from "../services/ai/feature.js";
 import { getDefaultProvider } from "../services/ai/providers-service.js";
@@ -112,6 +113,12 @@ export const CAPABILITY_FEATURES: readonly CapabilityFeature[] = [
 		// GET /sessions/:id/timeline?beforeId=&compact=, and the same compact form on the event context
 		name: "timelineKeyset",
 		proof: { kind: "route", method: "GET", path: "/sessions/:sessionId/timeline" },
+		value: true,
+	},
+	{
+		// GET /sessions/:id/usage, GET /sessions/usage and the `usage` field on session rows (AGEN-164)
+		name: "sessionUsage",
+		proof: { kind: "route", method: "GET", path: "/sessions/:sessionId/usage" },
 		value: true,
 	},
 	{
@@ -272,6 +279,7 @@ capabilitiesRouter.get("/capabilities", async (c) => {
 		auth: {
 			required: !config.disableAuth,
 			scopes: [SCOPE_INGEST, SCOPE_MANAGE, SCOPE_OBSERVE, SCOPE_RESPOND],
+			insecureCookies: insecureCookiesInEffect(),
 		},
 		caller: authUser
 			? {

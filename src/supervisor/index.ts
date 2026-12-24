@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { codexHomeIgnored } from "../shared/codex-home.js";
 import { DELIVERY_ID_HEADER, REPLAY_HEADER } from "../shared/hook-headers.js";
 import type { ControlAction, LaunchRequest, ManagedSession } from "../shared/types.js";
 import {
@@ -41,7 +42,8 @@ import { createClaimLoops } from "./services/claim-loops.js";
 import { createClaudeForkRecord } from "./services/claude-fork-record.js";
 import { createClaudeTakeover } from "./services/claude-takeover.js";
 import { executeCleanupWorkArea } from "./services/cleanup-workarea.js";
-import { isCodexObserverEnabled, startCodexObserver } from "./services/codex-observer.js";
+import { structuralNativeHooksWarning } from "./services/codex-observer-mode.js";
+import { observerOptionsFromEnv, startCodexObserver } from "./services/codex-observer.js";
 import {
 	createRulesWatch,
 	resolveAccountHome,
@@ -82,6 +84,7 @@ import {
 } from "./services/session-resume.js";
 import { assertTrustedRootsExcludeAgentpulseDir } from "./services/spawn-cwd.js";
 import { createUpdateDrain } from "./services/update-drain.js";
+import { createUsageState } from "./services/usage-state.js";
 
 const REQUEST_TIMEOUT_MS = 15_000;
 /** How often the exclude rules are re-read for a changed symlink, the stamp is refreshed and sessions a new rule covers are closed. */
@@ -238,10 +241,26 @@ async function main() {
 	const threadRecord = createManagedThreadRecord({
 		path: join(home, ".agentpulse", "managed-threads.json"),
 	});
-	if (isCodexObserverEnabled(process.env)) {
+	// What the server takes for usage and the newest Codex rate-limit windows (AGEN-164); the observer starts
+	// before registration answers, so the feature list is bound later and nothing is posted until then.
+	const usageState = createUsageState();
+	const observer = observerOptionsFromEnv(process.env, home);
+	if (observer.badValue !== undefined) {
+		console.warn(
+			`[codex-observer] AGENTPULSE_CODEX_OBSERVER="${observer.badValue}" is not recognised; the observer is off. Use full, structural or off.`,
+		);
+	}
+	if (codexHomeIgnored(process.env)) {
+		console.warn("[codex-observer] CODEX_HOME is not an absolute path; using ~/.codex");
+	}
+	const nativeWarning = structuralNativeHooksWarning(observer, process.env);
+	if (nativeWarning) console.warn(nativeWarning);
+	if (observer.mode !== "off") {
 		void startCodexObserver({
+			usageState,
 			serverUrl: config.serverUrl,
 			apiKey: config.apiKey ?? null,
+			observer,
 			rules,
 			hostName: config.hostName,
 			isHeld: (id) => isObserverHeld(resumingSessions, hasManagedCodexRuntime, id),
@@ -249,7 +268,7 @@ async function main() {
 			console.error("[codex-observer] failed to start:", error);
 		});
 	} else {
-		console.log("[codex-observer] disabled via AGENTPULSE_CODEX_OBSERVER=off");
+		console.log("[codex-observer] disabled via AGENTPULSE_CODEX_OBSERVER");
 	}
 
 	// One tripwire serves every place a rejected credential can show up (the heartbeat, the report gate, the
@@ -281,6 +300,7 @@ async function main() {
 		version: config.version,
 		rules,
 		outbox,
+		usage: usageState,
 		isBridgeActive: (sessionId) => bridgeSpool.isBridgeActive(sessionId),
 		credentialTripwire,
 		onCredentialRejected: disposeRuntimesAndExit,
@@ -295,6 +315,7 @@ async function main() {
 	const approvalsWiring = wireCodexApprovals({ gate, serverFeatures: registration.serverFeatures });
 	// The same list for the Claude turn guard's renewals, kept current by every heartbeat.
 	const serverFeatures = createServerFeatures(registration.serverFeatures);
+	usageState.bindServerFeatures(serverFeatures);
 	// A launch's or prompt's last status, kept and retried until the server answers.
 	const finalReport = createFinalReporter();
 
@@ -461,7 +482,11 @@ async function main() {
 				() =>
 					request(`/supervisors/${registration.supervisor.id}/heartbeat`, {
 						method: "POST",
-						body: heartbeatBody(gate.rulesState(), heartbeatOutbox(outbox.summary(), Date.now())),
+						body: heartbeatBody(
+							gate.rulesState(),
+							heartbeatOutbox(outbox.summary(), Date.now()),
+							usageState.offers() ? usageState.rateLimitsSnapshot() : null,
+						),
 					}) as Promise<{ serverFeatures?: string[] } | null>,
 			);
 			serverFeatures.set(beat?.serverFeatures);

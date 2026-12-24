@@ -1188,3 +1188,8 @@ export const __testing = {
 };
 
 export { FAIL_CLOSED_MARKER_PATTERN };
+
+/** The ingest name rule for ids a sender names (a model, a run key): the grammar, and redaction leaves it unchanged. */
+export function isCleanIngestName(value: string): boolean {
+	return isCleanName(value);
+}

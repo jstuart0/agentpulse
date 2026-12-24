@@ -1,3 +1,4 @@
+import type { UsageRouteBody } from "../../shared/agent-usage.js";
 import { launchEnvErrors } from "../../shared/launch-env-policy.js";
 import { LaunchPrivilegeError, requireLaunchPrivileges } from "../../shared/launch-privileges.js";
 import type {
@@ -34,6 +35,8 @@ export type LaunchCallbacks = {
 		outcome?: "sent" | "queued" | "excluded" | "blocked";
 	}>;
 	reportEvents: (events: ManagedSessionEventInput[]) => Promise<ReportOutcome>;
+	/** Token usage for the session (AGEN-164). Optional and never awaited by a turn; the gate swallows every failure. */
+	reportUsage?: (body: UsageRouteBody) => Promise<void>;
 	/**
 	 * An interactive launch tells the bridge-spool drain which directory its terminal bridge will write
 	 * reports into, once the bridge's config is on disk. Optional: only the dispatcher supplies it.
@@ -45,6 +48,8 @@ export type LaunchCallbacks = {
 
 export type ClaudePromptAction = {
 	sessionId: string;
+	/** The prompt's control action id; names the run to the usage receipts. */
+	actionId?: string;
 	/**
 	 * The launch's recorded privileges, re-applied when a resume starts a new process.
 	 * `undefined` means the action didn't carry them, and a resume refuses to start.

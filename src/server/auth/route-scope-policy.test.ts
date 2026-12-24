@@ -800,7 +800,7 @@ const BASELINE_STATUS: Record<string, number> = {
 	"GET /templates": 200,
 	"GET /launches": 200,
 	"POST /launches/recommendation": 500,
-	"POST /launches": 400,
+	"POST /launches": 415, // was 400 before a launch had to declare a JSON body (fork-harvest quick launch)
 	"GET /projects": 200,
 	"GET /ai/inbox": 200,
 	"GET /ai/digest": 200,
@@ -844,7 +844,9 @@ describe("Row 34 — manageKey/forwardauth/DISABLE_AUTH regression sweep vs capt
 			const method = key.slice(0, spaceIdx);
 			const path = key.slice(spaceIdx + 1);
 			for (const mount of MOUNTS) {
-				const res = await app.request(`${mount}${path}`, { method, headers: forwardauthHeaders() });
+				const headers = forwardauthHeaders();
+				headers.set("Sec-Fetch-Site", "same-origin");
+				const res = await app.request(`${mount}${path}`, { method, headers });
 				expect(res.status).toBe(expectedStatus);
 			}
 		}
@@ -1569,6 +1571,8 @@ describe("no approval grant (AGEN-87, D12): the Codex approval routes belong to 
 	const BASE_RESPOND_READS = [
 		"/sessions",
 		"/sessions/stats",
+		"/sessions/usage",
+		"/sessions/:sessionId/usage",
 		"/sessions/:sessionId",
 		"/sessions/:sessionId/timeline",
 		"/sessions/:sessionId/events/:eventId/context",

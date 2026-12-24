@@ -115,6 +115,8 @@ const LEAF_ALLOWED_SPECIFIERS = new Set([
 	// Pure lease predicate (itself a leaf: only ./util/db-time.js); lets the
 	// liveness readers share one evaluator instead of reading a status column.
 	"./supervisor-liveness.js",
+	// The per-session usage fence (a leaf of its own: only drizzle-orm and the config).
+	"./session-usage-lock.js",
 ]);
 
 describe("session-ownership.ts is a leaf module (D17)", () => {

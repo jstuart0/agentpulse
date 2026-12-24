@@ -423,3 +423,55 @@ describe("get_template / get_launch — pass-through with nonexistent id → isE
 		expect(textOf(result)).toContain("Template not found");
 	});
 });
+
+describe("get_usage_summary (AGEN-164)", () => {
+	const answer = {
+		ownerScope: { kind: "all" } as OwnerScopeEcho,
+		hostFilter: { kind: "all" } as HostFilterEcho,
+		since: "2026-12-01 00:00:00",
+		totals: {
+			sessions: 1,
+			totalTokens: 10,
+			estCostUsd: null,
+			costLowerBound: false,
+			unpricedTokens: 10,
+		},
+		byModel: [],
+		topSessions: [],
+	};
+	async function call(args: Record<string, unknown>, reply: Record<string, unknown>) {
+		const asked: unknown[] = [];
+		const ctx = newContext(
+			fakeClient({
+				getUsageAggregate: async (params) => {
+					asked.push(params);
+					return { ...answer, ...reply } as never;
+				},
+			}),
+		);
+		registerCatalogTools(ctx, { hasObserve: true, hasManage: false });
+		const mcpClient = await connect(ctx);
+		return {
+			result: await mcpClient.callTool({ name: "get_usage_summary", arguments: args }),
+			asked,
+		};
+	}
+	test("forwards owner, machine and days; accepts a confirming answer", async () => {
+		const { result, asked } = await call(
+			{ owner: "all", host: "m1", days: 7 },
+			{ hostFilter: { kind: "host", host: "m1" } },
+		);
+		expect(result.isError).toBeFalsy();
+		expect(asked).toEqual([{ owner: "all", host: "m1", days: 7 }]);
+	});
+	test("refuses an answer for another machine or no machine echo", async () => {
+		const wrong = await call({ host: "m1" }, { hostFilter: { kind: "all" } });
+		expect(wrong.result.isError).toBe(true);
+		const none = await call({ owner: "me" }, { ownerScope: undefined });
+		expect(none.result.isError).toBe(true);
+	});
+	test("passes degraded through with a plain note", async () => {
+		const { result } = await call({}, { degraded: true });
+		expect(textOf(result)).toContain("unavailable");
+	});
+});

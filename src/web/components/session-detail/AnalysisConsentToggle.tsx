@@ -3,12 +3,12 @@ import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Session } from "../../../shared/types.js";
 import { useOwnershipUi } from "../../hooks/useOwnershipUi.js";
-import { CONSENT } from "../../lib/analysis-copy.js";
-import { api } from "../../lib/api.js";
-import { consentAction, consentControl, consentOffer } from "../../pages/analysis-view-state.js";
+import { consentApi } from "../../lib/analysis-consent-api.js";
 import { useLabsStore } from "../../stores/labs-store.js";
 import { useUserStore } from "../../stores/user-store.js";
 import { ConfirmDialog } from "../ConfirmDialog.js";
+import { CONSENT } from "./analysis-consent-copy.js";
+import { consentAction, consentControl, consentOffer } from "./analysis-consent-view.js";
 
 export type ConsentToggleVariant = "header" | "menu";
 
@@ -51,7 +51,7 @@ export function AnalysisConsentToggle({
 		setFailedChange(null);
 		setMessage(null);
 		setRemoved(false);
-		api
+		consentApi
 			.getAnalysisConsent(sessionId)
 			.then((s) => {
 				if (!alive.current) return;
@@ -102,7 +102,7 @@ export function AnalysisConsentToggle({
 		setMessage(null);
 		setFailedChange(null);
 		try {
-			const s = await api.setAnalysisConsent(sessionId, next);
+			const s = await consentApi.setAnalysisConsent(sessionId, next);
 			if (!alive.current) return true;
 			const now = s.consented && s.valid;
 			setConsented(now);
@@ -128,7 +128,7 @@ export function AnalysisConsentToggle({
 		if (current) {
 			// A report finished since this page loaded still counts: ask the server now.
 			try {
-				count = (await api.getAnalysisConsent(sessionId)).affectedReports ?? affected;
+				count = (await consentApi.getAnalysisConsent(sessionId)).affectedReports ?? affected;
 			} catch {
 				count = affected;
 			}

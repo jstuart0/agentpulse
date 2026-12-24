@@ -182,6 +182,7 @@ export function createLaunchDispatcher(
 		return {
 			reportState: (body) => gate.reportState(body),
 			reportEvents: (events) => gate.reportEvents(launch.launchCorrelationId, events),
+			reportUsage: (body) => gate.reportUsage(launch.launchCorrelationId, body),
 			admitBridgeSpool: (sessionId) => deps.bridgeSpool?.admit(sessionId),
 			recordThread: deps.recordThread,
 		};

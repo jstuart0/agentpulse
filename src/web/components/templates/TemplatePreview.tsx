@@ -1,6 +1,7 @@
 import type { LaunchRequest, SupervisorRecord, TemplatePreview } from "../../../shared/types.js";
 import { useCopyFeedback } from "../../hooks/useCopyFeedback.js";
 import { useHostLabel } from "../../hooks/useHostLabel.js";
+import { EffectivePrivilegesSummary } from "./EffectivePrivilegesSummary.js";
 import { RecentLaunchesPanel } from "./RecentLaunchesPanel.js";
 
 export function TemplatePreviewPanel({
@@ -61,23 +62,7 @@ export function TemplatePreviewPanel({
 					</div>
 
 					{preview.effectivePrivileges && (
-						<div className="rounded-md border border-border bg-background/60 p-3 text-xs space-y-1">
-							<div className="uppercase tracking-wide text-muted-foreground">What will run</div>
-							<div className="text-foreground">
-								Approval: {preview.effectivePrivileges.approvalPolicy.effective}
-								{preview.effectivePrivileges.approvalPolicy.permissive ? " (permissive)" : ""}
-							</div>
-							<div className="text-foreground">
-								Sandbox: {preview.effectivePrivileges.sandboxMode.effective}
-								{preview.effectivePrivileges.sandboxMode.permissive ? " (permissive)" : ""}
-							</div>
-							<div className="text-muted-foreground">
-								{preview.effectivePrivileges.defaultMeaning}
-							</div>
-							<div className="text-muted-foreground">
-								{preview.effectivePrivileges.enforcementScope}
-							</div>
-						</div>
+						<EffectivePrivilegesSummary effective={preview.effectivePrivileges} />
 					)}
 
 					<div className="grid gap-3">

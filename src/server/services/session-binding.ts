@@ -56,6 +56,7 @@ import {
 	resolveManagedLaunch,
 	takeControlLock,
 } from "./control-actions.js";
+import { hostPathFamily, isFullHostPath } from "./host-paths.js";
 import { getMode, getModeOn } from "./instance-mode.js";
 import {
 	ENFORCES_LAUNCH_PRIVILEGES,
@@ -158,12 +159,24 @@ function templateFor(session: SessionRow, cwd: string): SessionTemplateInput {
 	});
 }
 
-/** The candidate directory is only ever a guess: it must be absolute and inside the host's trusted roots. */
-function judgeCandidateCwd(cwd: string | null, trustedRoots: string[]): string {
+/**
+ * The candidate directory is only ever a guess: it must be a full path on the host's platform and inside the
+ * host's trusted roots, by that platform's rules. A host with a platform the server can't judge (Cygwin, an
+ * unknown value) answers `cwd_not_trusted`, the existing code.
+ */
+function judgeCandidateCwd(
+	cwd: string | null,
+	trustedRoots: string[],
+	platform: string | null,
+): string {
 	if (cwd === null || cwd === "") throw new BindRefusal("cwd_unknown");
-	if (!cwd.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(cwd))
+	const family = hostPathFamily(platform ?? "");
+	if (typeof family === "object" || !isFullHostPath(family, cwd)) {
 		throw new BindRefusal("cwd_not_trusted");
-	if (!isWithinTrustedRoot(cwd, trustedRoots)) throw new BindRefusal("cwd_not_trusted");
+	}
+	if (!isWithinTrustedRoot(cwd, trustedRoots, platform ?? "")) {
+		throw new BindRefusal("cwd_not_trusted");
+	}
 	return cwd;
 }
 
@@ -179,7 +192,9 @@ function refuseIfHostCannotRun(template: SessionTemplateInput, host: SupervisorR
 		// host has no Codex feature and doesn't need one.
 		if (!features.includes(CLAUDE_TAKEOVER)) throw new BindRefusal("host_cannot_run_claude");
 		// Supported on macOS only so far (the host's protocol gate refuses elsewhere); refused here, not queued.
-		if (host.capabilities.os !== "macos") throw new BindRefusal("host_cannot_run_claude");
+		if (host.capabilities.os !== "macos" || hostPathFamily(host.platform) !== "posix") {
+			throw new BindRefusal("host_cannot_run_claude");
+		}
 		if (validateAgainstSupervisor(template, host, "headless").errors.length > 0) {
 			throw new BindRefusal("host_cannot_run_claude");
 		}
@@ -426,7 +441,7 @@ export async function bindObservedSession(
 		if (optionsVerdict !== null) throw new BindRefusal(optionsVerdict);
 	}
 
-	const candidateCwd = judgeCandidateCwd(session.cwd, host.trustedRoots);
+	const candidateCwd = judgeCandidateCwd(session.cwd, host.trustedRoots, host.platform);
 	const template = templateFor(session, candidateCwd);
 	if (validateTemplateInput(template).errors.length > 0) throw new BindRefusal("cwd_not_trusted");
 	refuseIfHostCannotRun(template, host);
@@ -467,11 +482,12 @@ export async function bindObservedSession(
 		if (fresh.isArchived) throw new BindRefusal("session_not_found");
 		if (fresh.agentType !== session.agentType) throw new BindRefusal("agent_not_supported");
 		const trustedRoots = readTrustedRoots(hostNow.trustedRoots);
-		const cwd = judgeCandidateCwd(fresh.cwd, trustedRoots);
+		const cwd = judgeCandidateCwd(fresh.cwd, trustedRoots, hostNow.platform);
 		// The fresh host row, judged exactly as the pre-read judged the first one: it may have been
 		// downgraded or reconfigured since.
 		refuseIfHostCannotRun(templateFor(fresh, cwd), {
 			...host,
+			platform: hostNow.platform ?? host.platform,
 			capabilities: withCapabilityDefaults(hostNow.capabilities),
 			trustedRoots,
 		});
@@ -677,7 +693,7 @@ async function queueClaudeRecovery(
 	if (hostNow.state === "gone") throw new BindRefusal("host_gone");
 	if (hostNow.state === "offline") throw new BindRefusal("host_offline");
 	const trustedRoots = readTrustedRoots(hostNow.trustedRoots);
-	const cwd = judgeCandidateCwd(launch.cwd, trustedRoots);
+	const cwd = judgeCandidateCwd(launch.cwd, trustedRoots, hostNow.platform);
 	const template = normalizeTemplateInput({
 		name: "Resume",
 		agentType: "claude_code",
@@ -690,7 +706,7 @@ async function queueClaudeRecovery(
 	refuseIfHostCannotRun(template, {
 		id: hostId,
 		hostName: managed.hostName ?? hostId,
-		platform: "",
+		platform: hostNow.platform ?? "",
 		arch: "",
 		version: "",
 		capabilities: withCapabilityDefaults(hostNow.capabilities),
@@ -820,7 +836,7 @@ export async function queueSessionResume(
 		if (hostNow.state === "gone") throw new BindRefusal("host_gone");
 		if (hostNow.state === "offline") throw new BindRefusal("host_offline");
 		const trustedRoots = readTrustedRoots(hostNow.trustedRoots);
-		const cwd = judgeCandidateCwd(launch.cwd, trustedRoots);
+		const cwd = judgeCandidateCwd(launch.cwd, trustedRoots, hostNow.platform);
 		const template = normalizeTemplateInput({
 			name: "Resume",
 			agentType: "codex_cli",
@@ -833,7 +849,7 @@ export async function queueSessionResume(
 		refuseIfHostCannotRun(template, {
 			id: hostId,
 			hostName: managed.hostName ?? hostId,
-			platform: "",
+			platform: hostNow.platform ?? "",
 			arch: "",
 			version: "",
 			capabilities: withCapabilityDefaults(hostNow.capabilities),

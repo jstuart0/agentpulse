@@ -894,6 +894,7 @@ is applied to exactly these 6 paths:
 **Explicitly excluded** from rate limiting:
 - `/api/v1/hooks` — in-process per-key limiter (P7); always-200 contract
 - `/api/v1/hooks/status` — same
+- `/api/v1/hooks/usage` — per-key and per-session in-process limiters (429 with `Retry-After`)
 
 **Also without an edge rate limit**: `/api/v1/auth/change-password` and
 `/app-api/v1/auth/change-password`, exempt from forwardauth for the reason
@@ -1062,7 +1063,7 @@ configuration, middleware ordering rationale, and secret rotation procedure.
 
 **Public routes that bypass forwardauth**: the IngressRoute defines unprotected rules for paths that
 must be reachable without an SSO session: `/api/v1/health`, `/api/v1/ready`, `/api/v1/hooks`,
-`/api/v1/hooks/status`, `/assets/*`, `/api/v1/auth/{me,login,logout,signup}`, Telegram webhook,
+`/api/v1/hooks/status`, `/api/v1/hooks/usage`, `/assets/*`, `/api/v1/auth/{me,login,logout,signup}`, Telegram webhook,
 setup scripts, and `/api/v1/supervisors/*`. The supervisor surface bypasses SSO because
 supervisor agents run on remote machines and cannot hold an SSO session — per-endpoint
 `requireSupervisorAuth()` is the auth boundary there.
@@ -1280,6 +1281,22 @@ re-run the installers on each machine.
 5. OpenCode 1.x's plugin-SDK wait (about 70 s offline at each start) is what the installers' gate avoids; re-measure it
    (`--measure --only g9b`) when 1.x changes how it fetches the SDK.
 
+## Upgrading to migration 0024 (SQLite and Postgres): transcript sync cursors
+
+Migration `0024_transcript_cursors` (AGEN-163) adds the table `transcript_cursors`: where the server's transcript sync
+stands for each session (`ON DELETE CASCADE` to `sessions`). It is a new table with no data movement, so it is quick on
+both dialects. Upgrade the server first. On Postgres the foreign key to `sessions` briefly takes `SHARE ROW EXCLUSIVE`
+on `sessions` while it is added; on an empty new table that is momentary, but it does wait for open writes to
+`sessions` to finish.
+
+- **Behaviour change.** `AGENTPULSE_TRANSCRIPT_SYNC` defaults to `auto`: the sync runs in solo mode and not in team
+  mode. Set `on` to keep reading transcripts in team mode, `off` to stop everywhere. Settings and `GET /instance` show
+  what it is doing.
+- **In a pod the sync sees only the pod's own home.** It reads `~/.claude`, `~/.codex` and `~/.agentpulse/exclude`
+  there; a mounted transcript directory without the exclude file mounted beside it reports `rules_home_mismatch`.
+- **Rollback.** Rolling the server back below `0024` leaves the table in place and unused; drop it by hand with
+  `DROP TABLE transcript_cursors;`.
+
 ## Upgrading to migration 0022 (SQLite and Postgres): owner-only tool detail for continued sessions
 
 Migration `0022_fork_tool_calls` adds the table `fork_tool_calls` (AGEN-123): what each tool call of a continued
@@ -1312,7 +1329,44 @@ supervisor sends detail, so an upgraded server with older supervisors behaves as
 - **Rollback.** Rolling the server back below `0022` leaves the table and its ciphertext in place and nothing
   prunes it. Drop it by hand when you are sure: `DROP TABLE fork_tool_calls;`.
 
-## Upgrading to the analysis-reports migration (SQLite and Postgres; number 0023 on this branch, renumbered at merge)
+## Upgrading to migration 0023 (SQLite and Postgres): session cookie record
+
+Migration `0023_auth_session_cookie_secure` adds `auth_sessions.cookie_secure` (AGEN-161), a boolean that records
+whether a browser session's cookie was issued with the Secure attribute. It is `NOT NULL DEFAULT false`: a
+constant default, so Postgres 11 and later adds it without rewriting the table (a brief exclusive lock), and
+SQLite alters it in place. The table is small, since rows are reaped at expiry. Legacy SQLite installs get the
+same column from the legacy init.
+
+- **Every browser session signs in again once.** Old rows read `false`, and a server that issues Secure cookies
+  (a production build without `AGENTPULSE_INSECURE_COOKIES`) refuses a session that wasn't recorded as issued
+  Secure, the first time it is used. AgentPulse can't tell which old sessions were Secure, so it retires all of
+  them. ForwardAuth users are signed in again automatically; local accounts sign in again. API keys, MCP, phones
+  and supervisors don't use these rows and are unaffected.
+- **Rolling updates (Postgres overlay).** An old pod still accepts old sessions (and keeps their open
+  WebSockets) until it exits, and inserts rows with the default `false`, which a new pod refuses. During the
+  rollout a local user moving between old and new pods can be asked to sign in more than once; it stops when
+  every pod runs the new release. The base deployment is `strategy: Recreate`, so it has no such window.
+- **Plain http.** A production server reached over plain http sends a Secure cookie the browser drops, so local
+  sign-in can't hold. Serve it over HTTPS. For a solo server on a trusted LAN only, `AGENTPULSE_INSECURE_COOKIES=true`
+  turns Secure off (team mode refuses it). Do not set it behind TLS.
+- **Rollback.** The column stays; older code ignores it and inserts `false`. Drop it by hand only if rolling the
+  schema back below `0023`: `ALTER TABLE auth_sessions DROP COLUMN cookie_secure;`.
+
+## Upgrading to migration 0025 (SQLite and Postgres): token usage and estimated cost (AGEN-164)
+
+Migration `0025_session_usage` adds `session_usage` (one row per session, model and run, with token counters and an
+estimated cost), `session_usage_runs` (receipts for additive reports), the nullable `supervisors.codex_rate_limits` column
+and the index `idx_managed_sessions_provider_thread_id` (`CREATE INDEX IF NOT EXISTS`, so a large Postgres install may
+create it out of band with `CONCURRENTLY` first). Both tables start empty and cascade with their session.
+
+- **Upgrade order.** Server first, then supervisors: an older server never advertises `session_usage`, so a newer
+  supervisor posts nothing to it.
+- **Costs are estimates** from published list prices, never a bill. A model with no published price counts tokens only.
+- **Retention.** Receipts are pruned by the retention pass even when event retention is off; usage rows are kept with
+  their session.
+- **Rollback.** Rolling back below `0025` leaves the tables in place; drop them by hand when sure.
+
+## Upgrading to the analysis-reports migration (SQLite and Postgres; migration 0026)
 
 AGEN-165 (Labs flag `analysisReports`, off by default). Four new tables, `analysis_consents`, `ai_analysis_quota`,
 `ai_analysis_runs` and `ai_analysis_run_sessions`, and one trigger on `sessions`. The trigger,
@@ -1322,7 +1376,7 @@ column, and the migration only creates tables and the trigger, so it takes no lo
 this migration leaves the tables and the trigger in place; drop them by hand. Do not rebuild `sessions` on SQLite
 without recreating the trigger (the migration tests assert it exists on the final schema).
 
-## Upgrading to the work-log migration (SQLite and Postgres; number 0024 on this branch, renumbered at merge)
+## Upgrading to the work-log migration (SQLite and Postgres; migration 0027)
 
 AGEN-166 (the daily work log, under the Labs flag `analysisReports`). It adds six columns to `ai_analysis_runs`
 (`kind` default `'report'`, `worklog_date`, `worklog_timezone`, `no_sessions` default false, `schedule_key`,
@@ -1351,8 +1405,8 @@ into a half-applied migration or when the ledger claims more than the schema sho
 
 1. Stop the server. Back up the database file with its `-wal` and `-shm` files.
 2. Upgrade to this release (0.11.0 or later) and start it once with the flag unset. Check the log for
-   `verified through 0022_fork_tool_calls`.
-3. Set `AGENTPULSE_LEGACY_INIT=false` and restart. The ledger line should read `verified through 0022_fork_tool_calls; recorded 0`.
+   `verified through 0024_transcript_cursors`.
+3. Set `AGENTPULSE_LEGACY_INIT=false` and restart. The ledger line should read `verified through 0024_transcript_cursors; recorded 0`.
 4. To go back on the same release, unset the flag. To go back to an older release, restore the backup.
 
 **Forced mode always checks the schema.** The legacy path skips the check when the ledger already sits at the

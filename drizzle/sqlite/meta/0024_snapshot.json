@@ -1,8 +1,8 @@
 {
 	"version": "6",
 	"dialect": "sqlite",
-	"id": "d825f51e-9900-4e51-92c9-dc7c66035f50",
-	"prevId": "352394f1-1c51-4f99-b50f-d76f39a26d4a",
+	"id": "8ac4e21b-e6a8-454f-8cab-7e87b1a9d685",
+	"prevId": "de61794f-e623-492c-b48b-417718fce64c",
 	"tables": {
 		"ai_action_requests": {
 			"name": "ai_action_requests",
@@ -117,439 +117,6 @@
 				}
 			},
 			"indexes": {},
-			"foreignKeys": {},
-			"compositePrimaryKeys": {},
-			"uniqueConstraints": {},
-			"checkConstraints": {}
-		},
-		"ai_analysis_quota": {
-			"name": "ai_analysis_quota",
-			"columns": {
-				"subject": {
-					"name": "subject",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"cap_date": {
-					"name": "cap_date",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"used": {
-					"name": "used",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false,
-					"default": 0
-				}
-			},
-			"indexes": {},
-			"foreignKeys": {},
-			"compositePrimaryKeys": {
-				"ai_analysis_quota_subject_cap_date_pk": {
-					"columns": ["subject", "cap_date"],
-					"name": "ai_analysis_quota_subject_cap_date_pk"
-				}
-			},
-			"uniqueConstraints": {},
-			"checkConstraints": {}
-		},
-		"ai_analysis_run_sessions": {
-			"name": "ai_analysis_run_sessions",
-			"columns": {
-				"run_id": {
-					"name": "run_id",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"session_id": {
-					"name": "session_id",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"ordinal": {
-					"name": "ordinal",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"included": {
-					"name": "included",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"exclusion": {
-					"name": "exclusion",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				}
-			},
-			"indexes": {
-				"idx_ai_analysis_run_sessions_session_id": {
-					"name": "idx_ai_analysis_run_sessions_session_id",
-					"columns": ["session_id"],
-					"isUnique": false
-				}
-			},
-			"foreignKeys": {
-				"ai_analysis_run_sessions_run_id_ai_analysis_runs_id_fk": {
-					"name": "ai_analysis_run_sessions_run_id_ai_analysis_runs_id_fk",
-					"tableFrom": "ai_analysis_run_sessions",
-					"tableTo": "ai_analysis_runs",
-					"columnsFrom": ["run_id"],
-					"columnsTo": ["id"],
-					"onDelete": "cascade",
-					"onUpdate": "no action"
-				}
-			},
-			"compositePrimaryKeys": {
-				"ai_analysis_run_sessions_run_id_session_id_pk": {
-					"columns": ["run_id", "session_id"],
-					"name": "ai_analysis_run_sessions_run_id_session_id_pk"
-				}
-			},
-			"uniqueConstraints": {},
-			"checkConstraints": {}
-		},
-		"ai_analysis_runs": {
-			"name": "ai_analysis_runs",
-			"columns": {
-				"id": {
-					"name": "id",
-					"type": "text",
-					"primaryKey": true,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"status": {
-					"name": "status",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false,
-					"default": "'queued'"
-				},
-				"requested_by_user_id": {
-					"name": "requested_by_user_id",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"requested_by_key_id": {
-					"name": "requested_by_key_id",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"subject": {
-					"name": "subject",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"cap_date": {
-					"name": "cap_date",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"active_subject": {
-					"name": "active_subject",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"spend_reserved": {
-					"name": "spend_reserved",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false,
-					"default": false
-				},
-				"quota_released": {
-					"name": "quota_released",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false,
-					"default": false
-				},
-				"time_from": {
-					"name": "time_from",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"time_to": {
-					"name": "time_to",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"lease_token": {
-					"name": "lease_token",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"lease_expires_at": {
-					"name": "lease_expires_at",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"attempt_count": {
-					"name": "attempt_count",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false,
-					"default": 0
-				},
-				"last_error_code": {
-					"name": "last_error_code",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"started_at": {
-					"name": "started_at",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"completed_at": {
-					"name": "completed_at",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"prompt_version": {
-					"name": "prompt_version",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"provider_kind": {
-					"name": "provider_kind",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"provider_model": {
-					"name": "provider_model",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"input_tokens": {
-					"name": "input_tokens",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"output_tokens": {
-					"name": "output_tokens",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"cost_cents": {
-					"name": "cost_cents",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"purged_reason": {
-					"name": "purged_reason",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"purged_at": {
-					"name": "purged_at",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"created_at": {
-					"name": "created_at",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"updated_at": {
-					"name": "updated_at",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"scope_sessions": {
-					"name": "scope_sessions",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"excluded_session_ids": {
-					"name": "excluded_session_ids",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"coverage": {
-					"name": "coverage",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"report": {
-					"name": "report",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"provenance": {
-					"name": "provenance",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"kind": {
-					"name": "kind",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false,
-					"default": "'report'"
-				},
-				"worklog_date": {
-					"name": "worklog_date",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"worklog_timezone": {
-					"name": "worklog_timezone",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"no_sessions": {
-					"name": "no_sessions",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false,
-					"default": false
-				},
-				"schedule_key": {
-					"name": "schedule_key",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"priority": {
-					"name": "priority",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false,
-					"default": 1
-				}
-			},
-			"indexes": {
-				"uq_ai_analysis_runs_active_subject": {
-					"name": "uq_ai_analysis_runs_active_subject",
-					"columns": ["active_subject"],
-					"isUnique": true
-				},
-				"uq_ai_analysis_runs_schedule_key": {
-					"name": "uq_ai_analysis_runs_schedule_key",
-					"columns": ["schedule_key"],
-					"isUnique": true
-				},
-				"idx_ai_analysis_runs_worklog": {
-					"name": "idx_ai_analysis_runs_worklog",
-					"columns": ["kind", "subject", "worklog_date"],
-					"isUnique": false
-				},
-				"idx_ai_analysis_runs_updated": {
-					"name": "idx_ai_analysis_runs_updated",
-					"columns": ["updated_at"],
-					"isUnique": false
-				},
-				"idx_ai_analysis_runs_subject_cap_date": {
-					"name": "idx_ai_analysis_runs_subject_cap_date",
-					"columns": ["subject", "cap_date"],
-					"isUnique": false
-				},
-				"idx_ai_analysis_runs_unpurged": {
-					"name": "idx_ai_analysis_runs_unpurged",
-					"columns": ["created_at", "id"],
-					"isUnique": false,
-					"where": "\"ai_analysis_runs\".\"purged_at\" IS NULL"
-				},
-				"idx_ai_analysis_runs_status_lease": {
-					"name": "idx_ai_analysis_runs_status_lease",
-					"columns": ["status", "lease_expires_at"],
-					"isUnique": false
-				},
-				"idx_ai_analysis_runs_created": {
-					"name": "idx_ai_analysis_runs_created",
-					"columns": ["created_at"],
-					"isUnique": false
-				},
-				"idx_ai_analysis_runs_subject_created": {
-					"name": "idx_ai_analysis_runs_subject_created",
-					"columns": ["subject", "created_at"],
-					"isUnique": false
-				}
-			},
 			"foreignKeys": {},
 			"compositePrimaryKeys": {},
 			"uniqueConstraints": {},
@@ -1639,136 +1206,6 @@
 			"uniqueConstraints": {},
 			"checkConstraints": {}
 		},
-		"analysis_consents": {
-			"name": "analysis_consents",
-			"columns": {
-				"session_id": {
-					"name": "session_id",
-					"type": "text",
-					"primaryKey": true,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"granted_for_owner_id": {
-					"name": "granted_for_owner_id",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"granted_by_user_id": {
-					"name": "granted_by_user_id",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"granted_at": {
-					"name": "granted_at",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				}
-			},
-			"indexes": {},
-			"foreignKeys": {
-				"analysis_consents_session_id_sessions_session_id_fk": {
-					"name": "analysis_consents_session_id_sessions_session_id_fk",
-					"tableFrom": "analysis_consents",
-					"tableTo": "sessions",
-					"columnsFrom": ["session_id"],
-					"columnsTo": ["session_id"],
-					"onDelete": "cascade",
-					"onUpdate": "no action"
-				}
-			},
-			"compositePrimaryKeys": {},
-			"uniqueConstraints": {},
-			"checkConstraints": {}
-		},
-		"analysis_worklog_settings": {
-			"name": "analysis_worklog_settings",
-			"columns": {
-				"subject": {
-					"name": "subject",
-					"type": "text",
-					"primaryKey": true,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"user_id": {
-					"name": "user_id",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"enabled": {
-					"name": "enabled",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false,
-					"default": false
-				},
-				"enabled_on": {
-					"name": "enabled_on",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false,
-					"autoincrement": false
-				},
-				"updated_at": {
-					"name": "updated_at",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				}
-			},
-			"indexes": {},
-			"foreignKeys": {},
-			"compositePrimaryKeys": {},
-			"uniqueConstraints": {},
-			"checkConstraints": {}
-		},
-		"analysis_worklog_zones": {
-			"name": "analysis_worklog_zones",
-			"columns": {
-				"subject": {
-					"name": "subject",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"effective_from": {
-					"name": "effective_from",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				},
-				"timezone": {
-					"name": "timezone",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true,
-					"autoincrement": false
-				}
-			},
-			"indexes": {},
-			"foreignKeys": {},
-			"compositePrimaryKeys": {
-				"analysis_worklog_zones_subject_effective_from_pk": {
-					"columns": ["subject", "effective_from"],
-					"name": "analysis_worklog_zones_subject_effective_from_pk"
-				}
-			},
-			"uniqueConstraints": {},
-			"checkConstraints": {}
-		},
 		"api_keys": {
 			"name": "api_keys",
 			"columns": {
@@ -2101,6 +1538,14 @@
 					"primaryKey": false,
 					"notNull": false,
 					"autoincrement": false
+				},
+				"cookie_secure": {
+					"name": "cookie_secure",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false,
+					"default": false
 				}
 			},
 			"indexes": {},
@@ -5407,6 +4852,105 @@
 			"compositePrimaryKeys": {},
 			"uniqueConstraints": {},
 			"checkConstraints": {}
+		},
+		"transcript_cursors": {
+			"name": "transcript_cursors",
+			"columns": {
+				"session_id": {
+					"name": "session_id",
+					"type": "text",
+					"primaryKey": true,
+					"notNull": true,
+					"autoincrement": false
+				},
+				"byte_offset": {
+					"name": "byte_offset",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false,
+					"default": 0
+				},
+				"file_dev": {
+					"name": "file_dev",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": false,
+					"autoincrement": false
+				},
+				"file_ino": {
+					"name": "file_ino",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": false,
+					"autoincrement": false
+				},
+				"head_hash": {
+					"name": "head_hash",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": false,
+					"autoincrement": false
+				},
+				"head_len": {
+					"name": "head_len",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false,
+					"default": 0
+				},
+				"skipping": {
+					"name": "skipping",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false,
+					"default": false
+				},
+				"state": {
+					"name": "state",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false,
+					"default": "'ok'"
+				},
+				"reject_reason": {
+					"name": "reject_reason",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": false,
+					"autoincrement": false
+				},
+				"updated_at": {
+					"name": "updated_at",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true,
+					"autoincrement": false
+				}
+			},
+			"indexes": {},
+			"foreignKeys": {
+				"transcript_cursors_session_id_sessions_session_id_fk": {
+					"name": "transcript_cursors_session_id_sessions_session_id_fk",
+					"tableFrom": "transcript_cursors",
+					"tableTo": "sessions",
+					"columnsFrom": ["session_id"],
+					"columnsTo": ["session_id"],
+					"onDelete": "cascade",
+					"onUpdate": "no action"
+				}
+			},
+			"compositePrimaryKeys": {},
+			"uniqueConstraints": {},
+			"checkConstraints": {
+				"ck_transcript_cursors_state": {
+					"name": "ck_transcript_cursors_state",
+					"value": "\"transcript_cursors\".\"state\" IN ('ok','excluded','rejected')"
+				}
+			}
 		}
 	},
 	"views": {},

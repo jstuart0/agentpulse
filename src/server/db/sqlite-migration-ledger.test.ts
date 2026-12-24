@@ -67,8 +67,8 @@ describe("sqlite migration ledger: fidelity", () => {
 		"records every journal entry, with the hash and created_at drizzle's own migrate() writes",
 		async () => {
 			const db = track(await legacyBuiltDb());
-			// Population floor: the journal this test is about has at least the 23 entries shipped today.
-			expect(TAGS.length).toBeGreaterThanOrEqual(23);
+			// Population floor: the journal this test is about has at least the 24 entries shipped today.
+			expect(TAGS.length).toBeGreaterThanOrEqual(24);
 			const report = legacy(db);
 			expect(report.recorded).toEqual(TAGS);
 			expect(report.verifiedThrough).toBe(TAGS.at(-1) as string);
@@ -123,27 +123,45 @@ describe("sqlite migration ledger: the legacy-built database, changed", () => {
 			forced: "gap",
 		},
 		{
-			name: "the last entry's two tables, columns and indexes dropped (0024)",
-			sql: "DROP TABLE analysis_worklog_zones; DROP TABLE analysis_worklog_settings; DROP INDEX idx_ai_analysis_runs_worklog; DROP INDEX idx_ai_analysis_runs_updated; DROP INDEX idx_ai_analysis_runs_subject_cap_date; DROP INDEX idx_ai_analysis_runs_unpurged; DROP INDEX uq_ai_analysis_runs_schedule_key; ALTER TABLE ai_analysis_runs DROP COLUMN kind; ALTER TABLE ai_analysis_runs DROP COLUMN worklog_date; ALTER TABLE ai_analysis_runs DROP COLUMN worklog_timezone; ALTER TABLE ai_analysis_runs DROP COLUMN no_sessions; ALTER TABLE ai_analysis_runs DROP COLUMN schedule_key; ALTER TABLE ai_analysis_runs DROP COLUMN priority",
-			through: "0023_analysis_reports",
-			forced: "none",
-		},
-		{
-			name: "the four report tables, their trigger and the work-log objects dropped (0023)",
-			sql: "DROP TRIGGER trg_sessions_owner_change_drops_analysis_consent; DROP TABLE analysis_worklog_zones; DROP TABLE analysis_worklog_settings; DROP TABLE ai_analysis_run_sessions; DROP TABLE ai_analysis_runs; DROP TABLE ai_analysis_quota; DROP TABLE analysis_consents",
-			through: "0022_fork_tool_calls",
-			forced: "none",
-		},
-		{
-			name: "the analysis-consent owner trigger dropped, its tables present (0023)",
-			sql: "DROP TRIGGER trg_sessions_owner_change_drops_analysis_consent",
-			through: "0022_fork_tool_calls",
+			name: "an entry's table dropped while a later entry is intact (0022)",
+			sql: "DROP TABLE fork_tool_calls",
+			through: "0021_control_actions_session_index",
 			forced: "gap",
 		},
 		{
-			name: "the analysis-consent owner trigger weakened, same name (0023)",
+			name: "an entry's table dropped while a later entry is intact (0024)",
+			sql: "DROP TABLE transcript_cursors",
+			through: "0023_auth_session_cookie_secure",
+			forced: "gap",
+		},
+		{
+			name: "an entry's tables dropped while a later entry is intact (0025)",
+			sql: "DROP TABLE session_usage_runs; DROP TABLE session_usage; DROP INDEX idx_managed_sessions_provider_thread_id; ALTER TABLE supervisors DROP COLUMN codex_rate_limits",
+			through: "0024_transcript_cursors",
+			forced: "gap",
+		},
+		{
+			name: "the last entry's two tables, columns and indexes dropped (0027)",
+			sql: "DROP TABLE analysis_worklog_zones; DROP TABLE analysis_worklog_settings; DROP INDEX idx_ai_analysis_runs_worklog; DROP INDEX idx_ai_analysis_runs_updated; DROP INDEX idx_ai_analysis_runs_subject_cap_date; DROP INDEX idx_ai_analysis_runs_unpurged; DROP INDEX uq_ai_analysis_runs_schedule_key; ALTER TABLE ai_analysis_runs DROP COLUMN kind; ALTER TABLE ai_analysis_runs DROP COLUMN worklog_date; ALTER TABLE ai_analysis_runs DROP COLUMN worklog_timezone; ALTER TABLE ai_analysis_runs DROP COLUMN no_sessions; ALTER TABLE ai_analysis_runs DROP COLUMN schedule_key; ALTER TABLE ai_analysis_runs DROP COLUMN priority",
+			through: "0026_analysis_reports",
+			forced: "none",
+		},
+		{
+			name: "the four report tables, their trigger and the work-log objects dropped (0026)",
+			sql: "DROP TRIGGER trg_sessions_owner_change_drops_analysis_consent; DROP TABLE analysis_worklog_zones; DROP TABLE analysis_worklog_settings; DROP TABLE ai_analysis_run_sessions; DROP TABLE ai_analysis_runs; DROP TABLE ai_analysis_quota; DROP TABLE analysis_consents",
+			through: "0025_session_usage",
+			forced: "none",
+		},
+		{
+			name: "the analysis-consent owner trigger dropped, its tables present (0026)",
+			sql: "DROP TRIGGER trg_sessions_owner_change_drops_analysis_consent",
+			through: "0025_session_usage",
+			forced: "gap",
+		},
+		{
+			name: "the analysis-consent owner trigger weakened, same name (0026)",
 			sql: "DROP TRIGGER trg_sessions_owner_change_drops_analysis_consent; CREATE TRIGGER trg_sessions_owner_change_drops_analysis_consent AFTER UPDATE OF owner_user_id ON sessions BEGIN DELETE FROM analysis_consents WHERE session_id = NEW.session_id; END",
-			through: "0022_fork_tool_calls",
+			through: "0025_session_usage",
 			forced: "gap",
 		},
 		{
@@ -185,7 +203,7 @@ describe("sqlite migration ledger: the legacy-built database, changed", () => {
 		{
 			name: "the FTS table dropped (not a migration's object)",
 			sql: "DROP TABLE search_events_fts",
-			through: "0024_analysis_worklog",
+			through: TAGS.at(-1) as string,
 			forced: "none",
 		},
 		{
@@ -866,7 +884,7 @@ describe("sqlite migration ledger: what each entry owns", () => {
 			byTag("0022_fork_tool_calls")?.effects.some((e) => e.key === "table:fork_tool_calls"),
 		).toBe(true);
 		expect(
-			byTag("0023_analysis_reports")?.effects.some((e) =>
+			byTag("0026_analysis_reports")?.effects.some((e) =>
 				e.key.startsWith("trigger:create trigger trg_sessions_owner_change_drops_analysis_consent"),
 			),
 		).toBe(true);

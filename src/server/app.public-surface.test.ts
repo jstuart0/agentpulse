@@ -124,6 +124,7 @@ const NON_AGENT_PUBLIC_ROUTES: Array<{ method: string; path: string }> = [
 	{ method: "GET", path: "/api/v1/ready" },
 	{ method: "POST", path: "/api/v1/hooks" },
 	{ method: "POST", path: "/api/v1/hooks/status" },
+	{ method: "POST", path: "/api/v1/hooks/usage" },
 	{ method: "GET", path: "/api/v1/auth/me" },
 	{ method: "POST", path: "/api/v1/auth/login" },
 	{ method: "POST", path: "/api/v1/auth/logout" },
@@ -270,6 +271,10 @@ const PUBLIC_NO_CRED_EXPECT: Record<string, { status: number; error?: string }> 
 		status: 401,
 		error: "Missing supervisor credential",
 	},
+	"POST /api/v1/supervisors/:id/managed-sessions/:sessionId/usage": {
+		status: 401,
+		error: "Missing supervisor credential",
+	},
 	"POST /api/v1/supervisors/:id/approvals/sync": {
 		status: 401,
 		error: "Missing supervisor credential",
@@ -288,6 +293,7 @@ const PUBLIC_NO_CRED_EXPECT: Record<string, { status: number; error?: string }> 
 	},
 	"POST /api/v1/hooks": { status: 401, error: "Missing API key" },
 	"POST /api/v1/hooks/status": { status: 401, error: "Missing API key" },
+	"POST /api/v1/hooks/usage": { status: 401, error: "Missing API key" },
 	"GET /api/v1/health": { status: 200 },
 	"GET /api/v1/ready": { status: 200 },
 	"GET /setup.sh": { status: 200 },

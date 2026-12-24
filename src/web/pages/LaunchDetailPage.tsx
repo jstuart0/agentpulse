@@ -1,6 +1,6 @@
 import { format } from "date-fns";
-import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import type {
 	LaunchMode,
 	LaunchRequest,
@@ -61,6 +61,8 @@ function formatActivityKind(value: string) {
 export function LaunchDetailPage() {
 	const { launchId } = useParams<{ launchId: string }>();
 	const navigate = useNavigate();
+	const location = useLocation();
+	const headingRef = useRef<HTMLHeadingElement>(null);
 	const [launch, setLaunch] = useState<LaunchRequest | null>(null);
 	const [linkedSession, setLinkedSession] = useState<Session | null>(null);
 	const [loading, setLoading] = useState(true);
@@ -104,6 +106,13 @@ export function LaunchDetailPage() {
 		}, 1500);
 		return () => clearInterval(interval);
 	}, [launchId, launch]);
+
+	const focusHeading = (location.state as { focusHeading?: boolean } | null)?.focusHeading === true;
+	const headingShown = !loading && launch !== null;
+	// Arriving from the New session dialog: focus is on nothing after the dialog closed.
+	useEffect(() => {
+		if (focusHeading && headingShown) headingRef.current?.focus();
+	}, [focusHeading, headingShown]);
 
 	if (loading) {
 		return <div className="p-6 text-sm text-muted-foreground">Loading launch request...</div>;
@@ -160,7 +169,13 @@ export function LaunchDetailPage() {
 						>
 							← Back
 						</button>
-						<h1 className="mt-2 text-xl font-bold text-foreground">Launch Request</h1>
+						<h1
+							ref={headingRef}
+							tabIndex={-1}
+							className="mt-2 text-xl font-bold text-foreground focus:outline-none"
+						>
+							Launch Request
+						</h1>
 						<p className="mt-1 text-sm text-muted-foreground">
 							{launch.agentType === "claude_code" ? "Claude Code" : "Codex CLI"} ·{" "}
 							{launchModeLabels[launch.requestedLaunchMode]}

@@ -7,6 +7,7 @@ import { useSignOut } from "../hooks/useSignOut.js";
 import { useUpdateSync } from "../hooks/useUpdateSync.js";
 import { isAiDisabledError } from "../lib/api-errors.js";
 import { type InboxWorkItem, type LabsFlag, api } from "../lib/api.js";
+import { isAnyDialogOpen } from "../lib/dialog-open.js";
 import { formatProviderLabel } from "../lib/formatProviderLabel.js";
 import { readInboxViewed, writeInboxViewed } from "../lib/inbox-viewed.js";
 import { drawerItems } from "../lib/nav-items.js";
@@ -68,7 +69,7 @@ const navItems: NavItem[] = [
 	{
 		to: "/analysis",
 		label: "Analysis",
-		icon: "M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z",
+		icon: "M5 20v-7m7 7V4m7 16v-10",
 		labsFlag: "analysisReports",
 	},
 	{
@@ -108,9 +109,11 @@ export function Layout() {
 
 	// Global search shortcut: `/` or `⌘K` navigates to /search (U-M3).
 	// Guard: skip when focus is inside any text-entry element so typing
-	// normal characters isn't hijacked.
+	// normal characters isn't hijacked, and while a modal dialog is open (a button
+	// inside it would otherwise navigate the page away behind it).
 	useEffect(() => {
 		function onKeyDown(e: KeyboardEvent) {
+			if (isAnyDialogOpen()) return;
 			const tag = (e.target as HTMLElement).tagName;
 			const isTyping =
 				tag === "INPUT" ||

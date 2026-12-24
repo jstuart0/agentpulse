@@ -7,6 +7,7 @@ import {
 	type WorklogSettings,
 } from "../../shared/analysis-worklog.js";
 import { ReportBody } from "../components/analysis/ReportBody.js";
+import { analysisApi } from "../lib/analysis-api.js";
 import {
 	WORKLOG,
 	WORKLOG_DAY_BODY,
@@ -14,7 +15,7 @@ import {
 	WORKLOG_REFUSAL_LABEL,
 } from "../lib/analysis-copy.js";
 import { plainErrorMessage } from "../lib/api-errors.js";
-import { ApiError, api } from "../lib/api.js";
+import { ApiError } from "../lib/api.js";
 import {
 	WORKLOG_POLL_MS,
 	browserZone,
@@ -66,7 +67,7 @@ export function WorklogTab() {
 
 	const loadDays = useCallback(async () => {
 		try {
-			const res = await api.getWorklogDays();
+			const res = await analysisApi.getWorklogDays();
 			if (alive.current) {
 				setDays(res.days);
 				setLoadError(null);
@@ -78,7 +79,7 @@ export function WorklogTab() {
 
 	const loadDay = useCallback(async (date: string) => {
 		try {
-			const res = await api.getWorklogDay(date);
+			const res = await analysisApi.getWorklogDay(date);
 			if (alive.current) setView(res);
 		} catch (err) {
 			if (alive.current) setLoadError(refusalText(err));
@@ -86,7 +87,7 @@ export function WorklogTab() {
 	}, []);
 
 	const loadSettings = useCallback(() => {
-		api
+		analysisApi
 			.getWorklogSettings()
 			.then((s) => {
 				if (!alive.current) return;
@@ -158,7 +159,7 @@ export function WorklogTab() {
 		setZoneError(null);
 		setNote(null);
 		try {
-			const saved = await api.saveWorklogSettings({ enabled, timezone: zone.trim() });
+			const saved = await analysisApi.saveWorklogSettings({ enabled, timezone: zone.trim() });
 			setSettings(saved);
 			setZone(zoneDraft(saved, browserZone()));
 			setNote(WORKLOG.saved);
@@ -178,7 +179,7 @@ export function WorklogTab() {
 		setBusy(true);
 		setError(null);
 		try {
-			await api.generateWorklogDay(date);
+			await analysisApi.generateWorklogDay(date);
 			setAnnouncement(WORKLOG.generateStarted);
 			setFocusDay(true);
 			await loadDays();

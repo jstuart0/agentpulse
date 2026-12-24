@@ -120,6 +120,7 @@ docker run -d -p 127.0.0.1:3000:3000 -v agentpulse-data:/app/data -e DISABLE_AUT
 *Session detail: a chat-style history of your prompts to one agent, with its tool calls inline.*
 
 - **Dashboard** -- grid of all sessions with status, project name, session name, duration, and tool use count. Each session is in exactly one operational state: **Waiting** (the agent finished a turn, or has an outstanding permission prompt, and is waiting on you -- "Mark as seen" clears it), **Error** (the session failed and hasn't been dismissed -- "Dismiss error" clears it), **Working** (the agent is actively working right now), or **Idle** (nothing is waiting and the agent isn't working). Status cards above the grid filter by state; a "What do these states mean?" popover repeats this explanation in the UI
+- **New session** -- a button on the dashboard (and on the first-run screen once a host is connected) starts a Claude Code or Codex session on an enrolled host: pick the agent, host and directory, see what will run, press Start. It needs a connected supervisor.
 - **Session detail** -- click a session to see a chat-style timeline with your prompts as blue bubbles and tool usage inline
 - **Unsent prompts** -- a prompt you typed in a session's box and haven't sent is kept in your browser (in plain text, in `localStorage`) for up to 7 days, per person and per session, so it survives switching sessions and reloading. It says "Unsent draft, saved ..." with a **Discard draft** button (and an Undo for a few seconds), drafts over 20,000 characters are kept only while the page is open, and **Sign out** removes every draft this browser holds
 - **Projects** -- first-class projects with cwd-based session resolution; sessions stamp themselves with the right project on ingest, templates inherit project defaults (cwd, agentType, model) with per-field overrides, and a `/projects` page lets you create / edit / delete them. Saving a template under a new directory auto-creates the project for you
@@ -797,6 +798,7 @@ AgentPulse ships a `Content-Security-Policy-Report-Only` header (as of 0.3.0). T
 | `AGENTPULSE_ADMIN_SSO_SUBJECTS` | (unset) | Comma-separated identity-provider subjects (stable uids, never usernames) that are admins. Needs the uid header configured; see `deploy/k8s/FORWARDAUTH.md`. |
 | `AGENTPULSE_SESSION_CREATE_LIMIT` | `120` | Team mode: new sessions one person (or one key with no owner) may create per minute. A positive whole number. Counted in memory, per server process. |
 | `AGENTPULSE_SKIP` | (unset) | Set in an agent's environment to `1`, `true`, `yes` or `on` to keep that run from being reported. A client-side setting; see [Excluding directories](#excluding-directories-from-agentpulse). |
+| `AGENTPULSE_CODEX_OBSERVER` | `full` | Supervisor, Codex observer: `full` (default; also `on`, `true`, `1`, `yes`), `structural` (only threads listed in `~/.agentpulse/codex-observer-enroll`, one id per line; sends ids, event names and tool names, no text or directories) or `off` (also `false`, `0`). Case-insensitive. **An unrecognised value turns the observer off.** Read at the supervisor's start. `CODEX_HOME` is honoured only as an absolute path. |
 | `AGENTPULSE_CODEX_RESUME_WINDOW_HOURS` | `24` | Supervisor, Codex observer: a Codex rollout file written to within this many hours is followed wherever it sits under `~/.codex/sessions`, so a session resumed from an older date directory is picked up (within a few minutes of its first write). A file seen this way for the first time is followed from its first line written in the last 15 minutes (or from its end if no recent timestamp is found in its last 256 KiB); older history is not replayed. `0` turns it off. The exclude rules apply as for any other rollout file. |
 | `AGENTPULSE_RELAY_LOCAL_URL` | `http://localhost:4000` | Where `agentpulse exclude check` looks for the local relay. |
 | `FORWARDAUTH_TRUST_SECRET` | | Shared secret for the forwardauth header trust gate (k8s SSO deployments). Generate with `openssl rand -hex 32`. See `deploy/k8s/FORWARDAUTH.md`. Legacy alias `AGENTPULSE_AUTHENTIK_TRUST_SECRET` accepted for one release. |
@@ -808,6 +810,7 @@ AgentPulse ships a `Content-Security-Policy-Report-Only` header (as of 0.3.0). T
 | `FORWARDAUTH_HEADER_UID` | `X-Authentik-Uid` | Header carrying the unique user identifier. |
 | `FORWARDAUTH_HEADER_VERIFY` | `X-Authentik-Verify` | Header used to carry the trust secret from Traefik to AgentPulse. |
 | `FORWARDAUTH_HEADER_STRIP_PREFIX` | `X-Authentik-` | Prefix of IdP identity headers stripped before forwardauth runs. |
+| `AGENTPULSE_INSECURE_COOKIES` | (unset) | `true` (exactly) sends the `ap_session` cookie without Secure on a **solo** production server reached over plain HTTP on a trusted network. Serve over HTTPS instead where you can. Team mode refuses to start or switch while it's on. Each browser session records whether it was issued Secure; a server sending Secure cookies refuses any session that wasn't, so turning the flag off (or upgrading to the release that added this) signs out every browser session not issued Secure, which on that upgrade is all of them. Safari doesn't keep a Secure cookie on `http://localhost`. |
 | `AGENTPULSE_SSO_SESSION_DURATION_MS` | `28800000` (8 h) | Lifetime in milliseconds of the `ap_session` cookie minted by the forwardauth session bridge. Local-auth sessions use a separate 30-day TTL and are unaffected. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `AGENTPULSE_TELEMETRY` | `on` | Set `off` to disable anonymous telemetry |
@@ -827,6 +830,7 @@ AgentPulse ships a `Content-Security-Policy-Report-Only` header (as of 0.3.0). T
 | `AGENTPULSE_AI_HELPER_TIMEOUT_SECONDS` | `20` | The time limit of the short helper calls, in seconds: the Ask intent classifiers, Ask query expansion and the alert-rule yes/no check. Range 5 to 300. Raise it if your model must load before it answers. |
 | `AGENTPULSE_AI_FAST_PROVIDER_TIMEOUT_SECONDS` | `5` | The time limit of the attempt on the provider chosen for quick calls (Settings, AI), in seconds. Range 1 to 60. On failure the call is repeated on the default provider with the full helper limit. |
 | `AGENTPULSE_WATCHER_TIMEOUT_SECONDS` | `90` | The time limit of each watcher model call (the Notify note and the Continue decision), in seconds. Range 10 to 1800; out-of-range values are clamped. |
+| `AGENTPULSE_TRANSCRIPT_SYNC` | `auto` | Whether the server reads agents' transcript files on its own machine, to add assistant replies to the timeline. `auto` reads them in solo mode and not in team mode; `on` reads in either; `off` never reads. `yes`, `true`, `1` mean `on`; `false`, `0` mean `off`; any other value means `off` and is named in one boot warning. Only files under the agent's own transcript directory and named for the session are read, and a session your `~/.agentpulse/exclude` rules cover is skipped. Settings shows what it is doing. In a container the exclude file must be mounted in the server's home too. |
 | `AGENTPULSE_SESSION_SUMMARY_TIMEOUT_SECONDS` | `360` | Session summary: the time limit of one model call, in seconds, per call (the repair call gets the full limit too). Range 30 to 1800; out-of-range values are clamped. The summary lease is 2 × this + 60 seconds (780 at the default), and the failure breaker window scales with it. Set the same value on every replica. On Postgres a stuck summary is recovered only at the lease. |
 | `AGENTPULSE_MANAGED_SESSION_MAX_SILENCE_HOURS` | `72` | Hours of silence after which a supervisor-launched session stops being exempt from the inactivity sweep, even while its host is heartbeating, and completes. The next hook reopens it. Range 1 to 720. |
 | `DATABASE_URL` | `""` (SQLite) | Postgres connection string. When set to a `postgres://...` URL, AgentPulse uses PostgreSQL instead of SQLite. Example: `postgres://agentpulse:password@host:5432/agentpulse?sslmode=require`. Leave unset or empty for SQLite. |
@@ -974,6 +978,23 @@ An old relay or supervisor doesn't apply rules at all. Update or reinstall it; `
 - Transcripts the agents keep on disk are not touched.
 - **Windows (PowerShell) support is written but has never been executed on Windows.** Don't rely on it.
 
+## Token usage and cost
+
+Sessions show the tokens they used, and an estimated cost from published list prices (an estimate, never a bill;
+a model with no published price counts tokens only). Where the numbers come from:
+
+- **Codex** sessions: the supervisor's Codex observer reads each rollout's token counts. A Codex session you
+  launched or took over through AgentPulse shows usage the same way while the observer follows its rollout;
+  usage reported by the managed Codex process itself is not sent yet (deferred).
+- **Claude Code** sessions you launch, prompt or continue through AgentPulse: the supervisor reads the usage
+  Claude Code reports at the end of each turn.
+- **Claude Code** sessions observed through the **relay**: the relay reads the session's transcript on the same
+  machine (only the numbers and model ids are sent, never text), under your exclude rules.
+
+Gaps, stated: Claude Code posting straight to the server (direct mode) reports no usage; the relay counts a
+session from where it first saw it (a session resumed or first seen mid-file undercounts what came before);
+subagent usage is not counted; and a server older than this feature ignores usage reports.
+
 ## Supervisor offline behaviour
 
 When the supervisor can't reach the server, the agents it launched keep running and the reports it would have sent are kept on the host, then sent in order when the server is back.
@@ -1011,6 +1032,18 @@ When a Codex session that AgentPulse launched asks to run a command or change fi
 - **Release note: managed Codex now runs over stdio.** Earlier versions started `codex app-server` with a local WebSocket listener that any process on the machine could connect to; it could have answered an approval. Upgrade your supervisors, and kill any `codex app-server --listen` process left behind from an older one.
 - **What hasn't been measured.** All of this was exercised against Codex 0.163.0 on macOS. Linux and Windows hosts, a Codex with its own `config.toml` approval settings, Codex's streamed patch updates (never seen in the recorded runs), answering from a phone (no phone client can answer yet; a phone gets the notification and sees the session waiting), and a screen reader (the card was driven in an emulated browser only) have not been tested, so don't rely on them.
 - **Using MCP.** `list_pending_approvals` and `decline_approval` are available to `manage` keys, deliberately without an accept. See [`docs/MCP.md`](docs/MCP.md).
+
+## Structural Codex observer
+
+The supervisor's Codex observer reads the rollout files Codex writes and posts what it finds to the server. In its default `full` mode that includes prompts and directories. With `AGENTPULSE_CODEX_OBSERVER=structural` it reports structure only, and only for threads you name:
+
+- **Enrollment.** List thread ids, one per line, in `~/.agentpulse/codex-observer-enroll` (mode `0600`, not a link, in a directory only you can write). An id is 8 to 80 letters, digits and hyphens. `#` starts a comment; blank lines, CRLF line ends, one leading BOM, no final newline and repeated ids are fine. At most 1,000 distinct ids and 64 KiB; anything else makes the whole file invalid, and an invalid or missing file enrolls nothing. The file is read again when it changes, and removing an id stops that thread from the next scan.
+- **What is sent.** The thread id, the event name, the turn id and tool-use id, the tool name (from a fixed list of Codex's own tools, else `other`) and, on session start, the model (from a fixed list of model families, else `other`). No prompt or reply text, no tool input or output, no directory, no transcript path.
+- **Exclusion wins.** A thread whose directory an exclude rule covers is not reported even when it is enrolled.
+- **Native hooks are separate.** If you also installed Codex's own hooks, they keep reporting full content; structural mode doesn't limit them. The supervisor logs one line when it sees both, and the Hosts page says so.
+- **What it turns off.** With no text and no directory the server can't summarise those sessions, run the watcher on them or read their transcripts.
+- **Limit.** The enrollment file is trusted the way the exclude file is: another process running as you can edit it (and the file's change time is part of what the supervisor checks, so a same-size edit with the old modification time is still noticed), but a different user can't.
+- **Other values.** `full` (also `on`, `true`, `1`, `yes`) and `off` (also `false`, `0`), case-insensitively. **Any other value turns the observer off.** The mode is read when the supervisor starts. `CODEX_HOME` counts only as an absolute path.
 
 ## Taking over a Codex session you started by hand
 

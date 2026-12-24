@@ -634,6 +634,23 @@ describe("managed-delivery receipts (AGEN-83)", () => {
 		expect(getRetentionStatus().lastRun?.receiptsDeleted).toBe(1);
 	});
 
+	test("usage receipts are pruned on their own window, even when event retention is off", async () => {
+		await seedSession("u1");
+		const { sessionUsageRuns } = await import("../db/schema/index.js");
+		await getDb()
+			.insert(sessionUsageRuns)
+			.values([
+				{ sessionId: "u1", runKey: "old", createdAt: at(-RECEIPT_RETENTION_MS - 60_000) },
+				{ sessionId: "u1", runKey: "fresh", createdAt: at(-RECEIPT_RETENTION_MS + 3_600_000) },
+			]);
+		const result = await runRetentionPass();
+		expect(result.disabled).toBe(true);
+		expect(result.usageReceiptsDeleted).toBe(1);
+		const left = await getDb().select().from(sessionUsageRuns);
+		expect(left.map((r) => r.runKey)).toEqual(["fresh"]);
+		await getDb().delete(sessionUsageRuns);
+	});
+
 	test("the boundary: one second older than the cutoff goes, a second inside it stays", async () => {
 		await seedSession("r1");
 		const now = new Date();

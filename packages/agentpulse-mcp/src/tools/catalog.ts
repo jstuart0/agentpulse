@@ -42,6 +42,30 @@ export function registerCatalogTools(ctx: ToolContext, flags: ScopeFlags): void 
 		registerReadTool(
 			ctx,
 			{
+				name: "get_usage_summary",
+				description:
+					"Token usage and an ESTIMATED cost by model for the sessions whose usage changed in the last `days` (default 30, up to 90), for the same `owner` and machine (`host` or `no_host`) scopes as get_stats. Costs are estimates from published list prices, never a bill; a model with no published price counts tokens but no cost (`unpricedTokens`), and `costLowerBound` means some usage could only be priced in part. Only sessions the caller may read are counted. The server must confirm the owner and machine scope it applied or the response is refused. When `degraded` is true the totals are unavailable right now.",
+				inputSchema: {
+					owner: OWNER_SCOPE.optional(),
+					host: HOST_NAME,
+					no_host: NO_HOST,
+					days: z.number().int().min(1).max(90).optional(),
+				},
+			},
+			async (args, client) => {
+				const host = resolveHostFilter(args);
+				const usage = await client.getUsageAggregate({ owner: args.owner, host, days: args.days });
+				assertOwnerScopeEchoed(args.owner, usage.ownerScope);
+				assertHostFilterEchoed(host, usage.hostFilter);
+				return usage.degraded
+					? { ...usage, note: "Usage totals are unavailable right now; retry in a minute." }
+					: usage;
+			},
+		);
+
+		registerReadTool(
+			ctx,
+			{
 				name: "search",
 				description:
 					"Full-text search across session metadata and event content (FTS5/ILIKE-backed).",

@@ -36,6 +36,12 @@ spec:
         - name: agentpulse
           port: 3000
 
+    - match: Host(`agentpulse.example.com`) && Path(`/api/v1/hooks/usage`)
+      kind: Rule
+      services:
+        - name: agentpulse
+          port: 3000
+
     # Static assets — Vite-built JS chunks, CSS, fonts, images. Public so
     # the browser can lazy-load route chunks without each fetch bouncing
     # to the upstream IdP (which returns a 302 with HTML body, breaking

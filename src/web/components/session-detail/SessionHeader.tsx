@@ -25,7 +25,7 @@ import { AgentTypeBadge } from "../AgentTypeBadge.js";
 import { OwnerChip } from "../OwnerChip.js";
 import { SessionHostTag } from "../SessionHostTag.js";
 import { StatusBadge } from "../StatusBadge.js";
-import { AnalysisConsentToggle } from "./AnalysisConsentToggle.js";
+import { AnalysisConsentSwitch } from "./AnalysisConsentSwitch.js";
 import { InlineRename } from "./InlineRename.js";
 import { SessionOverflowMenu } from "./SessionOverflowMenu.js";
 import { FilterToggle, ModeButton, ScrollJumpControls } from "./SharedControls.js";
@@ -246,7 +246,7 @@ export function SessionHeader(props: SessionHeaderProps) {
 				<div className="ml-auto flex items-center gap-2 flex-shrink-0">
 					<div className="hidden md:flex items-center gap-2">
 						<ScrollJumpControls onTop={onJumpTop} onBottom={onJumpBottom} />
-						<AnalysisConsentToggle session={session} />
+						<AnalysisConsentSwitch session={session} />
 						{ackAction && (
 							<button
 								type="button"

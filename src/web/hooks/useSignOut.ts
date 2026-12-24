@@ -1,5 +1,6 @@
+import { PENDING_KEY_PREFIX } from "../../shared/quick-launch-keys.js";
 import { browserStorage } from "../lib/id-set-storage.js";
-import { purgeAllPromptDrafts } from "../lib/prompt-draft-keys.js";
+import { purgeAllPromptDrafts, purgeKeysWithPrefix } from "../lib/prompt-draft-keys.js";
 import { useUserStore } from "../stores/user-store.js";
 
 /**
@@ -27,6 +28,13 @@ export function useSignOut() {
 
 	async function handleSignOut() {
 		purgeAllPromptDrafts(browserStorage());
+		// The New session dialog (when it has loaded) forgets its remembered form and unsaved attempt.
+		window.dispatchEvent(new Event("agentpulse:sign-out"));
+		try {
+			purgeKeysWithPrefix(window.sessionStorage, PENDING_KEY_PREFIX);
+		} catch {
+			// No session storage: nothing was kept.
+		}
 		if (signOutUrl?.startsWith("/api/")) {
 			// Local session: POST to the session-specific logout endpoint.
 			await fetch(signOutUrl, { method: "POST", credentials: "same-origin" }).catch(() => {});

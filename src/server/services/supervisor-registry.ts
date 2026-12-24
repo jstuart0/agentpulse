@@ -4,6 +4,7 @@
 import { desc, eq, sql } from "drizzle-orm";
 import type {
 	SupervisorOutboxState,
+	SupervisorRateLimits,
 	SupervisorRecord,
 	SupervisorRegistrationInput,
 } from "../../shared/types.js";
@@ -25,6 +26,7 @@ import {
 	isSupervisorLive,
 } from "./supervisor-liveness.js";
 import { type OutboxChange, outboxStateOf, sameOutboxState } from "./supervisor-outbox-state.js";
+import { type RateLimitsChange, rateLimitsOf, sameRateWindows } from "./supervisor-rate-limits.js";
 
 function nowIso() {
 	return new Date().toISOString();
@@ -32,6 +34,12 @@ function nowIso() {
 
 function leaseExpiryIso(base = Date.now()) {
 	return new Date(base + HEARTBEAT_LEASE_MS).toISOString();
+}
+
+/** The Codex rate-limit windows, present only when the row holds some. */
+function rateLimitsField(row: object): { codexRateLimits?: SupervisorRateLimits } {
+	const limits = rateLimitsOf(row);
+	return limits ? { codexRateLimits: limits } : {};
 }
 
 /** The outbox state, present only when the row holds one. */
@@ -56,6 +64,7 @@ function mapSupervisor(row: typeof supervisors.$inferSelect, nowMs = Date.now())
 		heartbeatLeaseExpiresAt: row.heartbeatLeaseExpiresAt,
 		excludeRulesState: excludeRulesStateOf(row),
 		...outboxField(row),
+		...rateLimitsField(row),
 		enrollmentState: (row.enrollmentState as SupervisorRecord["enrollmentState"]) ?? "active",
 		createdAt: row.createdAt,
 		updatedAt: row.updatedAt,
@@ -229,10 +238,42 @@ async function recordOutboxState(
 	}
 }
 
+/** How the rate-limits column is written; replaceable so a test can make the write fail. */
+type RateLimitsWriter = (id: string, text: string) => Promise<void>;
+
+async function writeRateLimits(id: string, text: string) {
+	await getDb().update(supervisors).set({ codexRateLimits: text }).where(eq(supervisors.id, id));
+}
+
+let rateLimitsWriteWarned = false;
+
+/**
+ * Stores the host's Codex windows only when they differ (ignoring `observedAt`), as its own statement: a
+ * failed write is logged once and swallowed, because a heartbeat that fails makes the supervisor exit.
+ */
+async function recordRateLimits(
+	id: string,
+	existing: object,
+	change: RateLimitsChange | undefined,
+	write: RateLimitsWriter,
+) {
+	if (!change || change.kind !== "set") return;
+	if (sameRateWindows(rateLimitsOf(existing), change.value)) return;
+	try {
+		await write(id, JSON.stringify(change.value));
+	} catch {
+		if (rateLimitsWriteWarned) return;
+		rateLimitsWriteWarned = true;
+		console.warn(JSON.stringify({ kind: "heartbeat_rate_limits_failed", level: "warn" }));
+	}
+}
+
 export async function heartbeatSupervisor(
 	id: string,
 	outbox?: OutboxChange,
 	writeOutbox: OutboxWriter = writeOutboxState,
+	rateLimits?: RateLimitsChange,
+	writeLimits: RateLimitsWriter = writeRateLimits,
 ) {
 	const timestamp = nowIso();
 	const leaseExpiry = leaseExpiryIso();
@@ -253,6 +294,7 @@ export async function heartbeatSupervisor(
 		})
 		.where(eq(supervisors.id, id));
 	await recordOutboxState(id, existing, outbox, writeOutbox);
+	await recordRateLimits(id, existing, rateLimits, writeLimits);
 
 	const [row] = await getDb().select().from(supervisors).where(eq(supervisors.id, id)).limit(1);
 	return row ? mapSupervisor(row) : null;

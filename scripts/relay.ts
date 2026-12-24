@@ -27,6 +27,7 @@ import {
 	mkdtempSync,
 	openSync,
 	readFileSync,
+	readSync,
 	realpathSync,
 	rmSync,
 	statSync,
@@ -323,6 +324,8 @@ export type ExcludeProbeFs = {
 		nlink: number;
 		size: number;
 		mtimeMs: number;
+		/** Absent from a test's fake; a real stat always has it. */
+		ctimeMs?: number;
 	};
 };
 
@@ -337,9 +340,18 @@ export function excludeRulesSignature(
 	home: string,
 	fs: ExcludeProbeFs = { statSync, lstatSync },
 ): string {
+	return trustedFileSignature(home, EXCLUDE_RULES_RELATIVE_PATH, fs);
+}
+
+/** `excludeRulesSignature` for any file under the home's `.agentpulse` directory (the enrollment file shares it). */
+export function trustedFileSignature(
+	home: string,
+	relativePath: string,
+	fs: ExcludeProbeFs = { statSync, lstatSync },
+): string {
 	const code = (err: unknown) => (err as { code?: string }).code ?? "ERR";
-	const rulesPath = join(home, EXCLUDE_RULES_RELATIVE_PATH);
-	const dirPath = dirname(rulesPath);
+	const filePath = join(home, relativePath);
+	const dirPath = dirname(filePath);
 	let dirPart: string;
 	try {
 		const st = fs.statSync(dirPath);
@@ -353,8 +365,8 @@ export function excludeRulesSignature(
 		return dirPart;
 	}
 	try {
-		const st = fs.lstatSync(rulesPath);
-		return `${dirPart}|f:${st.dev}:${st.ino}:${st.mode}:${st.uid}:${st.nlink}:${st.size}:${st.mtimeMs}`;
+		const st = fs.lstatSync(filePath);
+		return `${dirPart}|f:${st.dev}:${st.ino}:${st.mode}:${st.uid}:${st.nlink}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
 	} catch (err) {
 		return `${dirPart}|f!${code(err)}`;
 	}
@@ -454,14 +466,57 @@ export function isSkipHeaderValue(value: string | null | undefined): boolean {
 	return isSkipValue(value);
 }
 
-export function loadExcludeRules(
+/** The words the trust check puts around one file: what to call it, how to recreate it, and its size limit. */
+export interface TrustedFileWording {
+	/** "rules file": the file's name in a sentence ("the rules file is a symlink"). */
+	noun: string;
+	/** What to run to make the file again, as it appears after "recreate it with". */
+	recreateHint: string;
+	/** The limit as a person reads it ("64 KiB"). */
+	sizeLabel: string;
+	maxBytes: number;
+}
+
+export type TrustedFileRead =
+	| { state: "none" }
+	| {
+			state: "invalid";
+			reason: string;
+			/** Set when the fault is the file's (not the directory's). */
+			file?: { stat: StatLike; resolvedPath: string };
+	  }
+	| { state: "ok"; content: string; stat: StatLike; resolvedPath: string };
+
+const RULES_FILE_WORDING: TrustedFileWording = {
+	noun: "rules file",
+	recreateHint: "`agentpulse exclude add`",
+	sizeLabel: "64 KiB",
+	maxBytes: MAX_RULES_FILE_BYTES,
+};
+
+/**
+ * Reads one file under the account's `.agentpulse` directory, trusting it only if the directory and the file
+ * are the caller's own, not writable by others, not links, and not too big. Missing is `none`; anything
+ * doubtful is `invalid` with a sentence for a person. The rules file and the Codex enrollment file both go
+ * through this, so they are judged the same way. `relativePath` is `.agentpulse/<name>`.
+ */
+export function readTrustedAgentpulseFile(
 	home: string,
+	relativePath: string,
+	wording: TrustedFileWording,
 	provider: ExcludeRulesFsProvider = {},
-): LoadExcludeRulesResult {
+): TrustedFileRead {
 	const p = mergeProvider(provider);
-	const path = join(home, EXCLUDE_RULES_RELATIVE_PATH);
+	const path = join(home, relativePath);
 	const dirPath = dirname(path);
 	const currentUid = p.getuid();
+	const { noun, recreateHint } = wording;
+	const invalidDir = (reason: string): TrustedFileRead => ({ state: "invalid", reason });
+	const invalidAt = (reason: string, stat: StatLike, resolvedPath: string): TrustedFileRead => ({
+		state: "invalid",
+		reason,
+		file: { stat, resolvedPath },
+	});
 
 	let realDir: string;
 	try {
@@ -471,73 +526,51 @@ export function loadExcludeRules(
 			// realpath fails "not found" for a link whose target is missing as
 			// well as for a path that isn't there; only the second is "no rules".
 			if (isDanglingLink(dirPath, p)) {
-				return {
-					state: "invalid",
-					rules: [],
-					reason: "the .agentpulse path is a link that points nowhere",
-				};
+				return invalidDir("the .agentpulse path is a link that points nowhere");
 			}
-			return { state: "none", rules: [] };
+			return { state: "none" };
 		}
-		return { state: "invalid", rules: [], reason: "could not resolve the .agentpulse directory" };
+		return invalidDir("could not resolve the .agentpulse directory");
 	}
 
-	// Only "not found" means "no rules". The file is looked up before the
-	// directory is judged, so an untrusted directory with no rules file is
+	// Only "not found" means "no file". The file is looked up before the
+	// directory is judged, so an untrusted directory with no file is
 	// still "none" (the shell never lists such a directory either), while
 	// any other lookup failure — an unsearchable directory, an I/O error —
 	// is invalid, never silently "none".
-	const resolvedPath = join(realDir, "exclude");
+	const resolvedPath = join(realDir, basename(path));
 	let initialLstat: StatLike;
 	try {
 		initialLstat = p.lstat(path);
 	} catch (err) {
-		if (isNotFound(err)) return { state: "none", rules: [] };
-		return {
-			state: "invalid",
-			rules: [],
-			reason: "the rules file could not be looked up (is the .agentpulse directory searchable?)",
-		};
+		if (isNotFound(err)) return { state: "none" };
+		return invalidDir(
+			`the ${noun} could not be looked up (is the .agentpulse directory searchable?)`,
+		);
 	}
 
 	let dirStat: StatLike;
 	try {
 		dirStat = p.lstat(realDir);
 	} catch {
-		return { state: "invalid", rules: [], reason: "could not inspect the .agentpulse directory" };
+		return invalidDir("could not inspect the .agentpulse directory");
 	}
-	if (!dirStat.isDirectory()) {
-		return { state: "invalid", rules: [], reason: "the .agentpulse path is not a directory" };
-	}
+	if (!dirStat.isDirectory()) return invalidDir("the .agentpulse path is not a directory");
 	if (process.platform === "win32") {
 		const windowsDirReason = checkWindowsSecurityAt(realDir);
-		if (windowsDirReason) {
-			return {
-				state: "invalid",
-				rules: [],
-				reason: `the .agentpulse directory ${windowsDirReason}`,
-			};
-		}
+		if (windowsDirReason) return invalidDir(`the .agentpulse directory ${windowsDirReason}`);
 	} else {
 		if (currentUid !== undefined && dirStat.uid !== currentUid) {
-			return {
-				state: "invalid",
-				rules: [],
-				reason: "the .agentpulse directory is not owned by you",
-			};
+			return invalidDir("the .agentpulse directory is not owned by you");
 		}
 		if ((dirStat.mode & 0o022) !== 0) {
-			return {
-				state: "invalid",
-				rules: [],
-				reason: "the .agentpulse directory is group- or world-writable",
-			};
+			return invalidDir("the .agentpulse directory is group- or world-writable");
 		}
 	}
 
 	if (initialLstat.isSymbolicLink()) {
-		return invalidFile(
-			"the rules file is a symlink; recreate it with `agentpulse exclude add`",
+		return invalidAt(
+			`the ${noun} is a symlink; recreate it with ${recreateHint}`,
 			initialLstat,
 			resolvedPath,
 		);
@@ -549,81 +582,97 @@ export function loadExcludeRules(
 	} catch (err) {
 		const code = (err as NodeJS.ErrnoException).code;
 		if (code === "EACCES" || code === "EPERM") {
-			return invalidFile("the rules file is unreadable", initialLstat, resolvedPath);
+			return invalidAt(`the ${noun} is unreadable`, initialLstat, resolvedPath);
 		}
-		return invalidFile(
-			"the rules file changed while it was being opened",
-			initialLstat,
-			resolvedPath,
-		);
+		return invalidAt(`the ${noun} changed while it was being opened`, initialLstat, resolvedPath);
 	}
 
 	try {
 		const opened = p.fstat(fd);
 		if (opened.dev !== initialLstat.dev || opened.ino !== initialLstat.ino) {
-			return invalidFile("the rules file changed while it was being opened", opened, resolvedPath);
+			return invalidAt(`the ${noun} changed while it was being opened`, opened, resolvedPath);
 		}
 		if (!opened.isFile()) {
-			return invalidFile("the rules file is not a regular file", opened, resolvedPath);
+			return invalidAt(`the ${noun} is not a regular file`, opened, resolvedPath);
 		}
 		if (opened.nlink > 1) {
-			return invalidFile(
-				"the rules file is a hardlink; recreate it with `agentpulse exclude add`",
+			return invalidAt(
+				`the ${noun} is a hardlink; recreate it with ${recreateHint}`,
 				opened,
 				resolvedPath,
 			);
 		}
 
 		if (process.platform === "win32") {
-			const windowsReason = checkWindowsRulesFileSecurity(path, p, initialLstat);
-			if (windowsReason) {
-				return invalidFile(`the rules file ${windowsReason}`, opened, resolvedPath);
-			}
+			const windowsReason = checkWindowsFileSecurity(path, p, initialLstat, recreateHint);
+			if (windowsReason) return invalidAt(`the ${noun} ${windowsReason}`, opened, resolvedPath);
 		} else {
 			if (currentUid !== undefined && opened.uid !== currentUid) {
-				return invalidFile(
-					"the rules file is not owned by you; recreate it with `agentpulse exclude add`",
+				return invalidAt(
+					`the ${noun} is not owned by you; recreate it with ${recreateHint}`,
 					opened,
 					resolvedPath,
 				);
 			}
 			if ((opened.mode & 0o022) !== 0) {
-				return invalidFile(
-					"the rules file is group- or world-writable; run `chmod 600` on it, or recreate it with `agentpulse exclude add`",
+				return invalidAt(
+					`the ${noun} is group- or world-writable; run \`chmod 600\` on it, or recreate it with ${recreateHint}`,
 					opened,
 					resolvedPath,
 				);
 			}
 		}
 
-		if (opened.size > MAX_RULES_FILE_BYTES) {
-			return invalidFile("the rules file is larger than 64 KiB", opened, resolvedPath);
+		if (opened.size > wording.maxBytes) {
+			return invalidAt(`the ${noun} is larger than ${wording.sizeLabel}`, opened, resolvedPath);
 		}
 
 		let content: string;
 		try {
 			content = p.readFd(fd);
 		} catch {
-			return invalidFile("the rules file is unreadable", opened, resolvedPath);
+			return invalidAt(`the ${noun} is unreadable`, opened, resolvedPath);
 		}
-
-		const parsed = parseRulesContent(content, home, p);
-		if (parsed.invalidLine) {
-			return invalidFile(parsed.invalidLine.message, opened, resolvedPath, parsed.invalidLine.line);
-		}
-		if (parsed.rules.length === 0) {
-			return { state: "none", rules: [] };
-		}
-		return {
-			state: "ok",
-			rules: parsed.rules,
-			mode: opened.mode & 0o777,
-			mtimeMs: opened.mtimeMs,
-			resolvedPath,
-		};
+		return { state: "ok", content, stat: opened, resolvedPath };
 	} finally {
 		p.close(fd);
 	}
+}
+
+export function loadExcludeRules(
+	home: string,
+	provider: ExcludeRulesFsProvider = {},
+): LoadExcludeRulesResult {
+	const read = readTrustedAgentpulseFile(
+		home,
+		EXCLUDE_RULES_RELATIVE_PATH,
+		RULES_FILE_WORDING,
+		provider,
+	);
+	if (read.state === "none") return { state: "none", rules: [] };
+	if (read.state === "invalid") {
+		if (!read.file) return { state: "invalid", rules: [], reason: read.reason };
+		return invalidFile(read.reason, read.file.stat, read.file.resolvedPath);
+	}
+
+	const p = mergeProvider(provider);
+	const parsed = parseRulesContent(read.content, home, p);
+	if (parsed.invalidLine) {
+		return invalidFile(
+			parsed.invalidLine.message,
+			read.stat,
+			read.resolvedPath,
+			parsed.invalidLine.line,
+		);
+	}
+	if (parsed.rules.length === 0) return { state: "none", rules: [] };
+	return {
+		state: "ok",
+		rules: parsed.rules,
+		mode: read.stat.mode & 0o777,
+		mtimeMs: read.stat.mtimeMs,
+		resolvedPath: read.resolvedPath,
+	};
 }
 
 /** True when `path` is itself a symbolic link (whatever it points at): called only after realpath said "not found", so the link's target is what's missing. */
@@ -1356,13 +1405,14 @@ export function checkWindowsSecurityAt(targetPath: string): string | null {
  * already-opened descriptor, so a swap during the query needs its own
  * guard.
  */
-function checkWindowsRulesFileSecurity(
+function checkWindowsFileSecurity(
 	path: string,
 	p: ResolvedProvider,
 	beforeStat: StatLike,
+	recreateHint: string,
 ): string | null {
 	const reason = checkWindowsSecurityAt(path);
-	if (reason) return `${reason}; recreate it with \`agentpulse exclude add\`, or take ownership`;
+	if (reason) return `${reason}; recreate it with ${recreateHint}, or take ownership`;
 
 	let afterStat: StatLike;
 	try {
@@ -2549,6 +2599,15 @@ export function createRelayState() {
 			checkedAt: null as string | null,
 		},
 		relayHash: "",
+		/** Claude transcript usage (AGEN-164). */
+		usage: {
+			sessions: new Map<string, UsageSession>(),
+			loaded: false,
+			capability: null as { on: boolean; okAtMs: number } | null,
+			inFlight: 0,
+			expired: 0,
+			write: Promise.resolve() as Promise<void>,
+		},
 		/** Self-refresh (AGEN-155): how the last pass ended, and the release/manifest pair that had nothing to apply. */
 		selfUpdate: {
 			lastCode: null as string | null,
@@ -2621,6 +2680,8 @@ export type RelayPaths = {
 	installedFile: string;
 	/** Session ids that stay excluded across restarts: ids only, mode 0600. */
 	excludedSessionsFile: string;
+	/** Per-session Claude transcript usage state (AGEN-164): cursors, accumulators, what was acknowledged. Mode 0600. */
+	usageCursorsFile: string;
 };
 
 export type RelayContext = {
@@ -2704,13 +2765,35 @@ function resolveHome(envHome: string | undefined, homedir: () => string): string
 	}
 }
 
+/**
+ * The one Codex home rule (D16): `CODEX_HOME` counts only when it is non-empty and absolute, else
+ * `<home>/.codex`. A copy of `resolveCodexHome` in src/shared/codex-home.ts, which the relay can't import
+ * (it is one copied file); codex-home.test.ts runs both over one table. `null` when there is no absolute home. The relay prints no warning: it
+ * runs as a service, and the installer that wrote its hooks already said so.
+ */
+export function relayCodexHome(
+	env: { CODEX_HOME?: string },
+	home: string,
+	platform: NodeJS.Platform = process.platform,
+): string | null {
+	// The same predicate as `isAbsoluteCodexHome` (src/shared/codex-home.ts): on Windows only `C:\`, `C:/` and
+	// `\\server\share` name one place; `\Codex` and `/Codex` depend on the current drive.
+	const absolute = (v: string) =>
+		platform === "win32" ? /^([A-Za-z]:[\\/]|\\\\[^\\/])/.test(v) : v.startsWith("/");
+	const value = env.CODEX_HOME;
+	if (typeof value === "string" && value.length > 0 && absolute(value)) return value;
+	// With no usable home there is no Codex home: a relative path here would resolve against the relay's
+	// working directory, so nothing is read or written (null).
+	return home.length > 0 && absolute(home) ? join(home, ".codex") : null;
+}
+
 export function resolveRelayPaths(
 	config: RelayConfig,
 	env: { HOME?: string; CODEX_HOME?: string },
 	scriptPath: string,
 ): RelayPaths {
 	const home = env.HOME ?? "";
-	const codexHome = env.CODEX_HOME || join(home, ".codex");
+	const codexHome = relayCodexHome(env, home);
 	const hookQueueDir = join(config.stateDir, "hook-queue");
 	return {
 		stateDir: config.stateDir,
@@ -2722,11 +2805,12 @@ export function resolveRelayPaths(
 		localSessionsFile: join(config.stateDir, "local-sessions.json"),
 		pullStateFile: join(config.stateDir, "codex-pull-state.json"),
 		home,
-		codexIndexFile: join(codexHome, "session_index.jsonl"),
+		codexIndexFile: codexHome ? join(codexHome, "session_index.jsonl") : "",
 		installedStatuslineFile: join(home, ".claude", "statusline-agentpulse.sh"),
 		relayScriptFile: scriptPath,
 		installedFile: join(config.stateDir, "installed.json"),
 		excludedSessionsFile: join(config.stateDir, "excluded-sessions.json"),
+		usageCursorsFile: join(config.stateDir, "usage-cursors.json"),
 	};
 }
 
@@ -3231,6 +3315,727 @@ export async function checkDriftTick(ctx: RelayContext) {
 	}
 	await writeStatusFile(ctx);
 	await runSelfUpdateTick(ctx);
+}
+
+// BEGIN agent-usage-claude embed: generated from src/shared/agent-usage-claude.ts by `bun run embed:relay-update`; edit the source, never this block
+/**
+ * Token usage from a Claude Code transcript (AGEN-164, relay plan). One line per streamed chunk of an API
+ * request carries `requestId`, `message.model` and `message.usage`; the chunks of one request repeat the
+ * same request with growing output counts, so a request counts once, at the maximum of each counter. Only
+ * numbers and model ids are kept: no text from a line ever leaves this module, except the line's `cwd`,
+ * which the caller needs for the exclusion rule and which is never stored in the state.
+ *
+ * Embedded into `scripts/relay.ts` by `bun run embed:relay-update`; imports nothing.
+ */
+
+export const CLAUDE_TRANSCRIPT_RUN_KEY = "transcript";
+export const CLAUDE_TRANSCRIPT_MAX_LINE_CHARS = 256 * 1024;
+export const CLAUDE_TRANSCRIPT_MAX_MODELS = 8;
+const FINISHED_REQUEST_MEMORY = 64;
+const COUNTER_MAX = 100_000_000_000;
+
+interface ClaudeUsageCounters {
+	input: number;
+	cacheRead: number;
+	cacheWrite5m: number;
+	cacheWrite1h: number;
+	output: number;
+}
+
+export interface ClaudeTranscriptUsageState {
+	v: 1;
+	/** Finished requests, summed per model. */
+	models: Record<string, ClaudeUsageCounters>;
+	/** The request being streamed: its counters so far (the maximum seen of each). */
+	current: { requestId: string; model: string; counters: ClaudeUsageCounters } | null;
+	/** The most recent finished request ids, so a request resumed after another one is ignored. */
+	finished: string[];
+}
+
+export interface ClaudeUsageEntry {
+	model: string;
+	runKey: string;
+	input: number;
+	cachedInput: number;
+	cacheWrite5m: number;
+	cacheWrite1h: number;
+	output: number;
+}
+
+export type ClaudeLineResult =
+	| { kind: "usage"; cwd?: string }
+	| { kind: "other"; cwd?: string }
+	| {
+			kind: "skipped";
+			why: "too_long" | "not_json" | "foreign_session" | "bad_usage" | "too_many_models";
+	  };
+
+export interface ClaudeTranscriptUsageAccumulator {
+	feedLine(line: string): ClaudeLineResult;
+	entries(): ClaudeUsageEntry[];
+	state(): ClaudeTranscriptUsageState;
+	skipped(): number;
+}
+
+const zero = (): ClaudeUsageCounters => ({
+	input: 0,
+	cacheRead: 0,
+	cacheWrite5m: 0,
+	cacheWrite1h: 0,
+	output: 0,
+});
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+	return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function counter(v: unknown): number | null {
+	return typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= COUNTER_MAX ? v : null;
+}
+
+function validCounters(v: unknown): ClaudeUsageCounters | null {
+	if (!isPlainObject(v)) return null;
+	const out = zero();
+	for (const key of Object.keys(out) as (keyof ClaudeUsageCounters)[]) {
+		const n = counter(v[key]);
+		if (n === null) return null;
+		out[key] = n;
+	}
+	return out;
+}
+
+const MODEL_PATTERN = /^[A-Za-z0-9_.:/@+-]{1,128}$/;
+const REQUEST_PATTERN = /^[A-Za-z0-9_.:#-]{1,200}$/;
+
+function normalizeModel(model: string): string {
+	return model.replace(/\[[^\]]*\]$/, "");
+}
+
+/** What a saved state must be to be believed; anything else starts fresh. */
+function validState(raw: unknown): ClaudeTranscriptUsageState | null {
+	if (!isPlainObject(raw) || raw.v !== 1 || !isPlainObject(raw.models)) return null;
+	const names = Object.keys(raw.models);
+	if (names.length > CLAUDE_TRANSCRIPT_MAX_MODELS) return null;
+	const models: Record<string, ClaudeUsageCounters> = {};
+	for (const name of names) {
+		const counters = validCounters(raw.models[name]);
+		if (!MODEL_PATTERN.test(name) || !counters) return null;
+		models[name] = counters;
+	}
+	let current: ClaudeTranscriptUsageState["current"] = null;
+	if (raw.current !== null && raw.current !== undefined) {
+		const c = raw.current;
+		if (!isPlainObject(c)) return null;
+		const counters = validCounters(c.counters);
+		if (
+			typeof c.requestId !== "string" ||
+			!REQUEST_PATTERN.test(c.requestId) ||
+			typeof c.model !== "string" ||
+			!MODEL_PATTERN.test(c.model) ||
+			!counters
+		) {
+			return null;
+		}
+		current = { requestId: c.requestId, model: c.model, counters };
+	}
+	if (!Array.isArray(raw.finished) || raw.finished.length > FINISHED_REQUEST_MEMORY) return null;
+	if (!raw.finished.every((id) => typeof id === "string" && REQUEST_PATTERN.test(id))) return null;
+	return { v: 1, models, current, finished: [...(raw.finished as string[])] };
+}
+
+export function createClaudeTranscriptUsageAccumulator(
+	sessionId: string,
+	saved?: unknown,
+): ClaudeTranscriptUsageAccumulator {
+	const state: ClaudeTranscriptUsageState = validState(saved) ?? {
+		v: 1,
+		models: {},
+		current: null,
+		finished: [],
+	};
+	let skippedLines = 0;
+
+	function finishCurrent() {
+		const current = state.current;
+		if (!current) return;
+		const into = state.models[current.model] ?? zero();
+		for (const key of Object.keys(into) as (keyof ClaudeUsageCounters)[]) {
+			into[key] += current.counters[key];
+		}
+		state.models[current.model] = into;
+		state.finished.push(current.requestId);
+		if (state.finished.length > FINISHED_REQUEST_MEMORY) state.finished.shift();
+		state.current = null;
+	}
+
+	function skip(why: Extract<ClaudeLineResult, { kind: "skipped" }>["why"]): ClaudeLineResult {
+		skippedLines++;
+		return { kind: "skipped", why };
+	}
+
+	return {
+		feedLine(line) {
+			if (line.length > CLAUDE_TRANSCRIPT_MAX_LINE_CHARS) return skip("too_long");
+			let parsed: unknown;
+			try {
+				parsed = JSON.parse(line);
+			} catch {
+				return skip("not_json");
+			}
+			if (!isPlainObject(parsed)) return skip("not_json");
+			if (parsed.sessionId !== sessionId) return skip("foreign_session");
+			const cwd = typeof parsed.cwd === "string" ? parsed.cwd : undefined;
+			const message = parsed.message;
+			if (parsed.type !== "assistant" || !isPlainObject(message) || !isPlainObject(message.usage)) {
+				return { kind: "other", ...(cwd ? { cwd } : {}) };
+			}
+			const requestId = parsed.requestId;
+			const rawModel = message.model;
+			if (
+				typeof requestId !== "string" ||
+				!REQUEST_PATTERN.test(requestId) ||
+				typeof rawModel !== "string"
+			) {
+				return skip("bad_usage");
+			}
+			const model = normalizeModel(rawModel);
+			if (!MODEL_PATTERN.test(model)) return skip("bad_usage");
+			const u = message.usage;
+			const cache = isPlainObject(u.cache_creation) ? u.cache_creation : null;
+			const input = counter(u.input_tokens);
+			const output = counter(u.output_tokens);
+			const cacheRead = counter(u.cache_read_input_tokens ?? 0);
+			const w5 = cache ? counter(cache.ephemeral_5m_input_tokens ?? 0) : null;
+			const w1 = cache ? counter(cache.ephemeral_1h_input_tokens ?? 0) : null;
+			const creation = counter(u.cache_creation_input_tokens ?? 0);
+			if (input === null || output === null || cacheRead === null || creation === null) {
+				return skip("bad_usage");
+			}
+			// Without the per-ttl split, the whole write counts as the 5 minute kind (the default).
+			const cacheWrite5m = w5 !== null && w1 !== null ? w5 : creation;
+			const cacheWrite1h = w5 !== null && w1 !== null ? w1 : 0;
+			const counters: ClaudeUsageCounters = {
+				input,
+				cacheRead,
+				cacheWrite5m,
+				cacheWrite1h,
+				output,
+			};
+			if (state.current && state.current.requestId === requestId) {
+				for (const key of Object.keys(counters) as (keyof ClaudeUsageCounters)[]) {
+					state.current.counters[key] = Math.max(state.current.counters[key], counters[key]);
+				}
+				return { kind: "usage", ...(cwd ? { cwd } : {}) };
+			}
+			// Another request: a repeat of one already finished is ignored (streamed chunks interleave rarely).
+			if (state.finished.includes(requestId)) return { kind: "other", ...(cwd ? { cwd } : {}) };
+			const known = Object.keys(state.models);
+			if (
+				!known.includes(model) &&
+				known.length + (state.current && !known.includes(state.current.model) ? 1 : 0) >=
+					CLAUDE_TRANSCRIPT_MAX_MODELS
+			) {
+				return skip("too_many_models");
+			}
+			finishCurrent();
+			state.current = { requestId, model, counters };
+			return { kind: "usage", ...(cwd ? { cwd } : {}) };
+		},
+
+		entries() {
+			const totals = new Map<string, ClaudeUsageCounters>();
+			for (const [model, c] of Object.entries(state.models)) totals.set(model, { ...c });
+			if (state.current) {
+				const into = totals.get(state.current.model) ?? zero();
+				for (const key of Object.keys(into) as (keyof ClaudeUsageCounters)[]) {
+					into[key] += state.current.counters[key];
+				}
+				totals.set(state.current.model, into);
+			}
+			return [...totals].map(([model, c]) => ({
+				model,
+				runKey: CLAUDE_TRANSCRIPT_RUN_KEY,
+				input: c.input,
+				cachedInput: c.cacheRead,
+				cacheWrite5m: c.cacheWrite5m,
+				cacheWrite1h: c.cacheWrite1h,
+				output: c.output,
+			}));
+		},
+
+		state: () => JSON.parse(JSON.stringify(state)) as ClaudeTranscriptUsageState,
+		skipped: () => skippedLines,
+	};
+}
+// END agent-usage-claude embed
+
+// ── Claude transcript usage (AGEN-164) ───────────────────────────────────────
+//
+// Observed Claude sessions report per-model token counts read from the session's own transcript, on this
+// machine only. The relay never posts transcript text: the accumulator keeps numbers and model ids. Reads are
+// bound to the session (basename, root, no link, fstat), judged by the exclude rules line by line, and every
+// post asks the gate again right before it leaves.
+
+const USAGE_ROUTE = "/api/v1/hooks/usage";
+const USAGE_READ_MAX_BYTES = 1024 * 1024;
+const USAGE_READ_MAX_LINES = 2000;
+const USAGE_MAX_SESSIONS = 512;
+const USAGE_EXPIRY_MS = 7 * 24 * 3_600_000;
+const USAGE_STOP_POST_GAP_MS = 30_000;
+const USAGE_CAPABILITY_GRACE_MS = 2 * 3_600_000;
+const USAGE_MAX_IN_FLIGHT = 2;
+const USAGE_SWEEP_MAX_SESSIONS = 20;
+const USAGE_RETRY_BASE_MS = 30_000;
+const USAGE_FAIL_BASE_MS = 60_000;
+const USAGE_BACKOFF_MAX_MS = 3_600_000;
+const USAGE_SESSION_ID_RE = /^[A-Za-z0-9_.:#-]{1,128}$/;
+const USAGE_HOOK_EVENTS = new Set(["SessionStart", "Stop", "SubagentStop", "SessionEnd"]);
+
+export type UsageSession = {
+	cursor: number;
+	path: string;
+	dev: number;
+	ino: number;
+	acc: ClaudeTranscriptUsageState | null;
+	/** The latest counters read, as the JSON of the entries to send; what the server last accepted is `acked`. */
+	last: string;
+	acked: string;
+	backoffUntilMs: number;
+	failures: number;
+	lastPostAtMs: number;
+	lastUsedAtMs: number;
+	ended: boolean;
+	/** The cursor sits inside a line longer than one read; the rest of that line is discarded up to its newline. */
+	skipping?: boolean;
+	/** Process memory only: when the sweep last read this session, so the sweep's turns rotate. */
+	lastReadAtMs?: number;
+};
+
+function backoffDelay(base: number, failures: number): number {
+	return Math.min(USAGE_BACKOFF_MAX_MS, base * 2 ** Math.max(0, failures - 1));
+}
+
+function usageRoots(ctx: RelayContext): string[] {
+	const roots: string[] = [];
+	const home = ctx.accountHome();
+	if (home) roots.push(join(home, ".claude", "projects"));
+	const config = process.env.CLAUDE_CONFIG_DIR;
+	if (config && isAbsolute(config)) roots.push(join(config, "projects"));
+	const real: string[] = [];
+	for (const root of roots) {
+		try {
+			real.push(realpathSync(root));
+		} catch {
+			// not there
+		}
+	}
+	return real;
+}
+
+type OpenedTranscript = { fd: number; dev: number; ino: number; size: number };
+
+/** Opens the session's transcript when, and only when, it is that session's own plain file under a Claude projects directory. */
+function openUsageTranscript(
+	ctx: RelayContext,
+	sessionId: string,
+	path: unknown,
+	bound?: { path: string; dev: number; ino: number },
+): OpenedTranscript | null {
+	if (typeof path !== "string" || !isAbsolute(path) || basename(path) !== `${sessionId}.jsonl`) {
+		return null;
+	}
+	if (bound && bound.path !== path) return null;
+	try {
+		if (lstatSync(path).isSymbolicLink()) return null;
+		const real = realpathSync(path);
+		const underRoot = usageRoots(ctx).some((root) => real === root || real.startsWith(root + sep));
+		if (!underRoot) return null;
+		const fd = openSync(real, fsConstants.O_RDONLY | O_NOFOLLOW);
+		try {
+			const opened = fstatSync(fd);
+			const named = statSync(real);
+			const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+			if (
+				!opened.isFile() ||
+				(uid !== undefined && opened.uid !== uid) ||
+				opened.dev !== named.dev ||
+				opened.ino !== named.ino ||
+				(bound && bound.ino !== 0 && (bound.dev !== opened.dev || bound.ino !== opened.ino))
+			) {
+				closeSync(fd);
+				return null;
+			}
+			return { fd, dev: opened.dev, ino: opened.ino, size: opened.size };
+		} catch (error) {
+			closeSync(fd);
+			throw error;
+		}
+	} catch {
+		return null;
+	}
+}
+
+function validUsageSession(raw: unknown): UsageSession | null {
+	if (!raw || typeof raw !== "object") return null;
+	const o = raw as Record<string, unknown>;
+	const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+	const cursor = num(o.cursor);
+	const dev = num(o.dev);
+	const ino = num(o.ino);
+	const lastUsedAtMs = num(o.lastUsedAtMs);
+	if (
+		cursor === null ||
+		dev === null ||
+		ino === null ||
+		lastUsedAtMs === null ||
+		typeof o.path !== "string" ||
+		typeof o.last !== "string" ||
+		typeof o.acked !== "string" ||
+		o.last.length > 16_384 ||
+		o.acked.length > 16_384
+	) {
+		return null;
+	}
+	return {
+		cursor,
+		path: o.path,
+		dev,
+		ino,
+		acc: (o.acc as ClaudeTranscriptUsageState | null) ?? null,
+		last: o.last,
+		acked: o.acked,
+		backoffUntilMs: num(o.backoffUntilMs) ?? 0,
+		failures: num(o.failures) ?? 0,
+		lastPostAtMs: num(o.lastPostAtMs) ?? 0,
+		lastUsedAtMs,
+		ended: o.ended === true,
+		...(o.skipping === true ? { skipping: true } : {}),
+	};
+}
+
+async function loadUsageState(ctx: RelayContext) {
+	const usage = ctx.state.usage;
+	if (usage.loaded) return;
+	usage.loaded = true;
+	try {
+		const parsed = JSON.parse(await readFile(ctx.paths.usageCursorsFile, "utf-8")) as {
+			v?: unknown;
+			sessions?: unknown;
+		};
+		if (parsed?.v !== 1 || !parsed.sessions || typeof parsed.sessions !== "object") return;
+		for (const [id, raw] of Object.entries(parsed.sessions)) {
+			const entry = validUsageSession(raw);
+			if (entry && USAGE_SESSION_ID_RE.test(id) && usage.sessions.size < USAGE_MAX_SESSIONS) {
+				usage.sessions.set(id, entry);
+			}
+		}
+	} catch {
+		// absent or corrupt: starts fresh
+	}
+}
+
+function saveUsageState(ctx: RelayContext): Promise<void> {
+	const usage = ctx.state.usage;
+	const snapshot = JSON.stringify({ v: 1, sessions: Object.fromEntries(usage.sessions) });
+	usage.write = usage.write
+		.catch(() => {})
+		.then(() => replacePrivateFile(ctx.paths.usageCursorsFile, snapshot))
+		.catch((error) => ctx.log(`[relay] couldn't save usage state: ${errorMessage(error)}`));
+	return usage.write;
+}
+
+function touchUsageSession(ctx: RelayContext, id: string, entry: UsageSession) {
+	const sessions = ctx.state.usage.sessions;
+	entry.lastUsedAtMs = ctx.now();
+	sessions.delete(id);
+	sessions.set(id, entry);
+	while (sessions.size > USAGE_MAX_SESSIONS) {
+		const oldest = sessions.keys().next().value;
+		if (oldest === undefined) break;
+		sessions.delete(oldest);
+	}
+}
+
+function usageCapabilityOn(ctx: RelayContext): boolean {
+	const cap = ctx.state.usage.capability;
+	return cap?.on === true && ctx.now() - cap.okAtMs <= USAGE_CAPABILITY_GRACE_MS;
+}
+
+/** Reads `features.sessionUsage` from the server's capabilities. Failures keep the last answer for 2 h; a 404 or an unreadable body turns it off at once. */
+export async function checkCapabilitiesTick(ctx: RelayContext) {
+	const usage = ctx.state.usage;
+	try {
+		const res = await remoteFetch(ctx, "/api/v1/capabilities");
+		if (!res.ok) {
+			if (res.status === 404) usage.capability = { on: false, okAtMs: ctx.now() };
+			return;
+		}
+		const body = (await res.json().catch(() => null)) as {
+			features?: { sessionUsage?: unknown };
+		} | null;
+		usage.capability = { on: body?.features?.sessionUsage === true, okAtMs: ctx.now() };
+	} catch {
+		// unreachable: the last answer stands until the grace runs out
+	}
+}
+
+/** Reads the transcript forward from the cursor. Returns false when the session is stopped for good or held. */
+function readUsagePass(
+	ctx: RelayContext,
+	id: string,
+	entry: UsageSession,
+): "ok" | "stopped" | "held" {
+	const opened = openUsageTranscript(ctx, id, entry.path, entry);
+	if (!opened) return "ok";
+	try {
+		let cursor = entry.cursor;
+		let accState = entry.acc;
+		if (opened.size < cursor) {
+			cursor = 0;
+			accState = null;
+			entry.skipping = false;
+		}
+		if (opened.size === cursor) return "ok";
+		const length = Math.min(opened.size - cursor, USAGE_READ_MAX_BYTES);
+		const buffer = Buffer.alloc(length);
+		let got = 0;
+		while (got < length) {
+			const n = readSync(opened.fd, buffer, got, length - got, cursor + got);
+			if (n === 0) break;
+			got += n;
+		}
+		// A line longer than one read is skipped in read-sized chunks, the cursor moving on each pass, until
+		// its newline turns up; nothing of it is kept.
+		let start = 0;
+		if (entry.skipping) {
+			const newline = buffer.subarray(0, got).indexOf(0x0a);
+			if (newline < 0) {
+				entry.cursor = cursor + got;
+				entry.acc = accState;
+				return "ok";
+			}
+			start = newline + 1;
+			entry.skipping = false;
+		}
+		const text = buffer.toString("utf-8", start, got);
+		const end = text.lastIndexOf("\n");
+		if (end < 0) {
+			if (start > 0) {
+				// The oversized line just ended in this chunk and only the start of the next line follows: keep that
+				// partial line (the cursor moves to its first byte) rather than skipping it.
+				entry.cursor = cursor + start;
+				entry.acc = accState;
+			} else if (got >= USAGE_READ_MAX_BYTES) {
+				entry.skipping = true;
+				entry.cursor = cursor + got;
+				entry.acc = accState;
+			}
+			return "ok";
+		}
+		const lines = text.slice(0, end).split("\n");
+		const acc = createClaudeTranscriptUsageAccumulator(id, accState);
+		let consumedChars = 0;
+		let seen = 0;
+		let lastCwd: string | undefined;
+		for (const line of lines) {
+			if (seen >= USAGE_READ_MAX_LINES) break;
+			seen++;
+			consumedChars += line.length + 1;
+			if (line === "") continue;
+			const result = acc.feedLine(line);
+			if (result.kind !== "skipped" && result.cwd && result.cwd !== lastCwd) {
+				lastCwd = result.cwd;
+				const verdict = gateSession(ctx, { sessionIds: [id], cwd: result.cwd });
+				if (!verdict.send) {
+					if (verdict.reason === "rules_invalid") return "held";
+					if (verdict.reason !== "no_cwd") return "stopped";
+				}
+			}
+		}
+		entry.cursor = cursor + start + Buffer.byteLength(text.slice(0, consumedChars), "utf-8");
+		entry.acc = acc.state();
+		entry.last = JSON.stringify(acc.entries());
+		entry.dev = opened.dev;
+		entry.ino = opened.ino;
+		return "ok";
+	} catch {
+		return "ok";
+	} finally {
+		closeSync(opened.fd);
+	}
+}
+
+function dropUsageSession(ctx: RelayContext, id: string) {
+	ctx.state.usage.sessions.delete(id);
+}
+
+/** Registers a Claude session on its first hook (SessionStart or later) and, on a turn end, reads and posts. */
+export async function noteUsageHook(
+	ctx: RelayContext,
+	payload: Record<string, unknown>,
+): Promise<void> {
+	const event = payload.hook_event_name;
+	const id = payload.session_id;
+	if (typeof event !== "string" || !USAGE_HOOK_EVENTS.has(event)) return;
+	if (typeof id !== "string" || !USAGE_SESSION_ID_RE.test(id)) return;
+	if (!usageCapabilityOn(ctx)) return;
+	await loadUsageState(ctx);
+	const usage = ctx.state.usage;
+	let entry = usage.sessions.get(id);
+	if (!entry) {
+		const transcript = payload.transcript_path;
+		const verdict = gateSession(ctx, {
+			sessionIds: [id],
+			cwd: typeof payload.cwd === "string" ? payload.cwd : undefined,
+		});
+		if (!verdict.send) return;
+		const opened = openUsageTranscript(ctx, id, transcript);
+		const startup = event === "SessionStart" && payload.source === "startup";
+		if (!opened && !(startup && typeof transcript === "string" && isAbsolute(transcript))) return;
+		// A startup transcript may not exist yet: it is bound (device and inode) at its first read.
+		const size = opened?.size ?? 0;
+		if (opened) closeSync(opened.fd);
+		entry = {
+			cursor: startup ? 0 : size,
+			path: transcript as string,
+			dev: opened?.dev ?? 0,
+			ino: opened?.ino ?? 0,
+			acc: null,
+			last: "[]",
+			acked: "[]",
+			backoffUntilMs: 0,
+			failures: 0,
+			lastPostAtMs: 0,
+			lastUsedAtMs: ctx.now(),
+			ended: false,
+		};
+		touchUsageSession(ctx, id, entry);
+	}
+	if (event === "SessionStart") {
+		await saveUsageState(ctx);
+		return;
+	}
+	if (event === "SessionEnd") entry.ended = true;
+	const pass = readUsagePass(ctx, id, entry);
+	if (pass === "stopped") {
+		dropUsageSession(ctx, id);
+		await saveUsageState(ctx);
+		return;
+	}
+	touchUsageSession(ctx, id, entry);
+	await saveUsageState(ctx);
+	const gap = ctx.now() - entry.lastPostAtMs;
+	if (event === "SessionEnd" || gap >= USAGE_STOP_POST_GAP_MS) await postUsage(ctx, id);
+}
+
+/** Sends the session's latest counters. Asks the gate again first: a rule added since the read stops it for good. */
+export async function postUsage(ctx: RelayContext, sessionId: string): Promise<void> {
+	const usage = ctx.state.usage;
+	const entry = usage.sessions.get(sessionId);
+	if (!entry || !usageCapabilityOn(ctx)) return;
+	if (ctx.now() < entry.backoffUntilMs || entry.last === entry.acked) return;
+	if (usage.inFlight >= USAGE_MAX_IN_FLIGHT) return;
+	const models = JSON.parse(entry.last) as unknown[];
+	if (models.length === 0) return;
+	const verdict = gateSession(ctx, {
+		sessionIds: [sessionId],
+		cwd: ctx.state.localSessions.get(sessionId)?.cwd,
+	});
+	if (!verdict.send) {
+		if (verdict.reason === "path" || verdict.reason === "sticky" || verdict.reason === "skip") {
+			dropUsageSession(ctx, sessionId);
+			await saveUsageState(ctx);
+		}
+		return;
+	}
+	const sent = entry.last;
+	entry.lastPostAtMs = ctx.now();
+	usage.inFlight++;
+	try {
+		const res = await remoteFetch(ctx, USAGE_ROUTE, {
+			method: "POST",
+			body: {
+				session_id: sessionId,
+				usage: { v: 1, agent: "claude_code", accounting: "anthropic", merge: "cumulative", models },
+			},
+		});
+		let wait = 0;
+		if (res.status === 200) {
+			const body = (await res.json().catch(() => null)) as { retry?: unknown } | null;
+			if (body && body.retry === false) {
+				entry.acked = sent;
+				entry.failures = 0;
+				entry.backoffUntilMs = 0;
+			} else {
+				entry.failures++;
+				wait = backoffDelay(USAGE_RETRY_BASE_MS, entry.failures);
+			}
+		} else if (res.status === 429) {
+			const seconds = Number(res.headers.get("Retry-After"));
+			entry.failures++;
+			wait =
+				(Number.isFinite(seconds) && seconds > 0
+					? Math.min(seconds * 1000, USAGE_BACKOFF_MAX_MS)
+					: backoffDelay(USAGE_FAIL_BASE_MS, entry.failures)) *
+				(1 + Math.random() * 0.2);
+		} else {
+			entry.failures++;
+			wait = backoffDelay(USAGE_FAIL_BASE_MS, entry.failures);
+		}
+		if (wait > 0) entry.backoffUntilMs = ctx.now() + wait;
+	} catch {
+		entry.failures++;
+		entry.backoffUntilMs = ctx.now() + backoffDelay(USAGE_FAIL_BASE_MS, entry.failures);
+	} finally {
+		usage.inFlight--;
+	}
+	await saveUsageState(ctx);
+}
+
+/** Delivers what hooks left behind: a final post that got no answer, or a tail nobody read yet. Runs at startup and every minute. */
+export async function sweepPendingUsageTick(ctx: RelayContext): Promise<void> {
+	const usage = ctx.state.usage;
+	await loadUsageState(ctx);
+	let changed = false;
+	for (const [id, entry] of [...usage.sessions]) {
+		if (ctx.now() - entry.lastUsedAtMs > USAGE_EXPIRY_MS) {
+			usage.sessions.delete(id);
+			usage.expired++;
+			changed = true;
+		}
+	}
+	if (changed) await saveUsageState(ctx);
+	if (!usageCapabilityOn(ctx)) return;
+	const pending: [string, UsageSession][] = [];
+	// Due deliveries first, then the sessions read longest ago; only this many are opened per run, and the
+	// rest wait for a later tick (a machine with hundreds of idle transcripts costs one slice a minute).
+	const due = (e: UsageSession) => e.last !== e.acked && ctx.now() >= e.backoffUntilMs;
+	const turn = [...usage.sessions]
+		.sort(
+			(a, b) =>
+				Number(due(b[1])) - Number(due(a[1])) ||
+				(a[1].lastReadAtMs ?? 0) - (b[1].lastReadAtMs ?? 0),
+		)
+		.slice(0, USAGE_SWEEP_MAX_SESSIONS);
+	for (const [id, entry] of turn) {
+		entry.lastReadAtMs = ctx.now();
+		const cursorBefore = entry.cursor;
+		const skippingBefore = entry.skipping === true;
+		const pass = readUsagePass(ctx, id, entry);
+		// A skip-only advance (an oversized line) changes nothing else, so it is saved here or a restart reads it again.
+		if (entry.cursor !== cursorBefore || (entry.skipping === true) !== skippingBefore) {
+			changed = true;
+		}
+		if (pass === "stopped") {
+			dropUsageSession(ctx, id);
+			changed = true;
+			continue;
+		}
+		if (due(entry)) pending.push([id, entry]);
+	}
+	if (changed) await saveUsageState(ctx);
+	pending.sort((a, b) => a[1].lastUsedAtMs - b[1].lastUsedAtMs);
+	for (const [id] of pending) await postUsage(ctx, id);
 }
 
 // ── Self-refresh from a signed release (AGEN-155) ────────────────────────────
@@ -4403,12 +5208,12 @@ function isWithin(child: string, parent: string) {
 /**
  * F106 defense in depth: directories whose CLAUDE.md/AGENTS.md is never
  * synced — $HOME itself, any ancestor of it, and anything under ~/.claude or
- * ~/.codex (agent-global instructions and state). A relative cwd is refused.
+ * ~/.codex or the absolute CODEX_HOME (agent-global instructions and state). A relative cwd is refused.
  */
 export function isForbiddenCwd(
 	cwd: string,
 	home: string,
-	opts: { caseInsensitive?: boolean } = {},
+	opts: { caseInsensitive?: boolean; codexHome?: string | null } = {},
 ): boolean {
 	if (!isAbsolute(cwd)) return true;
 	// F134: APFS and NTFS are case-insensitive by default, so ~/.Claude is ~/.claude.
@@ -4419,7 +5224,16 @@ export function isForbiddenCwd(
 	if (c === sep) return true;
 	if (!home || !isAbsolute(home)) return false;
 	const h = fold(resolve(home));
-	return isWithin(h, c) || isWithin(c, join(h, ".claude")) || isWithin(c, join(h, ".codex"));
+	const codexHome =
+		opts.codexHome === undefined
+			? relayCodexHome({ CODEX_HOME: process.env.CODEX_HOME }, home)
+			: opts.codexHome;
+	return (
+		isWithin(h, c) ||
+		isWithin(c, join(h, ".claude")) ||
+		isWithin(c, join(h, ".codex")) ||
+		(codexHome !== null && isWithin(c, fold(resolve(codexHome))))
+	);
 }
 
 async function realpathOr(path: string): Promise<string> {
@@ -5169,6 +5983,7 @@ export async function pushCodexNames(
 	}
 	if (rows.length === 0) return { ok: true };
 	const lines = jsonlLines(rows);
+	if (!ctx.paths.codexIndexFile) return { ok: false, error: "append failed: no Codex home" };
 	try {
 		// Ledger first: a crash between the two appends leaves an unused ledger
 		// row (harmless), never an index row that looks Codex-written.
@@ -5772,6 +6587,17 @@ async function enqueueHook(ctx: RelayContext, req: Request, url: URL) {
 	}
 	if (
 		url.pathname === "/api/v1/hooks" &&
+		payload &&
+		agentKey(item.agentType) === DEFAULT_AGENT_TYPE &&
+		typeof payload.hook_event_name === "string" &&
+		USAGE_HOOK_EVENTS.has(payload.hook_event_name)
+	) {
+		void noteUsageHook(ctx, payload as Record<string, unknown>).catch((error) =>
+			ctx.log(`[relay] usage read failed: ${errorMessage(error)}`),
+		);
+	}
+	if (
+		url.pathname === "/api/v1/hooks" &&
 		payload?.hook_event_name === "SessionStart" &&
 		identity.cwd &&
 		canUpload(ctx)
@@ -6345,6 +7171,12 @@ export function createFetchHandler(ctx: RelayContext) {
 			});
 		}
 
+		if (url.pathname === USAGE_ROUTE) {
+			// The relay posts its own usage straight to the server; a local client never gets to relay counters
+			// under the relay's key. Answered like any hook (200), and nothing is queued or sent.
+			return Response.json({ ok: true, relayed: false, dropped: true });
+		}
+
 		if (isHooksPath(url.pathname)) {
 			const queued = await enqueueHook(ctx, req, url);
 			return Response.json({ ok: true, relayed: false, ...queued });
@@ -6465,8 +7297,12 @@ export async function startRelay(
 		ready = (async () => {
 			await checkScopesTick(ctx);
 			await checkDriftTick(ctx);
+			await checkCapabilitiesTick(ctx);
+			await sweepPendingUsageTick(ctx).catch(() => {});
 			if (stopped) return;
 			intervals.push(
+				everyExclusive(ctx, DRIFT_CHECK_MS, checkCapabilitiesTick),
+				everyExclusive(ctx, 60_000, sweepPendingUsageTick),
 				everyExclusive(ctx, SCOPE_CHECK_MS, checkScopesTick),
 				everyExclusive(ctx, DRIFT_CHECK_MS, checkDriftTick),
 				everyExclusive(ctx, syncMs, syncClaudeMdTick),

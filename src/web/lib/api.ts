@@ -61,21 +61,9 @@ export type { Inbox, InboxFilter, InboxSeverity, InboxWorkItem };
 export type AiProviderKind = ProviderKind;
 export type AiWatcherPolicy = WatcherPolicy;
 export type { AskMessageRole, DecisionKind, HitlReplyKind } from "../../shared/types.js";
-import type {
-	AnalysisCandidateSession,
-	AnalysisConsentState,
-	AnalysisPreview,
-	AnalysisRunListEntry,
-	AnalysisRunResponse,
-} from "../../shared/analysis-report.js";
-import type {
-	WorklogDayView,
-	WorklogDaysResponse,
-	WorklogSettings,
-	WorklogSettingsInput,
-} from "../../shared/analysis-worklog.js";
 import type { ForkToolCallDto, ForkToolCallIndexList } from "../../shared/fork-tool-calls.js";
 import type { ForkOptionsRequest } from "../../shared/session-resume.js";
+import type { TranscriptSyncStatus } from "../../shared/transcript-sync-status.js";
 import type { UpdateStatusWire } from "../../shared/update-status.js";
 import {
 	RELOAD_PROBE_TIMEOUT_MS,
@@ -628,7 +616,11 @@ export const api = {
 
 	/** What this server can do (the features the dialog's fork options are gated on). Observe-readable. */
 	getCapabilities: () =>
-		request<{ features?: Record<string, boolean>; update?: UpdateStatusWire }>("/capabilities"),
+		request<{
+			features?: Record<string, boolean>;
+			update?: UpdateStatusWire;
+			auth?: { required?: boolean; insecureCookies?: boolean };
+		}>("/capabilities"),
 
 	/** Asks the server to read the release feed now (admin; 429 inside a minute). Starts nothing anywhere. */
 	checkForUpdates: () => request<{ update: UpdateStatusWire }>("/update/check", { method: "POST" }),
@@ -876,9 +868,13 @@ export const api = {
 
 	// --- Instance mode, people, ownership ---
 	getInstance: () =>
-		request<{ mode: "solo" | "team"; modeLockedByEnv: boolean; counts: InstanceCounts }>(
-			"/instance",
-		),
+		request<{
+			mode: "solo" | "team";
+			modeLockedByEnv: boolean;
+			counts: InstanceCounts;
+			/** Absent from a server older than AGEN-163. */
+			transcriptSync?: TranscriptSyncStatus;
+		}>("/instance"),
 
 	/** An admin hands a session to a person, or clears its owner. */
 	setSessionOwner: (sessionId: string, ownerUserId: string | null) =>
@@ -1096,49 +1092,6 @@ export const api = {
 			throw err;
 		}
 	},
-
-	// --- Analysis reports (AGEN-165) ---
-	getAnalysisConsent: (sessionId: string) =>
-		request<AnalysisConsentState>(`/sessions/${encodeURIComponent(sessionId)}/analysis-consent`),
-	setAnalysisConsent: (sessionId: string, consented: boolean) =>
-		request<AnalysisConsentState>(`/sessions/${encodeURIComponent(sessionId)}/analysis-consent`, {
-			method: "PUT",
-			body: JSON.stringify({ consented }),
-		}),
-	getAnalysisCandidates: () =>
-		request<{ sessions: AnalysisCandidateSession[] }>("/ai/analysis/sessions"),
-	previewAnalysis: (body: { sessionIds: string[]; from: string; to: string }) =>
-		request<AnalysisPreview>("/ai/analysis/preview", {
-			method: "POST",
-			body: JSON.stringify(body),
-		}),
-	createAnalysisRun: (body: { sessionIds: string[]; from: string; to: string }) =>
-		request<{ id: string; status: "queued" }>("/ai/analysis/runs", {
-			method: "POST",
-			body: JSON.stringify(body),
-		}),
-	listAnalysisRuns: () => request<{ runs: AnalysisRunListEntry[] }>("/ai/analysis/runs"),
-	getAnalysisRun: (runId: string) =>
-		request<AnalysisRunResponse>(`/ai/analysis/runs/${encodeURIComponent(runId)}`),
-	getWorklogSettings: () => request<WorklogSettings>("/ai/worklog/settings"),
-	saveWorklogSettings: (body: WorklogSettingsInput) =>
-		request<WorklogSettings>("/ai/worklog/settings", {
-			method: "PUT",
-			body: JSON.stringify(body),
-		}),
-	getWorklogDays: () => request<WorklogDaysResponse>("/ai/worklog/days"),
-	getWorklogDay: (date: string) =>
-		request<WorklogDayView>(`/ai/worklog/days/${encodeURIComponent(date)}`),
-	generateWorklogDay: (date: string) =>
-		request<{ id: string; status: "queued" } | { noSessions: true }>(
-			`/ai/worklog/days/${encodeURIComponent(date)}/generate`,
-			{ method: "POST", body: "{}" },
-		),
-	cancelAnalysisRun: (runId: string) =>
-		request<AnalysisRunResponse>(`/ai/analysis/runs/${encodeURIComponent(runId)}/cancel`, {
-			method: "POST",
-			body: "{}",
-		}),
 
 	// --- Vector search ---
 	getVectorSearchStatus: () =>

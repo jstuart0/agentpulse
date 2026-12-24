@@ -1,0 +1,8 @@
+{
+	"session_id": "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+	"transcript_path": "@@TRANSCRIPT_PATH@@",
+	"cwd": "/work/repo",
+	"permission_mode": "default",
+	"hook_event_name": "UserPromptSubmit",
+	"prompt": "hello"
+}

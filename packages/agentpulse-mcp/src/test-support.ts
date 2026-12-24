@@ -42,6 +42,7 @@ export function fakeClient(overrides: Partial<AgentPulseClient> = {}): AgentPuls
 	const base = {
 		baseUrl: "http://localhost:3000/api/v1",
 		getStats: async () => FAKE_STATS,
+		getUsageAggregate: notStubbed("getUsageAggregate"),
 		getAuthMe: async () => FAKE_AUTH_ME,
 		getSessions: notStubbed("getSessions"),
 		getSession: notStubbed("getSession"),

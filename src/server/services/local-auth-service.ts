@@ -1,5 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, isNull, lte } from "drizzle-orm";
+import { and, eq, isNull, lte, or } from "drizzle-orm";
+import {
+	noteSessionRetireFailed,
+	noteSessionRetired,
+	sessionCookieSecure,
+	sessionRowAcceptable,
+} from "../auth/session-cookie.js";
 import { getDb } from "../db/client.js";
 import { authSessions, users } from "../db/schema/index.js";
 import { resolveSsoUser } from "./user-identity.js";
@@ -261,6 +267,7 @@ export async function issueSession(input: {
 			ssoSubject: input.ssoSubject ?? null,
 			ssoUsername: input.ssoUsername ?? null,
 			provider: input.provider ?? null,
+			cookieSecure: sessionCookieSecure(),
 		});
 	return { token, tokenHash, expiresAt };
 }
@@ -285,6 +292,16 @@ async function readAndTouchSessionRow(token: string): Promise<AuthSessionRow | n
 	const now = new Date();
 	if (new Date(row.expiresAt) <= now) {
 		await getDb().delete(authSessions).where(eq(authSessions.tokenHash, tokenHash));
+		return null;
+	}
+	// A server that issues Secure cookies refuses a session that wasn't issued
+	// Secure. The refusal doesn't depend on the delete succeeding.
+	if (!sessionRowAcceptable(row)) {
+		noteSessionRetired();
+		await getDb()
+			.delete(authSessions)
+			.where(eq(authSessions.tokenHash, tokenHash))
+			.catch(noteSessionRetireFailed);
 		return null;
 	}
 	// Touch last-seen timestamp; cheap write that doubles as usage telemetry.
@@ -388,11 +405,16 @@ export async function revokeAllSessionsForUser(userId: string, tx?: any): Promis
 	await (tx ?? getDb()).delete(authSessions).where(eq(authSessions.userId, userId));
 }
 
-/** Sweep expired rows. Called on a timer; also runs lazily on each read. */
+/**
+ * Sweep expired rows. Called on a timer; also runs lazily on each read. While
+ * this server issues Secure cookies it also deletes rows not issued Secure, so
+ * a retired row can't come back to life if the opt-out flag is later turned on.
+ */
 export async function reapExpiredSessions(): Promise<number> {
+	const expired = lte(authSessions.expiresAt, new Date().toISOString());
 	const rows = await getDb()
 		.delete(authSessions)
-		.where(lte(authSessions.expiresAt, new Date().toISOString()))
+		.where(sessionCookieSecure() ? or(expired, eq(authSessions.cookieSecure, false)) : expired)
 		.returning();
 	return rows.length;
 }

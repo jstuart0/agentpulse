@@ -166,15 +166,36 @@
 		{
 			"idx": 23,
 			"version": "7",
-			"when": 1798041728119,
-			"tag": "0023_analysis_reports",
+			"when": 1798041243181,
+			"tag": "0023_auth_session_cookie_secure",
 			"breakpoints": true
 		},
 		{
 			"idx": 24,
 			"version": "7",
-			"when": 1798046069571,
-			"tag": "0024_analysis_worklog",
+			"when": 1798041406958,
+			"tag": "0024_transcript_cursors",
+			"breakpoints": true
+		},
+		{
+			"idx": 25,
+			"version": "7",
+			"when": 1798063687444,
+			"tag": "0025_session_usage",
+			"breakpoints": true
+		},
+		{
+			"idx": 26,
+			"version": "7",
+			"when": 1798070001500,
+			"tag": "0026_analysis_reports",
+			"breakpoints": true
+		},
+		{
+			"idx": 27,
+			"version": "7",
+			"when": 1798070002500,
+			"tag": "0027_analysis_worklog",
 			"breakpoints": true
 		}
 	]

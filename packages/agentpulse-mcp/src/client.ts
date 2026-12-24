@@ -47,6 +47,7 @@ import type {
 	TemplatePreview,
 	UnknownUpdateStatus,
 	UpdateStatus,
+	UsageAggregate,
 } from "./types.js";
 
 // Re-exported so existing consumers (client.test.ts, scopes.test.ts) keep
@@ -268,6 +269,12 @@ export interface AgentPulseClient {
 	/** The canonicalized base URL (`<origin>/api/v1`) — surfaced for error messages. */
 	readonly baseUrl: string;
 	getStats(params?: { owner?: string; host?: string }): Promise<DashboardStats>;
+	/** Lifetime usage by model for the scope (AGEN-164). */
+	getUsageAggregate(params?: {
+		owner?: string;
+		host?: string;
+		days?: number;
+	}): Promise<UsageAggregate>;
 	getAuthMe(): Promise<AuthMeResponse>;
 
 	// --- Observe-scoped reads (D2) ---
@@ -601,6 +608,10 @@ export function createHttpClient(options: CreateHttpClientOptions): AgentPulseCl
 		getStats: (params) =>
 			request<DashboardStats>(
 				`/sessions/stats${toQuery({ owner: params?.owner, host: params?.host })}`,
+			),
+		getUsageAggregate: (params) =>
+			request<UsageAggregate>(
+				`/sessions/usage${toQuery({ owner: params?.owner, host: params?.host, days: params?.days })}`,
 			),
 		getAuthMe: () => request<AuthMeResponse>("/auth/me"),
 

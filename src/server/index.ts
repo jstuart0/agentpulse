@@ -1,5 +1,6 @@
 import packageJson from "../../package.json" with { type: "json" };
 import { logAuthOffBootRule } from "./auth/request-origin.js";
+import { sessionCookieBootWarnings } from "./auth/session-cookie.js";
 import { config } from "./config.js";
 import { initializeDatabase } from "./db/client.js";
 import { MigrationLedgerError } from "./db/sqlite-migration-ledger.js";
@@ -31,6 +32,7 @@ import { sweepApprovals } from "./services/codex-approvals.js";
 import { normalizeStoredMachineNamesSafely, stampMachine } from "./services/effective-machine.js";
 import {
 	assertBootable,
+	getMode,
 	voidSoloEraConsentAtBoot,
 	warnAboutRiskySubjectSourceAdmins,
 } from "./services/instance-mode.js";
@@ -198,6 +200,8 @@ try {
 	console.error(`[boot] ${err instanceof Error ? err.message : String(err)}`);
 	process.exit(1);
 }
+for (const line of sessionCookieBootWarnings(await getMode()))
+	console.warn(`[boot] WARNING: ${line}`);
 // A summary the previous process left "generating" is marked interrupted now, not after its lease
 // (single-replica SQLite only; the function does nothing on Postgres).
 await recoverInterruptedSummaries().catch((err) => {
@@ -261,7 +265,21 @@ initWsBroadcaster(sessionBus, { annotate: stampMachine });
 
 // Start anonymous telemetry (opt-out with AGENTPULSE_TELEMETRY=off)
 startTelemetry();
-startTranscriptSync();
+// AGEN-163: assistant replies are read from transcript files only when AGENTPULSE_TRANSCRIPT_SYNC allows it
+// (`auto`: solo mode only). `off` starts no worker at all.
+if (config.transcriptSyncInvalidValue !== null) {
+	console.warn(
+		`[transcript-sync] AGENTPULSE_TRANSCRIPT_SYNC="${config.transcriptSyncInvalidValue}" is not recognised; transcript files are not read. Use auto, on or off.`,
+	);
+}
+if (config.transcriptSync === "off") {
+	console.log("[transcript-sync] off (AGENTPULSE_TRANSCRIPT_SYNC): transcript files are not read");
+} else {
+	startTranscriptSync();
+	console.log(
+		`[transcript-sync] setting=${config.transcriptSync}${config.transcriptSync === "auto" ? " (on in solo mode, off in team mode)" : ""}`,
+	);
+}
 // The one-shot cleanup runs before the runner, so a converted `auto` policy or
 // a superseded HITL is never seen by a live run.
 void (async () => {

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { Session, SessionEvent } from "../../../shared/types.js";
 import { useCopyFeedback } from "../../hooks/useCopyFeedback.js";
-import { AnalysisConsentToggle } from "./AnalysisConsentToggle.js";
+import { AnalysisConsentSwitch } from "./AnalysisConsentSwitch.js";
 import { buildExportMarkdown } from "./export-markdown.js";
 import { launchLinkLabel } from "./session-takeover-view.js";
 import { STOPPING_TURN_LABEL, STOP_TURN_LABEL } from "./stop-view.js";
@@ -132,7 +132,7 @@ export function SessionOverflowMenu({
 							}}
 						/>
 					)}
-					<AnalysisConsentToggle session={session} variant="menu" />
+					<AnalysisConsentSwitch session={session} variant="menu" />
 					{canStopTurn && onStopTurn && (
 						<MenuItem
 							label={stoppingTurn ? STOPPING_TURN_LABEL : STOP_TURN_LABEL}

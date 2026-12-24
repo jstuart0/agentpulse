@@ -10,6 +10,7 @@ import type {
 } from "../../shared/types.js";
 import type { AuthUser } from "../auth/middleware.js";
 import { requireApiKey } from "../auth/middleware.js";
+import { isShuttingDown } from "../drain-state.js";
 import { hookRateLimit } from "../middleware/hook-rate-limit.js";
 import { skipHeaderDrop } from "../middleware/skip-header-drop.js";
 import { canonicalizeHookPayload } from "../services/agents/canonicalize.js";
@@ -29,6 +30,9 @@ import {
 	notifyWatcherWake,
 } from "../services/notifier.js";
 import { getSession } from "../services/session-tracker.js";
+import { bumpUsageCounter } from "../services/session-usage-counters.js";
+import { ingestUsage, usageBodySessionId } from "../services/session-usage-ingest.js";
+import { FixedWindowCounter } from "../services/util/fixed-window-counter.js";
 import {
 	decrementInFlightCount,
 	getBgErrorCount,
@@ -688,6 +692,7 @@ const ingest = new Hono();
 // and before the rate limiter (see middleware/skip-header-drop.ts).
 ingest.use("/hooks", skipHeaderDrop());
 ingest.use("/hooks/status", skipHeaderDrop());
+ingest.use("/hooks/usage", skipHeaderDrop());
 
 // POST /api/v1/hooks - Receive hook events from Claude Code and Codex CLI
 //
@@ -861,6 +866,85 @@ ingest.post("/hooks/status", requireApiKey(), hookRateLimit(), async (c: Context
 	})();
 
 	return response;
+});
+
+// POST /api/v1/hooks/usage - Per-session token usage from a sender that reads it locally (the Codex
+// observer, the relay). Unlike /hooks this answers 429 with Retry-After when a limit is hit: usage is
+// cumulative or receipt-deduped, so a refused report is safe to resend. Every other refusal after auth is
+// 200 { ok, recorded: 0, retry } with the reason counted on /health only.
+const USAGE_BODY_LIMIT_BYTES = 16 * 1024;
+const USAGE_KEY_LIMIT_PER_MINUTE = 120;
+const USAGE_SESSION_LIMIT_PER_MINUTE = 6;
+const usageKeyWindow = new FixedWindowCounter(60_000);
+const usageSessionWindow = new FixedWindowCounter(60_000);
+
+/** Tests only: clears both usage limiters. */
+export function _resetUsageLimitersForTest(): void {
+	usageKeyWindow.reset();
+	usageSessionWindow.reset();
+}
+
+function tooMany(
+	c: Context,
+	counter: FixedWindowCounter,
+	subject: string,
+	kind: "rateLimited" | "sessionRateLimited",
+) {
+	bumpUsageCounter(kind);
+	const retryAfter = Math.max(1, Math.ceil(counter.msUntilWindowEnds(subject) / 1000));
+	c.header("Retry-After", String(retryAfter));
+	return c.json({ error: "rate_limited" }, 429);
+}
+
+ingest.post("/hooks/usage", requireApiKey(), async (c: Context) => {
+	if (isShuttingDown()) {
+		c.header("Retry-After", "5");
+		return c.json({ error: "shutting_down" }, 503);
+	}
+	const authUser = c.get("authUser") as AuthUser | undefined;
+	const posting = postingAttribution(authUser);
+	const keySubject = posting.ingestKeyId ?? `user:${posting.ownerUserId ?? "none"}`;
+	if (!usageKeyWindow.tryConsume(keySubject, USAGE_KEY_LIMIT_PER_MINUTE)) {
+		return tooMany(c, usageKeyWindow, keySubject, "rateLimited");
+	}
+	const capped = await readCappedBody(c.req.raw, USAGE_BODY_LIMIT_BYTES);
+	if (capped.oversize) return c.json({ error: "payload_too_large" }, 413);
+	let body: unknown = null;
+	try {
+		body = JSON.parse(capped.text);
+	} catch {
+		bumpUsageCounter("invalidBody");
+		return c.json({ ok: true, recorded: 0, retry: false });
+	}
+	const sessionId = usageBodySessionId(body);
+	if (sessionId !== null) {
+		const sessionSubject = `${keySubject}\u0000${sessionId}`;
+		if (!usageSessionWindow.tryConsume(sessionSubject, USAGE_SESSION_LIMIT_PER_MINUTE)) {
+			return tooMany(c, usageSessionWindow, sessionSubject, "sessionRateLimited");
+		}
+	}
+	incrementInFlightCount();
+	try {
+		const answer = await ingestUsage({
+			body,
+			posting,
+			fromCodexObserver: parseOrigin(c.req.header(ORIGIN_HEADER)) === "codex-observer",
+			nowMs: Date.now(),
+		});
+		return c.json({ ok: true, recorded: answer.recorded, retry: answer.retry });
+	} catch (err) {
+		incrementBgErrorCount();
+		console.error(
+			JSON.stringify({
+				kind: "ingest_usage_error",
+				level: "error",
+				error: redactShortForStorage(err instanceof Error ? err.message : String(err), 300),
+			}),
+		);
+		return c.json({ ok: true, recorded: 0, retry: false });
+	} finally {
+		decrementInFlightCount();
+	}
 });
 
 export { ingest };

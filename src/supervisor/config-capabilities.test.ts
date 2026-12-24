@@ -4,7 +4,7 @@
  * managed Codex thread"; the server withholds Codex prompts from a host that lacks it.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLAUDE_FORK_SUBAGENTS } from "../shared/claude-fork-subagents.js";
@@ -175,5 +175,91 @@ describe("claude_fork_subagents (AGEN-120)", () => {
 		// Positive control above: the feature exists for the measured one; the others lack it.
 		expect(newer).not.toContain(CLAUDE_FORK_SUBAGENTS);
 		expect(missing).not.toContain(CLAUDE_FORK_SUBAGENTS);
+	});
+});
+
+describe("codex observer features (AGEN-163, D18)", () => {
+	const OBSERVER = ["codex_observer_full", "codex_observer_structural", "codex_observer_off"];
+	const saved = process.env.AGENTPULSE_CODEX_OBSERVER;
+	afterEach(() => {
+		if (saved === undefined) {
+			Reflect.deleteProperty(process.env, "AGENTPULSE_CODEX_OBSERVER");
+		} else process.env.AGENTPULSE_CODEX_OBSERVER = saved;
+	});
+
+	test("the default list carries exactly one observer feature, following the variable", () => {
+		for (const [raw, want] of [
+			[undefined, "codex_observer_full"],
+			["structural", "codex_observer_structural"],
+			["off", "codex_observer_off"],
+		] as const) {
+			if (raw === undefined) Reflect.deleteProperty(process.env, "AGENTPULSE_CODEX_OBSERVER");
+			else process.env.AGENTPULSE_CODEX_OBSERVER = raw;
+			const got = buildDefaultConfig().capabilities.features.filter((f) => OBSERVER.includes(f));
+			expect(got).toEqual([want]);
+		}
+	});
+
+	test("the detected list carries it too, whether or not Codex resolved", async () => {
+		process.env.AGENTPULSE_CODEX_OBSERVER = "structural";
+		const without = await withExecutableCapabilities({
+			...buildDefaultConfig(),
+			codexCommand: join(scratch, "no-such-codex"),
+		});
+		expect(without.capabilities.features.filter((f) => OBSERVER.includes(f))).toEqual([
+			"codex_observer_structural",
+		]);
+	});
+});
+
+describe("codex_native_hooks_seen, per builder (AGEN-163, D18)", () => {
+	const keys = ["HOME", "CODEX_HOME", "AGENTPULSE_CODEX_OBSERVER"] as const;
+	const saved: Record<string, string | undefined> = {};
+	beforeEach(() => {
+		for (const k of keys) saved[k] = process.env[k];
+		Reflect.deleteProperty(process.env, "CODEX_HOME");
+		Reflect.deleteProperty(process.env, "AGENTPULSE_CODEX_OBSERVER");
+		process.env.HOME = scratch;
+	});
+	afterEach(() => {
+		for (const k of keys) {
+			if (saved[k] === undefined) Reflect.deleteProperty(process.env, k);
+			else process.env[k] = saved[k] as string;
+		}
+	});
+
+	function installHooks() {
+		mkdirSync(join(scratch, ".codex"), { recursive: true });
+		writeFileSync(join(scratch, ".codex", "hooks.json"), '{"command":"~/.agentpulse/bin/hook"}');
+	}
+
+	test("with Codex's hooks present both builders carry it, beside exactly one observer feature", async () => {
+		installHooks();
+		const base = buildDefaultConfig();
+		const detected = await withExecutableCapabilities({
+			...base,
+			codexCommand: join(scratch, "no-such-codex"),
+		});
+		for (const features of [base.capabilities.features, detected.capabilities.features]) {
+			expect(features).toContain("codex_native_hooks_seen");
+			expect(features.filter((f) => f.startsWith("codex_observer_"))).toHaveLength(1);
+		}
+	});
+
+	test("without them neither builder carries it", async () => {
+		const base = buildDefaultConfig();
+		const detected = await withExecutableCapabilities({
+			...base,
+			codexCommand: join(scratch, "no-such-codex"),
+		});
+		expect(base.capabilities.features).not.toContain("codex_native_hooks_seen");
+		expect(detected.capabilities.features).not.toContain("codex_native_hooks_seen");
+	});
+
+	test("a relative CODEX_HOME is not looked at for the hooks file", () => {
+		mkdirSync(join(scratch, "rel"), { recursive: true });
+		writeFileSync(join(scratch, "rel", "hooks.json"), "agentpulse");
+		process.env.CODEX_HOME = "rel";
+		expect(buildDefaultConfig().capabilities.features).not.toContain("codex_native_hooks_seen");
 	});
 });

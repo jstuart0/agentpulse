@@ -12,6 +12,7 @@ import {
 import { userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import pkg from "../package.json" with { type: "json" };
+import { codexHomeIgnored, resolveCodexHome } from "../src/shared/codex-home.js";
 import { installCodexHooksFile } from "../src/shared/codex-hooks-install.js";
 import { addExcludeRule } from "../src/shared/exclude-rules-write.js";
 import {
@@ -277,7 +278,9 @@ async function setup() {
 	// D12 (r6, Phase 0 fact 5): Codex 0.145 loads hooks only from
 	// $CODEX_HOME/hooks.json — a project-level .codex/hooks.json is never read.
 
-	const codexDir = process.env.CODEX_HOME || join(home, ".codex");
+	const codexDir = resolveCodexHome(process.env, home);
+	if (codexHomeIgnored(process.env))
+		console.warn("CODEX_HOME is not an absolute path; using ~/.codex");
 	let codexDirError: string | null = null;
 	try {
 		mkdirSync(codexDir, { recursive: true });
@@ -1165,9 +1168,7 @@ async function buildSenderTable(
 ): Promise<SenderRow[]> {
 	const relayStatus = await probeRelayRow(cwd, cliExcluded);
 	const relayEnforced = relayStatus === "enforced";
-	const codexHooksPath = process.env.CODEX_HOME
-		? join(process.env.CODEX_HOME, "hooks.json")
-		: join(home, ".codex", "hooks.json");
+	const codexHooksPath = join(resolveCodexHome(process.env, home), "hooks.json");
 	const copilotHooksPath = join(home, ".copilot", "hooks", "agentpulse.json");
 	const claudeMode = detectClaudeMode(home, cwd);
 

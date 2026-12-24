@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { eq, inArray } from "drizzle-orm";
 import "../db/__test_db.js";
 import { CODEX_FOLLOW_UP_PROMPTS } from "../../shared/constants.js";
-import { RESUMES_SESSIONS } from "../../shared/session-resume.js";
+import { CLAUDE_TAKEOVER, RESUMES_SESSIONS } from "../../shared/session-resume.js";
 import { resetIdentityState } from "../test-utils/identity-reset.js";
 import {
 	bearerHeaders,
@@ -68,7 +68,15 @@ const CAPABILITIES = {
 	},
 };
 
-async function seedHost(ownerUserId: string | null = null): Promise<string> {
+async function seedHost(
+	ownerUserId: string | null = null,
+	opts: {
+		platform?: string;
+		trustedRoots?: string[];
+		os?: string;
+		extraFeatures?: string[];
+	} = {},
+): Promise<string> {
 	const id = `bind-route-host-${crypto.randomUUID().slice(0, 8)}`;
 	hostsUsed.push(id);
 	const now = new Date().toISOString();
@@ -77,11 +85,15 @@ async function seedHost(ownerUserId: string | null = null): Promise<string> {
 		.values({
 			id,
 			hostName: `${id}-name`,
-			platform: "linux",
+			platform: opts.platform ?? "linux",
 			arch: "x64",
 			version: "1.0.0",
-			capabilities: CAPABILITIES,
-			trustedRoots: ["/work"],
+			capabilities: {
+				...CAPABILITIES,
+				os: opts.os ?? CAPABILITIES.os,
+				features: [...CAPABILITIES.features, ...(opts.extraFeatures ?? [])],
+			},
+			trustedRoots: opts.trustedRoots ?? ["/work"],
 			status: "connected",
 			capabilitySchemaVersion: 2,
 			configSchemaVersion: 1,
@@ -96,7 +108,12 @@ async function seedHost(ownerUserId: string | null = null): Promise<string> {
 }
 
 async function seedObserved(
-	opts: { ownerUserId?: string | null; ingestKeyId?: string | null; agentType?: string } = {},
+	opts: {
+		ownerUserId?: string | null;
+		ingestKeyId?: string | null;
+		agentType?: string;
+		cwd?: string;
+	} = {},
 ): Promise<string> {
 	const sessionId = crypto.randomUUID();
 	sessionsUsed.push(sessionId);
@@ -112,7 +129,7 @@ async function seedObserved(
 		.values({
 			sessionId,
 			agentType: opts.agentType ?? "codex_cli",
-			cwd: "/work/project",
+			cwd: opts.cwd ?? "/work/project",
 			displayName: "observed",
 			ownerUserId: opts.ownerUserId ?? null,
 			ingestKeyId,
@@ -513,6 +530,85 @@ describe("the body is strict", () => {
 		expect(copilot.status).toBe(409);
 		expect(await errorOf(copilot)).toBe("agent_not_supported");
 		await noRows(copilotId);
+	});
+});
+
+describe("directories are judged by the host's platform (a POSIX server, a Windows host)", () => {
+	test("a Codex session in C:\\Work\\repo binds to a win32 host whose root is C:\\Work, not to a darwin host", async () => {
+		const user = await seedLocalUser("br-win");
+		const winHost = await seedHost(null, {
+			platform: "win32",
+			trustedRoots: ["C:\\Work"],
+			os: "windows",
+		});
+		const id = await seedObserved({ cwd: "C:\\Work\\repo" });
+		const ok = await bind(id, await browser(user.id), confirmed(winHost));
+		expect(ok.status).toBe(202);
+
+		const darwinHost = await seedHost(null, {
+			platform: "darwin",
+			trustedRoots: ["/Users/a"],
+			os: "macos",
+		});
+		const other = await seedObserved({ cwd: "C:\\Work\\repo" });
+		const refused = await bind(other, await browser(user.id), confirmed(darwinHost));
+		expect(refused.status).toBe(409);
+		expect(await errorOf(refused)).toBe("cwd_not_trusted");
+		await noRows(other);
+	});
+
+	test("a POSIX session still binds to a darwin host", async () => {
+		const user = await seedLocalUser("br-posix");
+		const host = await seedHost(null, {
+			platform: "darwin",
+			trustedRoots: ["/Users/a"],
+			os: "macos",
+		});
+		const id = await seedObserved({ cwd: "/Users/a/project" });
+		expect((await bind(id, await browser(user.id), confirmed(host))).status).toBe(202);
+	});
+
+	test("a host reporting cygwin or an unknown platform answers cwd_not_trusted", async () => {
+		const user = await seedLocalUser("br-odd");
+		for (const platform of ["cygwin", "", "macos"]) {
+			const host = await seedHost(null, { platform, trustedRoots: ["/work"] });
+			const id = await seedObserved({ cwd: "/work/project" });
+			const res = await bind(id, await browser(user.id), confirmed(host));
+			expect(await errorOf(res)).toBe("cwd_not_trusted");
+			await noRows(id);
+		}
+	});
+
+	test("a Claude session on a Windows host is refused host_cannot_run_claude before settle, writing nothing", async () => {
+		const user = await seedLocalUser("br-winclaude");
+		const host = await seedHost(null, {
+			platform: "win32",
+			trustedRoots: ["C:\\Work"],
+			os: "windows",
+			extraFeatures: [CLAUDE_TAKEOVER],
+		});
+		const id = await seedObserved({ agentType: "claude_code", cwd: "C:\\Work\\repo" });
+		const res = await bind(id, await browser(user.id), confirmed(host));
+		expect(res.status).toBe(409);
+		expect(await errorOf(res)).toBe("host_cannot_run_claude");
+		await noRows(id);
+	});
+});
+
+describe("a Claude bind needs a POSIX path family as well as macOS", () => {
+	test("a host that reports os macos but platform win32 is host_cannot_run_claude, writing nothing", async () => {
+		const user = await seedLocalUser("br-winmac");
+		const host = await seedHost(null, {
+			platform: "win32",
+			trustedRoots: ["C:\\Work"],
+			os: "macos",
+			extraFeatures: [CLAUDE_TAKEOVER],
+		});
+		const id = await seedObserved({ agentType: "claude_code", cwd: "C:\\Work\\repo" });
+		const res = await bind(id, await browser(user.id), confirmed(host));
+		expect(res.status).toBe(409);
+		expect(await errorOf(res)).toBe("host_cannot_run_claude");
+		await noRows(id);
 	});
 });
 

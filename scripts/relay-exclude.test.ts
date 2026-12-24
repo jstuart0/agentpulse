@@ -1024,6 +1024,8 @@ describe("every outbound call site goes through the gate or is on the not-sessio
 			"allowed",
 			"health and version checksums; no session data",
 		],
+		["checkCapabilitiesTick", "/api/v1/capabilities", "allowed", "feature flags; no session data"],
+		["postUsage", "USAGE_ROUTE", "gated", "usage counters"],
 		["uploadClaudeMd", "/claude-md", "gated", "CLAUDE.md upload"],
 		[
 			"syncClaudeMdTick",

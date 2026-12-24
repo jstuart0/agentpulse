@@ -14,6 +14,7 @@ const FILES = [
 	"pages/worklog-view-state.ts",
 	"lib/analysis-copy.ts",
 	"components/session-detail/AnalysisConsentToggle.tsx",
+	"components/session-detail/AnalysisConsentSwitch.tsx",
 	"components/analysis/ReportBody.tsx",
 	"components/analysis/analysis-tabs.tsx",
 ];
@@ -42,7 +43,7 @@ describe("analysis UI renders text only", () => {
 			join(WEB, "components/session-detail/SessionOverflowMenu.tsx"),
 			"utf8",
 		);
-		expect(menu).toContain("AnalysisConsentToggle");
+		expect(menu).toContain("AnalysisConsentSwitch");
 		expect(menu).not.toContain("dangerouslySetInnerHTML");
 	});
 });
