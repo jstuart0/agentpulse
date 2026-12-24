@@ -59,6 +59,15 @@ on:
       - "src/server/services/fork-tool-detail*"
       - "src/server/routes/fork-tool-calls*"
       - "src/server/services/retention-service.ts"
+      # AGEN-165: analysis reports
+      - "src/server/services/ai/analysis/**"
+      - "src/server/services/retention-analysis*"
+      - "src/server/routes/ai-analysis*"
+      - "src/server/routes/analysis-consent*"
+      - "src/server/db/analysis-*"
+      - "src/server/services/retention-worklog*"
+      - "src/server/routes/ai-worklog*"
+      - "src/server/services/session-owner-admin.ts"
       # AGEN-164: usage and cost
       - "src/server/services/session-usage*"
       - "src/server/routes/supervisors-usage*"
@@ -193,3 +202,78 @@ jobs:
             echo "A Claude turn guard test was skipped on Postgres." >&2
             exit 1
           fi
+
+      - name: Analysis reports (Postgres backend; binding cases must run and pass)
+        env:
+          AGENTPULSE_TEST_BACKEND: postgres
+          AGENTPULSE_TEST_PG_URL: postgres://agentpulse_test:agentpulse_test@localhost:5432/agentpulse_test
+          DATABASE_URL: postgres://agentpulse_test:agentpulse_test@localhost:5432/agentpulse_test
+          # The scope plan test is slow-gated; the plan shape is the same at any size, so the row counts are small.
+          AGENTPULSE_SLOW_TESTS: "1"
+          AGENTPULSE_ANALYSIS_PLAN_ROWS: "50000"
+          AGENTPULSE_ANALYSIS_PLAN_SMALL_ROWS: "200000"
+        shell: bash
+        run: |
+          bun test --reporter=junit --reporter-outfile=analysis-junit.xml \
+            src/server/db/analysis-migration.test.ts \
+            src/server/services/ai/analysis/consent.test.ts \
+            src/server/services/ai/analysis/consent.race.test.ts \
+            src/server/services/ai/analysis/owner-trigger.test.ts \
+            src/server/routes/analysis-consent.test.ts \
+            src/server/services/ai/analysis/runs-store.test.ts \
+            src/server/services/ai/analysis/runs-store.invariant.test.ts \
+            src/server/services/ai/analysis/runs-store.concurrency.test.ts \
+            src/server/services/ai/analysis/runs-store.withdrawal.test.ts \
+            src/server/services/ai/analysis/runs-store.capdate.test.ts \
+            src/server/services/ai/analysis/scope.plans.test.ts \
+            src/server/services/ai/analysis/executor.test.ts \
+            src/server/services/ai/analysis/executor-spend.test.ts \
+            src/server/routes/ai-analysis.test.ts \
+            src/server/services/retention-analysis.test.ts \
+            src/server/db/analysis-worklog-migration.test.ts \
+            src/server/services/ai/analysis/worklog.test.ts \
+            src/server/services/ai/analysis/worklog-scheduler.test.ts \
+            src/server/services/ai/analysis/worklog-quota.concurrency.test.ts \
+            src/server/routes/ai-worklog.test.ts \
+            src/server/services/retention-worklog.test.ts \
+            src/server/db/analysis-upgrade.test.ts
+          bun scripts/check-junit-cases.ts analysis-junit.xml \
+            "two concurrent manual generations at count 4 make one run" \
+            "a second manual conflict below 5 answers busy" \
+            "manual generation while a report runs is run_in_progress" \
+            "report and work-log runs keep the slot invariant" \
+            "schedule_key conflict loser does nothing" \
+            "manual runs are claimed first" \
+            "2000 consents and no window events cost at most 3 statements" \
+            "day view shows the tombstone when that run is hidden, never an older run" \
+            "orphan settings and zone history older than the cutoff are pruned" \
+            "concurrent grant and owner change never leave a valid consent behind" \
+            "two claimers take one run" \
+            "cancel versus claim: exactly one wins" \
+            "two concurrent creates for one subject: one run, one run_in_progress" \
+            "invariant holds after boot recovery" \
+            "member cannot read another member's run" \
+            "session delete purges on the next pass" \
+            "quota row tied to a queued or running run is kept" \
+            "the per-session count and edge reads use the (session_id, id) index" \
+            "a session in more runs than one batch loses every report, and queued ones release their slot" \
+            "a run just after UTC midnight still counts on the person's local day" \
+            "a long session read for an earlier day reads that day's evidence" \
+            "a run whose own key was revoked stops, even though a person owns the key" \
+            "an owner change between the consent check and dispatch stops the send" \
+            "a withdrawal aborts the call in flight without waiting for the provider" \
+            "withdraw during the call fails the run and stores nothing" \
+            "no outstanding reservation after any terminal path" \
+            "reservation crossing midnight settles on its own day" \
+            "analysis share refuses past half the cap" \
+            "quiet tick is one statement" \
+            "daily cap leaves no row and the date is caught up tomorrow" \
+            "run at the cutoff is kept, one ms older is deleted" \
+            "quota row two days old is deleted, one day old is kept" \
+            "manual no-session attempts count toward the five-attempt allowance" \
+            "team mode with no user id reads no one's sessions" \
+            "a key revoked while the call is in flight aborts it, and nothing is stored" \
+            "an owner change while the call is in flight aborts it, and nothing is stored" \
+            "an answer that arrives after consent was lost is dropped, keeping only metadata" \
+            "the consent read counts the finished reports a withdrawal would delete" \
+            "rows written under 0025 survive both steps, on a database of its own"

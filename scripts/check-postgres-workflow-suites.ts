@@ -52,6 +52,31 @@ export const EXPECTED_SUITES: readonly string[] = [
 	// AGEN-94: an open approval row keeps a session from being completed (sweep, SessionEnd, replay), and the sweep statement's plan.
 	"src/server/services/codex-approvals-sweep-hold.test.ts",
 	"src/server/services/codex-approvals-plans.test.ts",
+	// AGEN-165: analysis reports (consent, the owner trigger, the run store's slot and quota, retention).
+	"src/server/db/analysis-migration.test.ts",
+	"src/server/services/ai/analysis/consent.test.ts",
+	"src/server/services/ai/analysis/consent.race.test.ts",
+	"src/server/services/ai/analysis/owner-trigger.test.ts",
+	"src/server/routes/analysis-consent.test.ts",
+	"src/server/services/ai/analysis/runs-store.test.ts",
+	"src/server/services/ai/analysis/runs-store.invariant.test.ts",
+	"src/server/services/ai/analysis/runs-store.concurrency.test.ts",
+	"src/server/services/ai/analysis/runs-store.withdrawal.test.ts",
+	"src/server/services/ai/analysis/runs-store.capdate.test.ts",
+	"src/server/services/ai/analysis/scope.plans.test.ts",
+	"src/server/services/ai/analysis/executor.test.ts",
+	"src/server/services/ai/analysis/executor-spend.test.ts",
+	"src/server/routes/ai-analysis.test.ts",
+	"src/server/services/retention-analysis.test.ts",
+	// AGEN-166: the daily work log (migration, candidates and day view, scheduler, manual quota, routes, retention).
+	"src/server/db/analysis-worklog-migration.test.ts",
+	"src/server/services/ai/analysis/worklog.test.ts",
+	"src/server/services/ai/analysis/worklog-scheduler.test.ts",
+	"src/server/services/ai/analysis/worklog-quota.concurrency.test.ts",
+	"src/server/routes/ai-worklog.test.ts",
+	"src/server/services/retention-worklog.test.ts",
+	// Upgrade path: a database through 0025 with rows gets the reports and work-log migrations and keeps them.
+	"src/server/db/analysis-upgrade.test.ts",
 	// AGEN-163: the transcript cursor table, its migration and the worker's passes over it.
 	"src/server/services/transcript-sync-cursor.test.ts",
 	"src/server/services/transcript-sync-path.test.ts",

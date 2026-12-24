@@ -89,6 +89,12 @@ import {
 	settings,
 } from "../db/schema/index.js";
 import { withTransaction } from "../db/with-transaction.js";
+import {
+	pruneAnalysisQuota,
+	pruneAnalysisRuns,
+	pruneWorklogRows,
+	purgeHiddenRuns,
+} from "./ai/analysis/runs-retention.js";
 import { summaryLeaseSeconds } from "./ai/session-summary/service-limits.js";
 import { deleteClosedApprovals } from "./codex-approvals.js";
 import { pruneForkToolCalls } from "./fork-tool-detail.js";
@@ -146,6 +152,10 @@ export interface RetentionRunResult {
 	approvalsDeleted: number;
 	/** Fork tool-call detail (AGEN-123) deleted by this pass. Pruned whether or not event retention is on. */
 	forkToolCallsDeleted: number;
+	/** Analysis reports (AGEN-165): finished runs deleted, runs whose content was purged, quota rows deleted. Not gated by event retention. */
+	analysisRunsDeleted: number;
+	analysisReportsPurged: number;
+	analysisQuotaRowsDeleted: number;
 	batches: number;
 	retentionDays: number;
 	/** true when the setting was unset/0/invalid — the pass did nothing. */
@@ -522,6 +532,9 @@ export async function runRetentionPass(now: Date = new Date()): Promise<Retentio
 			usageReceiptsDeleted: 0,
 			approvalsDeleted: 0,
 			forkToolCallsDeleted: 0,
+			analysisRunsDeleted: 0,
+			analysisReportsPurged: 0,
+			analysisQuotaRowsDeleted: 0,
 			batches: 0,
 			retentionDays: 0,
 			disabled: false,
@@ -554,6 +567,23 @@ export async function runRetentionPass(now: Date = new Date()): Promise<Retentio
 			console.error("[retention] fork tool detail prune failed:", err);
 			return 0;
 		});
+		// Analysis runs (AGEN-165): hidden ones are purged, old ones deleted, quota rows aged out. Each pass has its own catch.
+		const analysisReportsPurged = await purgeHiddenRuns(now).catch((err) => {
+			console.error("[retention] analysis hidden-run purge failed:", err);
+			return 0;
+		});
+		const analysisRunsDeleted = await pruneAnalysisRuns(now, days).catch((err) => {
+			console.error("[retention] analysis run prune failed:", err);
+			return 0;
+		});
+		const analysisQuotaRowsDeleted = await pruneAnalysisQuota(now).catch((err) => {
+			console.error("[retention] analysis quota prune failed:", err);
+			return 0;
+		});
+		await pruneWorklogRows(now, days).catch((err) => {
+			console.error("[retention] work log settings prune failed:", err);
+			return 0;
+		});
 		if (days <= 0) {
 			lastRun = {
 				startedAt: now.toISOString(),
@@ -565,6 +595,9 @@ export async function runRetentionPass(now: Date = new Date()): Promise<Retentio
 				usageReceiptsDeleted,
 				approvalsDeleted: 0,
 				forkToolCallsDeleted,
+				analysisRunsDeleted,
+				analysisReportsPurged,
+				analysisQuotaRowsDeleted,
 				batches: 0,
 				retentionDays: 0,
 				disabled: true,
@@ -625,6 +658,9 @@ export async function runRetentionPass(now: Date = new Date()): Promise<Retentio
 			usageReceiptsDeleted,
 			approvalsDeleted,
 			forkToolCallsDeleted,
+			analysisRunsDeleted,
+			analysisReportsPurged,
+			analysisQuotaRowsDeleted,
 			batches,
 			retentionDays: days,
 			disabled: false,

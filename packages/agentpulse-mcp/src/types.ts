@@ -1369,3 +1369,104 @@ export interface UpdateStatus {
 export interface UnknownUpdateStatus {
 	state: "unknown";
 }
+
+// --- Analysis reports (AGEN-165): metadata only; the report text never reaches a key. Held equal to
+// src/shared/analysis-report.ts by src/shared/analysis-report-mcp-parity.test.ts. ---
+export const ANALYSIS_RUN_STATUSES = [
+	"queued",
+	"running",
+	"succeeded",
+	"failed",
+	"cancelled",
+] as const;
+export type AnalysisRunStatus = (typeof ANALYSIS_RUN_STATUSES)[number];
+export const ANALYSIS_SESSION_EXCLUSIONS = [
+	"consent_missing",
+	"not_readable",
+	"deleted",
+	"no_events",
+] as const;
+export type AnalysisSessionExclusion = (typeof ANALYSIS_SESSION_EXCLUSIONS)[number];
+/** `last_error_code` values of a run, plus the routes' refusal codes. */
+export const ANALYSIS_ERROR_CODES = [
+	"ai_inactive",
+	"analysis_disabled",
+	"no_provider",
+	"no_sessions",
+	"spend_cap_reached",
+	"analysis_spend_share_reached",
+	"provider_auth",
+	"provider_rate_limit",
+	"provider_timeout",
+	"provider_refused",
+	"provider_error",
+	"output_truncated",
+	"parse_failed",
+	"interrupted",
+	"internal_error",
+	"not_authorized",
+	"consent_missing",
+	"consent_withdrawn",
+] as const;
+export type AnalysisErrorCode = (typeof ANALYSIS_ERROR_CODES)[number];
+export const ANALYSIS_PURGE_REASONS = [
+	"consent_withdrawn",
+	"consent_missing",
+	"retention",
+] as const;
+export type AnalysisPurgeReason = (typeof ANALYSIS_PURGE_REASONS)[number];
+
+export interface AnalysisRunListItem {
+	kind: "run";
+	id: string;
+	status: AnalysisRunStatus;
+	createdAt: string;
+	completedAt: string | null;
+	requestedByUserId: string | null;
+	mine: boolean;
+	timeFrom: string;
+	timeTo: string;
+	errorCode: string | null;
+	sessionCount: number;
+	runKind?: "report" | "worklog";
+	worklogDate?: string | null;
+	noSessions?: boolean;
+}
+
+export interface AnalysisRunTombstone {
+	kind: "tombstone";
+	id: string;
+	status: AnalysisRunStatus;
+	createdAt: string;
+	completedAt: string | null;
+	mine: boolean;
+	state: "hidden" | "purged";
+	purgedReason: string | null;
+}
+
+export type AnalysisRunListEntry = AnalysisRunListItem | AnalysisRunTombstone;
+
+export interface AnalysisRunMeta {
+	kind: "meta";
+	id: string;
+	status: AnalysisRunStatus;
+	createdAt: string;
+	startedAt: string | null;
+	completedAt: string | null;
+	timeFrom: string;
+	timeTo: string;
+	errorCode: string | null;
+	costCents: number | null;
+	runKind?: "report" | "worklog";
+	worklogDate?: string | null;
+	noSessions?: boolean;
+	sessions: Array<{
+		sessionId: string;
+		included: boolean | null;
+		exclusion: AnalysisSessionExclusion | null;
+		keyEventsUsed: number | null;
+		actionsUsed: number | null;
+	}>;
+}
+
+export type GetAnalysisRunResult = AnalysisRunMeta | AnalysisRunTombstone;

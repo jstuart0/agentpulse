@@ -237,6 +237,7 @@ Each AI surface has its own Labs toggle under **Settings → Labs**:
 | `launchRecommendation` | off | Experimental, API-only for now |
 | `riskClasses` | off | Experimental, API-only for now |
 | `sessionSummary` | off | Hides the **Summary** tab and the Summary entry points; the routes answer `session_summary_disabled`. Nothing is sent to your provider until you ask for a summary. See [Session summary](#session-summary-experimental-labssessionsummary) |
+| `analysisReports` | off | Cross-session **Analysis** reports over sessions whose owners consented. See [Analysis reports](#analysis-reports-experimental-labsanalysisreports) |
 | `telegramChannel` | off | Forward HITL requests to a Telegram chat with inline Approve / Decline buttons (requires `TELEGRAM_BOT_TOKEN` + `TELEGRAM_WEBHOOK_SECRET`) |
 | `discordChannel` | off | Forward Notify reports and HITL requests to a Discord channel through an application-owned webhook, with Approve / Decline buttons for listed reviewers only (see CHANGELOG) |
 
@@ -302,6 +303,20 @@ The limit sets the other time bounds. A summary that is still `generating` after
 - A summary is visible to everyone who can read the session. Team mode shares reads, so that is everyone on the instance with dashboard access. Observe-only API keys can't read it.
 - Stored summaries are deleted by the event-retention pass when retention is on; otherwise they stay until the session is deleted.
 - The Windows / PowerShell hook paths were never executed in this project's tests, so a summary of a Windows session depends on hook code that hasn't been tested here.
+
+### Analysis reports (experimental, `labs.analysisReports`)
+
+One report across up to 8 sessions and a time range of at most 31 days: what was done, what was checked, what is unfinished and which decisions were made. Statements are checked against the recorded events; one backed only by the agent's own words is shown as "Agent's claim only".
+
+**Consent.** Each session needs **Include in analysis reports** turned on, from the session page, by a signed-in person: the owner, or an admin for an unowned session in team mode (solo: anyone). Consent covers everything the session recorded, before and after it was turned on. Any change of owner drops it. An API key can't grant it.
+
+**What is sent.** A report reads a bounded set of the session's key events and tool actions (shown in the preview before you start) and sends excerpts of them to your default model provider. Turning consent off removes finished reports that include the session, but text already sent to the provider can't be recalled.
+
+**Who can read.** The person who started a report. In team mode an admin can also read every report (each read is logged). API keys and the MCP tools get counts and codes only, never the report text, session names or machines.
+
+**Limits and retention.** One run at a time per person, 20 a day, and the reports share the daily AI spending cap (they can use half of it). Reports are deleted after 90 days, or after the event-retention window if that is shorter. A deleted session's reports are removed within one retention pass. Single replica only, like the rest of the AI layer.
+
+**Daily work log.** On the Analysis page's **Work log** tab, turn on **Keep a daily work log**, pick your time zone, and AgentPulse writes one short log of each day the next morning (between 00:30 and 01:30 your time) from the consented sessions that had activity that day. A failed attempt is retried after an hour and after six more; you can also ask for yesterday by hand, up to 5 times. A log reads at most 8 sessions; others with activity that day are listed as not read. Days are never filled in from before you turned the log on, and changing your zone can skip or repeat up to a day of activity once. Only you read your log (an admin's read is logged; API keys and MCP get metadata only). It uses your run quota and the same spending share as reports, and is removed by the same consent and 90-day rules. The log is read-only in this release.
 
 ### Safety posture
 

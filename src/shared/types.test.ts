@@ -206,11 +206,12 @@ describe("shared kind allowlists", () => {
 			"discordChannel",
 			"askAssistant",
 			"sessionSummary",
+			"analysisReports",
 		];
 		for (const flag of expected) {
 			expect(KNOWN_LABS_FLAGS.includes(flag)).toBe(true);
 		}
-		expect(KNOWN_LABS_FLAGS.length).toBe(12);
+		expect(KNOWN_LABS_FLAGS.length).toBe(13);
 		expect(KNOWN_LABS_FLAGS.includes("bogusFlag" as LabsFlag)).toBe(false);
 	});
 

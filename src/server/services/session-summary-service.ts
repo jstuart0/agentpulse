@@ -25,10 +25,15 @@ import { SESSION_COLUMNS_SANS_OWNERSHIP } from "../db/session-columns.js";
 import { executeRows } from "../db/sql-helpers.js";
 import { isShuttingDown } from "../drain-state.js";
 import { OwnTurnBusyError, runInOwnTurn } from "../util/own-turn.js";
+import { createFailureBreaker } from "./ai/failure-breaker.js";
 import { isAiActive } from "./ai/feature.js";
+import {
+	maxCallCostCents as sharedMaxCallCostCents,
+	worstCaseInputTokens,
+} from "./ai/llm/call-cost.js";
 import { priceCompletion } from "./ai/llm/pricing.js";
 import { getAdapter } from "./ai/llm/registry.js";
-import { LlmError, type LlmResponse, type ProviderKind, estimateTokens } from "./ai/llm/types.js";
+import { LlmError, type LlmResponse, type ProviderKind } from "./ai/llm/types.js";
 import { getProviderApiKey } from "./ai/providers-service.js";
 import {
 	EvidenceReadError,
@@ -66,7 +71,6 @@ import {
 	SHUTTING_DOWN_RETRY_AFTER_SECONDS,
 	STALE_SCAN_WINDOW,
 	SUMMARY_COOLDOWN_SECONDS,
-	UNKNOWN_OUTCOME_CEILING_PERCENT,
 	URL_SCAN_SLICE_CHARS,
 	breakerIdleDropMs,
 	breakerWindowMs,
@@ -84,11 +88,15 @@ import {
 	DEFAULT_DAILY_CAP_CENTS,
 	type SpendReservation,
 	getTodaySpendCents,
+	recordUnknownOutcomeCharge,
 	releaseReservedSpend,
 	reserveSpendCents,
+	resetUnknownOutcome,
 	settleReservedSpend,
-	today,
+	unknownOutcomeCeilingCents as sharedUnknownOutcomeCeilingCents,
 	topUpReservation,
+	unknownOutcomeCents,
+	unknownOutcomeCentsOn,
 } from "./ai/spend-service.js";
 import { logAdminAction } from "./audit-log.js";
 import { isLabsFlagEnabled } from "./labs-service.js";
@@ -174,14 +182,14 @@ function judgeAttempt(row: AttemptColumns, clock: Clock): AttemptJudgement {
 
 // ── the default provider and what a call can cost ───────────────────────────
 
-interface DefaultProvider {
+export interface DefaultProvider {
 	id: string;
 	kind: ProviderKind;
 	model: string;
 	baseUrl: string | null;
 }
 
-async function readDefaultProvider(): Promise<DefaultProvider | null> {
+export async function readDefaultProvider(): Promise<DefaultProvider | null> {
 	const [row] = await getDb()
 		.select({
 			id: llmProviders.id,
@@ -197,20 +205,10 @@ async function readDefaultProvider(): Promise<DefaultProvider | null> {
 
 /** The most one model call can cost: the bounded prompt in, the full output out. Zero for a free provider. */
 function maxCallCostCents(provider: Pick<DefaultProvider, "kind" | "model">): number {
-	return priceCompletion(provider.kind, provider.model, {
+	return sharedMaxCallCostCents(provider, {
 		inputTokens: MAX_INPUT_TOKENS,
 		outputTokens: MAX_OUTPUT_TOKENS,
-		estimated: true,
 	});
-}
-
-/**
- * The most tokens a prompt can be, whatever its characters: the larger of the 4.5-characters-per-token
- * estimate and one token per two UTF-8 bytes (dense text, CJK and emoji run at 1 to 2 bytes per token,
- * where the estimate counts characters). Used wherever the budget must not be under-counted.
- */
-function worstCaseInputTokens(text: string): number {
-	return Math.max(estimateTokens(text), Math.ceil(Buffer.byteLength(text, "utf8") / 2));
 }
 
 /** The next midnight of the server's local date, as an instant (the spend day is the server-local date). */
@@ -576,8 +574,8 @@ export function _setSummaryHooksForTest(next: SummaryTestHooks | null): void {
 
 /** Abandons every running generation as a dead process would: nothing is written or settled. */
 export function _resetSummaryGenerationsForTest(): void {
-	breakers.clear();
-	unknownOutcome.clear();
+	breaker.reset();
+	resetUnknownOutcome();
 	for (const entry of [...entries]) {
 		entry.taken = true;
 		entry.abort.abort();
@@ -729,7 +727,7 @@ const LLM_CODES: Record<LlmError["subType"], SummaryErrorCode> = {
  * Only a deadline we fired is a timeout. A `transient_timeout` without the flag is an HTTP 5xx (the
  * provider answered, with an error), which reads as a provider error.
  */
-function llmCodeOf(error: LlmError): SummaryErrorCode {
+export function llmCodeOf(error: LlmError): SummaryErrorCode {
 	if (error.subType === "transient_timeout" && !error.deadline) return "provider_error";
 	return LLM_CODES[error.subType] ?? "provider_error";
 }
@@ -739,7 +737,7 @@ function llmCodeOf(error: LlmError): SummaryErrorCode {
  * the provider refused it with a 4xx), the priced input (an ordinary 5xx), or the single-call
  * maximum (the outcome is unknown).
  */
-type ChargeClass = "none" | "input" | "max";
+export type ChargeClass = "none" | "input" | "max";
 
 /** Codes of a failure before any byte was written: no connection, no DNS, no TLS session. */
 const CONNECT_PHASE_CODES: ReadonlySet<string> = new Set([
@@ -766,7 +764,7 @@ function connectPhaseFailure(error: LlmError): boolean {
 	);
 }
 
-function chargeClassOf(error: LlmError): ChargeClass {
+export function chargeClassOf(error: LlmError): ChargeClass {
 	const status = error.status ?? null;
 	if (status === null) return connectPhaseFailure(error) ? "none" : "max";
 	if (status >= 400 && status <= 499) return status === 499 ? "max" : "none";
@@ -818,60 +816,34 @@ function describeFailure(error: unknown, entry: Entry): FailureDetail {
  * period (5, 10, 20, 40, then 60 minutes); a success by that subject resets it. Process-wide and in
  * memory like the other limiters here: with N replicas it is N times looser.
  */
-interface BreakerState {
-	failures: number[];
-	/** Opens since the last success: the index of the next open period. */
-	opens: number;
-	openUntil: number;
-	lastFailure: number;
-}
-const breakers = new Map<string, BreakerState>();
-
-function pruneBreakers(now: number): void {
-	for (const [subject, state] of breakers) {
-		// Idle is counted from the end of the open period, so a probe just after a 60-minute one keeps its level.
-		if (now - Math.max(state.openUntil, state.lastFailure) > breakerIdleDropMs()) {
-			breakers.delete(subject);
-		}
-	}
-}
+const breaker = createFailureBreaker({
+	windowMs: breakerWindowMs,
+	idleDropMs: breakerIdleDropMs,
+	steps: BREAKER_OPEN_STEPS_MS,
+	failures: BREAKER_FAILURES,
+	maxEntries: BREAKER_MAX_ENTRIES,
+});
 
 export function recordMaxChargedFailure(subject: string, now = Date.now()): void {
-	pruneBreakers(now);
-	const state = breakers.get(subject) ?? { failures: [], opens: 0, openUntil: 0, lastFailure: now };
-	breakers.delete(subject);
-	state.lastFailure = now;
-	state.failures = state.failures.filter((t) => now - t < breakerWindowMs());
-	state.failures.push(now);
-	if (now >= state.openUntil && (state.failures.length >= BREAKER_FAILURES || state.opens > 0)) {
-		const step = Math.min(state.opens, BREAKER_OPEN_STEPS_MS.length - 1);
-		state.openUntil = now + (BREAKER_OPEN_STEPS_MS[step] as number);
-		state.opens += 1;
-		state.failures = [];
-	}
-	breakers.set(subject, state);
-	while (breakers.size > BREAKER_MAX_ENTRIES) {
-		breakers.delete(breakers.keys().next().value as string);
-	}
+	breaker.recordFailure(subject, now);
 }
 
 function recordCallSuccess(subject: string): void {
-	breakers.delete(subject);
+	breaker.recordSuccess(subject);
 }
 
 /** Whole seconds this subject must wait while its breaker is open; 0 when it is closed. */
 function breakerRetryAfterSeconds(subject: string, now = Date.now()): number {
-	const left = (breakers.get(subject)?.openUntil ?? 0) - now;
-	return left > 0 ? Math.max(1, Math.ceil(left / 1000)) : 0;
+	return breaker.retryAfterSeconds(subject, now);
 }
 
 /** For tests: the breaker's state without running a generation. */
 export const _breakerForTest = {
-	reset: (): void => breakers.clear(),
+	reset: (): void => breaker.reset(),
 	record: (subject: string, now?: number): void => recordMaxChargedFailure(subject, now),
 	retryAfter: (subject: string, now?: number): number => breakerRetryAfterSeconds(subject, now),
-	size: (): number => breakers.size,
-	has: (subject: string): boolean => breakers.has(subject),
+	size: (): number => breaker.size(),
+	has: (subject: string): boolean => breaker.has(subject),
 };
 
 /**
@@ -882,33 +854,15 @@ export const _breakerForTest = {
  * can lose to an outage is the ceiling plus the calls in flight. Successful summaries and failures
  * that charged nothing or the priced input never count. Per process: N replicas give N ceilings.
  */
-const unknownOutcome = new Map<string, number>();
-
 export const unknownOutcomeCeilingCents = (): number =>
-	hooks?.unknownCeilingCents ??
-	Math.floor((DEFAULT_DAILY_CAP_CENTS * UNKNOWN_OUTCOME_CEILING_PERCENT) / 100);
+	hooks?.unknownCeilingCents ?? sharedUnknownOutcomeCeilingCents();
 
-function unknownOutcomeCents(): number {
-	return unknownOutcome.get(today()) ?? 0;
-}
-
-/**
- * Charged to the day the reservation was made on (the day the spend row is settled on), not the day
- * the failure is recorded: a call that crosses midnight counts where its money went. Entries older
- * than yesterday are dropped, so the map holds at most a few days.
- */
-function recordUnknownOutcomeCharge(cents: number, reservationDate: string): void {
-	unknownOutcome.set(reservationDate, (unknownOutcome.get(reservationDate) ?? 0) + cents);
-	const yesterday = today(new Date(Date.now() - 86_400_000));
-	for (const day of unknownOutcome.keys()) if (day < yesterday) unknownOutcome.delete(day);
-}
-
-/** For tests: the ceiling's per-day counters. */
+/** For tests: the ceiling's per-day counters (now held in the spend service, shared with analysis). */
 export const _unknownOutcomeForTest = {
 	record: recordUnknownOutcomeCharge,
-	cents: (day: string): number => unknownOutcome.get(day) ?? 0,
+	cents: (day: string): number => unknownOutcomeCentsOn(day),
 	today: unknownOutcomeCents,
-	reset: (): void => unknownOutcome.clear(),
+	reset: resetUnknownOutcome,
 };
 
 const unknownOutcomeCeilingReached = (): boolean =>
@@ -1287,7 +1241,7 @@ function startedResult(now: Date, done: Promise<void>): SummaryRequestResult {
 }
 
 /** The default provider's key, or null when it cannot be read (the row is gone or the ciphertext does not decrypt). */
-async function readProviderKey(providerId: string): Promise<string | null> {
+export async function readProviderKey(providerId: string): Promise<string | null> {
 	try {
 		return await getProviderApiKey(providerId);
 	} catch {

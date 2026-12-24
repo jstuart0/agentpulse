@@ -183,6 +183,20 @@
 			"when": 1798063686704,
 			"tag": "0025_session_usage",
 			"breakpoints": true
+		},
+		{
+			"idx": 26,
+			"version": "6",
+			"when": 1798070001000,
+			"tag": "0026_analysis_reports",
+			"breakpoints": true
+		},
+		{
+			"idx": 27,
+			"version": "6",
+			"when": 1798070002000,
+			"tag": "0027_analysis_worklog",
+			"breakpoints": true
 		}
 	]
 }

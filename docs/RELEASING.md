@@ -41,6 +41,10 @@ Image tags: `X.Y.Z` and `sha-<short>` always; `X.Y`, `X` and `latest` only for t
 a backport never moves `latest`. A published `X.Y.Z` is never repointed: preflight refuses a version whose
 image already exists from a different commit.
 
+### Before a release that touches analysis reports
+
+Run the live scenario against a real provider and a throwaway database, once per release that changes anything under `src/server/services/ai/analysis/`: `bun scripts/session-summary-live-test.ts --real --scenario analysis`. It spends real model usage and never runs in CI. If it can't be run, say so in the release PR (a waiver, with the reason); the stub scenario (`--stub --scenario analysis`) runs in CI-adjacent checks and doesn't replace it.
+
 ## Pulling a release
 
 A PR sets `"pulled": true` and `"reason": "<code>"` on the entry in `releases/release-data.json`, and may

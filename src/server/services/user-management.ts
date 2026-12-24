@@ -18,6 +18,7 @@ import { getDb } from "../db/client.js";
 import { apiKeys, sessions, supervisors, users } from "../db/schema/index.js";
 import { closeSocketsForUser } from "../ws/handler.js";
 import { requestWsRevalidation } from "../ws/revalidation.js";
+import { disableWorklogForUser } from "./ai/analysis/worklog.js";
 import {
 	type LocalUser,
 	createUser,
@@ -161,6 +162,7 @@ export async function disableUser(
 		await revokeAllSessionsForUser(targetUserId, tx);
 		await deactivateApiKeysOwnedByUser(targetUserId, tx);
 		await deactivateEnrollmentTokensCreatedByUser(targetUserId, tx);
+		await disableWorklogForUser(tx, targetUserId);
 
 		await awaitSeamInsideAdminLock(_disableUserStepHookForTest, "credentials-deactivated");
 

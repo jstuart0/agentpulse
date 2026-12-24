@@ -77,3 +77,13 @@ export { projectAlertRuleFiresPg as projectAlertRuleFires } from "./ask-projects
 
 // Also export typed variant so drizzle-kit and tests can import directly.
 export { settingsPg } from "./core/settings.js";
+export {
+	analysisConsentsPg as analysisConsents,
+	aiAnalysisQuotaPg as aiAnalysisQuota,
+	aiAnalysisRunsPg as aiAnalysisRuns,
+	aiAnalysisRunSessionsPg as aiAnalysisRunSessions,
+} from "./ai/ai-analysis.js";
+export {
+	analysisWorklogSettingsPg as analysisWorklogSettings,
+	analysisWorklogZonesPg as analysisWorklogZones,
+} from "./ai/ai-analysis-worklog.js";

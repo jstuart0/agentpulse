@@ -85,7 +85,7 @@ function literalList(values: readonly string[]): SQL {
 const JOIN = sql.raw(config.dialect === "sqlite" ? "CROSS JOIN" : "JOIN");
 
 /** A constant of this file's own as a SQL integer literal, so a plan sees the real LIMIT. */
-function literalInt(value: number): SQL {
+export function literalInt(value: number): SQL {
 	if (!Number.isSafeInteger(value) || value < 0) throw new Error(`literalInt: ${value}`);
 	return sql.raw(String(value));
 }
@@ -582,14 +582,29 @@ async function runStatement(
 	}
 }
 
-export async function loadEvidence(sessionId: string): Promise<EvidenceBundle> {
+/**
+ * Reads a session's evidence, newest first. `window` (an inclusive event-id range) starts the cursor at the window's
+ * last id and stops at its first, so a long session read for an earlier day reads that day, not its latest days.
+ */
+export async function loadEvidence(
+	sessionId: string,
+	window?: { lo: number; hi: number },
+): Promise<EvidenceBundle> {
 	const diagnostics: EvidenceBundle["diagnostics"] = { jobs: 0, chunks: 0, statements: [] };
 	const [bounds] = await runStatement("bounds", buildBoundsStatement(sessionId), diagnostics);
 	const total = Number(bounds?.total ?? 0);
-	const minId =
+	let minId =
 		bounds?.min_id === null || bounds?.min_id === undefined ? null : Number(bounds.min_id);
-	const maxId =
+	let maxId =
 		bounds?.max_id === null || bounds?.max_id === undefined ? null : Number(bounds.max_id);
+	if (window && minId !== null && maxId !== null) {
+		minId = Math.max(minId, window.lo);
+		maxId = Math.min(maxId, window.hi);
+		if (minId > maxId) {
+			minId = null;
+			maxId = null;
+		}
+	}
 	const agentType = text(bounds?.agent_type);
 	const scan: ScanSummary = {
 		eventsTotal: total,

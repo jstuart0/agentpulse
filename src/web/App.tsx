@@ -3,7 +3,6 @@ import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Toaster } from "sonner";
 import { Layout } from "./components/Layout.js";
 import { ServerUnreachableNotice } from "./components/ServerUnreachableNotice.js";
-import { ForcedPasswordChange } from "./components/settings/ForcedPasswordChange.js";
 import { useIdentityRecheck } from "./hooks/useIdentityRecheck.js";
 import { useOwnershipUi } from "./hooks/useOwnershipUi.js";
 import { useNotificationPermission, useWebSocket } from "./hooks/useWebSocket.js";
@@ -48,6 +47,15 @@ const InboxPage = lazy(() =>
 );
 const DigestPage = lazy(() =>
 	import("./pages/DigestPage.js").then((module) => ({ default: module.DigestPage })),
+);
+// Shown only when a password change is forced: kept out of the main chunk, with the account panel it carries.
+const ForcedPasswordChange = lazy(() =>
+	import("./components/settings/ForcedPasswordChange.js").then((module) => ({
+		default: module.ForcedPasswordChange,
+	})),
+);
+const AnalysisPage = lazy(() =>
+	import("./pages/AnalysisPage.js").then((module) => ({ default: module.AnalysisPage })),
 );
 const AskPage = lazy(() =>
 	import("./pages/AskPage.js").then((module) => ({ default: module.AskPage })),
@@ -98,7 +106,13 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 			</Suspense>
 		);
 	}
-	if (gate === "change_password") return <ForcedPasswordChange />;
+	if (gate === "change_password") {
+		return (
+			<Suspense fallback={<RouteFallback />}>
+				<ForcedPasswordChange />
+			</Suspense>
+		);
+	}
 	if (gate === "login") {
 		return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
 	}
@@ -231,6 +245,7 @@ export function App() {
 						<Route path="/launches/:launchId" element={<LaunchDetailPage />} />
 						<Route path="/inbox" element={<InboxPage />} />
 						<Route path="/digest" element={<DigestPage />} />
+						<Route path="/analysis" element={<AnalysisPage />} />
 						<Route path="/ask" element={<AskPage />} />
 						<Route path="/search" element={<SearchPage />} />
 						<Route path="/hosts" element={<HostsPage />} />

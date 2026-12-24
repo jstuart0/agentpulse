@@ -135,10 +135,34 @@ describe("sqlite migration ledger: the legacy-built database, changed", () => {
 			forced: "gap",
 		},
 		{
-			name: "the last entry's table dropped (0025)",
+			name: "an entry's tables dropped while a later entry is intact (0025)",
 			sql: "DROP TABLE session_usage_runs; DROP TABLE session_usage; DROP INDEX idx_managed_sessions_provider_thread_id; ALTER TABLE supervisors DROP COLUMN codex_rate_limits",
 			through: "0024_transcript_cursors",
+			forced: "gap",
+		},
+		{
+			name: "the last entry's two tables, columns and indexes dropped (0027)",
+			sql: "DROP TABLE analysis_worklog_zones; DROP TABLE analysis_worklog_settings; DROP INDEX idx_ai_analysis_runs_worklog; DROP INDEX idx_ai_analysis_runs_updated; DROP INDEX idx_ai_analysis_runs_subject_cap_date; DROP INDEX idx_ai_analysis_runs_unpurged; DROP INDEX uq_ai_analysis_runs_schedule_key; ALTER TABLE ai_analysis_runs DROP COLUMN kind; ALTER TABLE ai_analysis_runs DROP COLUMN worklog_date; ALTER TABLE ai_analysis_runs DROP COLUMN worklog_timezone; ALTER TABLE ai_analysis_runs DROP COLUMN no_sessions; ALTER TABLE ai_analysis_runs DROP COLUMN schedule_key; ALTER TABLE ai_analysis_runs DROP COLUMN priority",
+			through: "0026_analysis_reports",
 			forced: "none",
+		},
+		{
+			name: "the four report tables, their trigger and the work-log objects dropped (0026)",
+			sql: "DROP TRIGGER trg_sessions_owner_change_drops_analysis_consent; DROP TABLE analysis_worklog_zones; DROP TABLE analysis_worklog_settings; DROP TABLE ai_analysis_run_sessions; DROP TABLE ai_analysis_runs; DROP TABLE ai_analysis_quota; DROP TABLE analysis_consents",
+			through: "0025_session_usage",
+			forced: "none",
+		},
+		{
+			name: "the analysis-consent owner trigger dropped, its tables present (0026)",
+			sql: "DROP TRIGGER trg_sessions_owner_change_drops_analysis_consent",
+			through: "0025_session_usage",
+			forced: "gap",
+		},
+		{
+			name: "the analysis-consent owner trigger weakened, same name (0026)",
+			sql: "DROP TRIGGER trg_sessions_owner_change_drops_analysis_consent; CREATE TRIGGER trg_sessions_owner_change_drops_analysis_consent AFTER UPDATE OF owner_user_id ON sessions BEGIN DELETE FROM analysis_consents WHERE session_id = NEW.session_id; END",
+			through: "0025_session_usage",
+			forced: "gap",
 		},
 		{
 			name: "a column re-added with another type (0009)",
@@ -858,6 +882,11 @@ describe("sqlite migration ledger: what each entry owns", () => {
 		]);
 		expect(
 			byTag("0022_fork_tool_calls")?.effects.some((e) => e.key === "table:fork_tool_calls"),
+		).toBe(true);
+		expect(
+			byTag("0026_analysis_reports")?.effects.some((e) =>
+				e.key.startsWith("trigger:create trigger trg_sessions_owner_change_drops_analysis_consent"),
+			),
 		).toBe(true);
 		expect(byTag("0012_watcher_modes")?.hasData).toBe(true);
 		expect(LEGACY_EQUIVALENTS.map((q) => q.tag)).toContain("0012_watcher_modes");

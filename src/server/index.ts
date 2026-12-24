@@ -9,6 +9,12 @@ import { handleTelegramUpdate } from "./routes/channels.js";
 import { markDbReady } from "./routes/health.js";
 import { getInFlightCount } from "./routes/ingest-counters.js";
 import { handleServerRequest } from "./server-fetch.js";
+import { recoverInterruptedAnalysisRuns } from "./services/ai/analysis/runs-store.js";
+import { startAnalysisWorker, stopAnalysisWorker } from "./services/ai/analysis/worker.js";
+import {
+	startWorklogScheduler,
+	stopWorklogScheduler,
+} from "./services/ai/analysis/worklog-scheduler.js";
 import { startEmbeddingBackfillSchedule } from "./services/ai/embeddings/embedding-schedule.js";
 import { embedLiveSessionEvent } from "./services/ai/embeddings/embedding-service.js";
 import { validateAiStartupConfig } from "./services/ai/feature.js";
@@ -27,6 +33,7 @@ import { normalizeStoredMachineNamesSafely, stampMachine } from "./services/effe
 import {
 	assertBootable,
 	getMode,
+	voidSoloEraConsentAtBoot,
 	warnAboutRiskySubjectSourceAdmins,
 } from "./services/instance-mode.js";
 import { ensureBootstrapAdmin } from "./services/local-auth-bootstrap.js";
@@ -76,6 +83,9 @@ async function gracefulExit(reason: string, code = 0): Promise<never> {
 	// A summary generation still running is marked interrupted and its spend settled now,
 	// rather than left "generating" until its lease lapses (bounded to 2 s inside).
 	await releaseOwnSummaryClaims().catch(() => {});
+	// An analysis run in flight is aborted, its spend settled and the run marked interrupted (bounded to 2 s).
+	stopWorklogScheduler();
+	await stopAnalysisWorker().catch(() => {});
 	const start = Date.now();
 	while (getInFlightCount() > 0 && Date.now() - start < MAX_DRAIN_MS) {
 		await new Promise((r) => setTimeout(r, 100));
@@ -185,6 +195,7 @@ await normalizeStoredMachineNamesSafely();
 // listening.
 try {
 	await assertBootable();
+	await voidSoloEraConsentAtBoot();
 } catch (err) {
 	console.error(`[boot] ${err instanceof Error ? err.message : String(err)}`);
 	process.exit(1);
@@ -196,6 +207,16 @@ for (const line of sessionCookieBootWarnings(await getMode()))
 await recoverInterruptedSummaries().catch((err) => {
 	console.error("[boot] summary recovery failed:", err instanceof Error ? err.name : "unknown");
 });
+// An analysis run the previous process left "running" is ended now, not after its lease (single replica only:
+// on Postgres another replica's run is live, and lease reclaim handles the rest).
+if (config.dialect === "sqlite") {
+	await recoverInterruptedAnalysisRuns().catch((err) => {
+		console.error("[boot] analysis recovery failed:", err instanceof Error ? err.name : "unknown");
+	});
+}
+startAnalysisWorker();
+// The daily work log: a tick every 15 minutes, only with the AI build on (AGEN-166).
+startWorklogScheduler();
 // The default key is minted before the warning looks for unlisted admin service keys.
 const defaultKey = await ensureDefaultKeyThenWarn();
 await warnAboutRiskySubjectSourceAdmins();

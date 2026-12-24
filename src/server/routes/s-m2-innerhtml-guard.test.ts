@@ -26,6 +26,8 @@ const ALLOWED_OCCURRENCES: Record<string, number> = {
 	"src/web/components/session-detail/CopyFallback.test.ts": 1,
 	// Reviewed AGEN-115: the take-over source test names the attribute only to assert it is absent.
 	"src/web/components/session-detail/session-takeover-source.test.ts": 1,
+	// Reviewed AGEN-165: the analysis render guard names the attribute only to assert it is absent.
+	"src/web/pages/analysis-render.guard.test.ts": 2,
 };
 
 function walkFiles(dir: string, ext: string[]): string[] {

@@ -32,7 +32,7 @@ jobs:
   test-sqlite:
     name: Lint, Typecheck, Build, Test (SQLite)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45  # main's runs take 27-29 min; 30 cut jobs off during cleanup
     steps:
       - uses: actions/checkout@v4
 

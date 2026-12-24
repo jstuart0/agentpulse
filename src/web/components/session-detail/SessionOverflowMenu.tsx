@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { Session, SessionEvent } from "../../../shared/types.js";
 import { useCopyFeedback } from "../../hooks/useCopyFeedback.js";
+import { AnalysisConsentSwitch } from "./AnalysisConsentSwitch.js";
 import { buildExportMarkdown } from "./export-markdown.js";
 import { launchLinkLabel } from "./session-takeover-view.js";
 import { STOPPING_TURN_LABEL, STOP_TURN_LABEL } from "./stop-view.js";
@@ -54,6 +55,8 @@ export function SessionOverflowMenu({
 	useEffect(() => {
 		if (!open) return;
 		function handlePointer(e: MouseEvent) {
+			// A confirmation opened from a menu item lives in a portal: pressing in it isn't an outside press.
+			if ((e.target as Element).closest?.('[role="dialog"],[role="alertdialog"]')) return;
 			if (!containerRef.current?.contains(e.target as Node)) {
 				setOpen(false);
 			}
@@ -78,6 +81,7 @@ export function SessionOverflowMenu({
 		<div className="relative" ref={containerRef}>
 			<button
 				type="button"
+				id="session-more-actions"
 				onClick={() => setOpen((v) => !v)}
 				aria-label="More actions"
 				aria-haspopup="menu"
@@ -128,6 +132,7 @@ export function SessionOverflowMenu({
 							}}
 						/>
 					)}
+					<AnalysisConsentSwitch session={session} variant="menu" />
 					{canStopTurn && onStopTurn && (
 						<MenuItem
 							label={stoppingTurn ? STOPPING_TURN_LABEL : STOP_TURN_LABEL}

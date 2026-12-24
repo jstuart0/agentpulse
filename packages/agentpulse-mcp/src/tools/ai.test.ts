@@ -232,3 +232,73 @@ describe("get_inbox — manage-only, cap behavior", () => {
 		expect(parsed.byKind).toBeDefined();
 	});
 });
+
+describe("analysis report tools (AGEN-165)", () => {
+	test("list and get are manage-tier reads that return metadata and never a report body", async () => {
+		const ctx = newContext(
+			fakeClient({
+				listAnalysisRuns: async (kind) => ({
+					runs: [
+						{
+							kind: "run",
+							...(kind === "worklog"
+								? { runKind: "worklog" as const, worklogDate: "2026-12-22", noSessions: false }
+								: {}),
+							id: "r1",
+							status: "succeeded",
+							createdAt: "2026-12-23T00:00:00.000Z",
+							completedAt: null,
+							requestedByUserId: null,
+							mine: true,
+							timeFrom: "2026-12-22T00:00:00.000Z",
+							timeTo: "2026-12-23T00:00:00.000Z",
+							errorCode: null,
+							sessionCount: 2,
+						},
+					],
+				}),
+				getAnalysisRun: async (id) => ({
+					kind: "meta",
+					id,
+					status: "succeeded",
+					createdAt: "2026-12-23T00:00:00.000Z",
+					startedAt: null,
+					completedAt: null,
+					timeFrom: "a",
+					timeTo: "b",
+					errorCode: null,
+					costCents: 3,
+					sessions: [
+						{ sessionId: "s1", included: true, exclusion: null, keyEventsUsed: 4, actionsUsed: 1 },
+					],
+				}),
+			}),
+		);
+		registerAiTools(ctx, { hasObserve: true, hasManage: true });
+		const mcpClient = await connect(ctx);
+		const list = textOf(await mcpClient.callTool({ name: "list_analysis_runs", arguments: {} }));
+		expect(JSON.parse(list).runs[0].sessionCount).toBe(2);
+		const log = textOf(
+			await mcpClient.callTool({ name: "list_analysis_runs", arguments: { kind: "worklog" } }),
+		);
+		expect(JSON.parse(log).runs[0]).toMatchObject({
+			runKind: "worklog",
+			worklogDate: "2026-12-22",
+		});
+		expect(log).not.toContain("overview");
+		const one = textOf(
+			await mcpClient.callTool({ name: "get_analysis_run", arguments: { run_id: "r1" } }),
+		);
+		expect(one).not.toContain("overview");
+		expect(JSON.parse(one).sessions[0].keyEventsUsed).toBe(4);
+	});
+
+	test("an observe-only key is not offered them", async () => {
+		const ctx = newContext(fakeClient());
+		registerAiTools(ctx, { hasObserve: true, hasManage: false });
+		const mcpClient = await connect(ctx);
+		const names = (await mcpClient.listTools()).tools.map((t) => t.name);
+		expect(names).not.toContain("list_analysis_runs");
+		expect(names).not.toContain("get_analysis_run");
+	});
+});

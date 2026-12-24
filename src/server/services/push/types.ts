@@ -3,6 +3,7 @@
  * the device rows and the targeting policy arrive through the interfaces
  * below, so these modules can be built and tested on their own.
  */
+import { type PushLogger, createConsoleLogger } from "../util/interval-scheduler.js";
 
 /** Event types the server can push about. Open set on the wire; these are the ones this server emits. */
 export const PUSH_EVENT_TYPES = [
@@ -208,33 +209,7 @@ export interface PushRevocationSink {
 	tokenRejected(device: PushDevice): Promise<void> | void;
 }
 
-export interface PushLogger {
-	info(message: string, fields?: Record<string, string | number | boolean>): void;
-	warn(message: string, fields?: Record<string, string | number | boolean>): void;
-}
+export { type Clock, type PushLogger, systemClock } from "../util/interval-scheduler.js";
 
-export interface Clock {
-	now(): number;
-}
-
-export const systemClock: Clock = { now: () => Date.now() };
-
-/** Logs with a fixed tag. Fields are flat scalars: callers pass identifiers and counts, never tokens, keys or payloads. */
-export const consolePushLogger: PushLogger = {
-	info: (message, fields) => console.log(formatLog(message, fields)),
-	warn: (message, fields) => console.warn(formatLog(message, fields)),
-};
-
-function formatLog(message: string, fields?: Record<string, string | number | boolean>): string {
-	const tail = fields
-		? ` ${Object.entries(fields)
-				.map(
-					([k, v]) =>
-						`${k}=${String(v)
-							.replace(/[\r\n]/g, " ")
-							.slice(0, 120)}`,
-				)
-				.join(" ")}`
-		: "";
-	return `[push] ${message}${tail}`;
-}
+/** Logs with the push tag. */
+export const consolePushLogger: PushLogger = createConsoleLogger("push");

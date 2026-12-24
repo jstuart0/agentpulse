@@ -139,3 +139,12 @@ export type {
 
 // Per-dialect typed variants (for drizzle-kit / explicit type imports).
 export { settingsSqlite, settingsPg } from "./core/settings.js";
+export const analysisConsents = active.analysisConsents as typeof sqliteSchema.analysisConsents;
+export const aiAnalysisQuota = active.aiAnalysisQuota as typeof sqliteSchema.aiAnalysisQuota;
+export const aiAnalysisRuns = active.aiAnalysisRuns as typeof sqliteSchema.aiAnalysisRuns;
+export const aiAnalysisRunSessions =
+	active.aiAnalysisRunSessions as typeof sqliteSchema.aiAnalysisRunSessions;
+export const analysisWorklogSettings =
+	active.analysisWorklogSettings as typeof sqliteSchema.analysisWorklogSettings;
+export const analysisWorklogZones =
+	active.analysisWorklogZones as typeof sqliteSchema.analysisWorklogZones;

@@ -10,6 +10,7 @@ import { drizzle as drizzlePostgresJs } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { config } from "../config.js";
 import { refreshSearchIndexStatus } from "../services/search/search-index-status.js";
+import { ANALYSIS_DDL_SQLITE, ANALYSIS_WORKLOG_DDL_SQLITE } from "./analysis-ddl.js";
 import { CODEX_APPROVAL_TRIGGERS_SQLITE } from "./codex-approvals-ddl.js";
 import { FORK_TOOL_CALLS_DDL_SQLITE } from "./fork-tool-calls-ddl.js";
 import {
@@ -1136,6 +1137,10 @@ async function runLegacySqliteInit(sqlite: Database): Promise<void> {
 		...TRANSCRIPT_CURSORS_DDL_SQLITE,
 		// Migration 0025 (AGEN-164): session usage counters, additive-report receipts, the managed index.
 		...SESSION_USAGE_DDL_SQLITE,
+		// Migration "analysis_reports" (AGEN-165): consents, the run store and the owner-change trigger.
+		...ANALYSIS_DDL_SQLITE,
+		// Migration "analysis_worklog" (AGEN-166): work-log columns on the run table and the two work-log tables.
+		...ANALYSIS_WORKLOG_DDL_SQLITE,
 		// Migration 0020 (AGEN-87): Codex approvals and their append-only audit. The
 		// approvals table is born with its cascade FK, so it is not in
 		// rebuildSessionChildFks. Same columns, index names and column order as the

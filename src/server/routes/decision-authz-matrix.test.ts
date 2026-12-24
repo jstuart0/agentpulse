@@ -1194,6 +1194,30 @@ describe("coverage", () => {
 			file: "routes/action-request-approval.test.ts",
 			marker: "action-requests",
 		},
+		"GET /sessions/:sessionId/analysis-consent": {
+			file: "routes/analysis-consent.test.ts",
+			marker: "analysis-consent",
+		},
+		"PUT /sessions/:sessionId/analysis-consent": {
+			file: "routes/analysis-consent.test.ts",
+			marker: "analysis-consent",
+		},
+		"POST /ai/analysis/runs/:id/cancel": {
+			file: "routes/ai-analysis.test.ts",
+			marker: "foreign origin refused on preview, create and cancel",
+		},
+		"GET /ai/worklog/days/:date": {
+			file: "routes/ai-worklog.test.ts",
+			marker: "member cannot read another member's day",
+		},
+		"PUT /ai/worklog/settings": {
+			file: "routes/ai-worklog.test.ts",
+			marker: "foreign origin refused",
+		},
+		"POST /ai/worklog/days/:date/generate": {
+			file: "routes/ai-worklog.test.ts",
+			marker: "foreign origin refused",
+		},
 		"POST /sessions/:sessionId/interrupt": {
 			file: "routes/sessions-interrupt.test.ts",
 			marker: "not_owner",

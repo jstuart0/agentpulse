@@ -90,6 +90,8 @@ const PHASE3_MANAGE_ONLY_READ_NAMES = [
 	"list_launches",
 	"get_launch",
 	"get_inbox",
+	"list_analysis_runs",
+	"get_analysis_run",
 ];
 
 const PHASE4_RO_NAMES = [
@@ -228,11 +230,11 @@ describe("drift guard: no root anyOf/oneOf/allOf on any tool's input schema (ass
 });
 
 describe("drift guard: tool count sanity (assertion 20, corrected counts — see file docstring)", () => {
-	test("manage-scoped server registers exactly 35 tools (13 observe + 6 Phase-3 manage-only reads + 14 Phase-4 additions + 2 approvals, post-AGEN-155)", async () => {
+	test("manage-scoped server registers exactly 37 tools (13 observe + 8 Phase-3 manage-only reads + 14 Phase-4 additions + 2 approvals, post-AGEN-155)", async () => {
 		const { mcpClient, registry } = await connectServer(["manage"]);
 		const { tools } = await mcpClient.listTools();
-		expect(tools.length).toBe(35);
-		expect(registry.length).toBe(35);
+		expect(tools.length).toBe(37);
+		expect(registry.length).toBe(37);
 		expect(new Set(tools.map((t) => t.name))).toEqual(new Set(MANAGE_TOTAL));
 	});
 
@@ -245,7 +247,7 @@ describe("drift guard: tool count sanity (assertion 20, corrected counts — see
 });
 
 describe("tools/list diff observe vs manage (assertion 21, corrected — see file docstring)", () => {
-	test("manage set is a strict superset of observe; the delta is exactly the 22 manage-only names (6 Phase-3 + 14 Phase-4 + 2 approvals, post-F23/AIMR-214-A)", async () => {
+	test("manage set is a strict superset of observe; the delta is exactly the 24 manage-only names (8 Phase-3 + 14 Phase-4 + 2 approvals, post-F23/AIMR-214-A)", async () => {
 		const { mcpClient: observeClient } = await connectServer(["observe"]);
 		const { mcpClient: manageClient } = await connectServer(["manage"]);
 		const observeNames = new Set((await observeClient.listTools()).tools.map((t) => t.name));
@@ -262,7 +264,7 @@ describe("tools/list diff observe vs manage (assertion 21, corrected — see fil
 			...PHASE4_MUTATING_NAMES,
 		]);
 		expect(new Set(delta)).toEqual(expectedDelta);
-		expect(delta.length).toBe(22);
+		expect(delta.length).toBe(24);
 		// No Phase-4 mutating tool leaked into observe scope — the specific
 		// regression this test guards against.
 		for (const mutating of PHASE4_MUTATING_NAMES) {
@@ -303,6 +305,8 @@ describe("drift guard: converse read-only check with real HTTP-verb instrumentat
 		list_launches: {},
 		get_launch: { launch_id: "l1" },
 		get_inbox: {},
+		list_analysis_runs: {},
+		get_analysis_run: { run_id: "r1" },
 		recommend_launch: { template: { name: "t", agentType: "codex_cli", cwd: "/repo" } },
 		preview_template: {},
 		list_hosts: {},

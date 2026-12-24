@@ -24,6 +24,8 @@ import {
 const REQUEST_BUILT_ELSEWHERE: Record<string, string> = {
 	"src/server/services/session-summary-service.ts":
 		"the request spreads SUMMARY_CALL_OPTIONS (ai/session-summary/prompt-limits.ts), asserted below",
+	"src/server/services/ai/analysis/executor.ts":
+		"the request comes from buildAnalysisLlmRequest (ai/analysis/request.ts), which spreads ANALYSIS_CALL_OPTIONS and reads the limit at each call, asserted below",
 };
 
 /** Sites that keep the adapter's 60 s default, with why. None: every call names its own limit. */
@@ -32,6 +34,7 @@ const TIMEOUT_FROM_ADAPTER_DEFAULT: Record<string, string> = {};
 /** The calls this guard must find, so an emptied search cannot pass. */
 const EXPECTED_SITES = [
 	"src/server/services/ai/alert-rule-evaluator.ts",
+	"src/server/services/ai/analysis/executor.ts",
 	"src/server/services/ai/notify/watcher-notify.ts",
 	"src/server/services/ai/runner.ts",
 	"src/server/services/ai/semantic-enricher.ts",
@@ -78,6 +81,22 @@ describe("model call sites", () => {
 	test("the summary request carries both through its limits", async () => {
 		const { SUMMARY_CALL_OPTIONS } = await import("./session-summary/prompt-limits.js");
 		expect(SUMMARY_CALL_OPTIONS.disableReasoning).toBe(true);
+	});
+
+	test("the analysis request carries both through request.ts", async () => {
+		const { ANALYSIS_CALL_OPTIONS, buildAnalysisLlmRequest } = await import(
+			"./analysis/request.js"
+		);
+		const { summaryCallTimeoutSeconds } = await import("./session-summary/prompt-limits.js");
+		expect(ANALYSIS_CALL_OPTIONS.disableReasoning).toBe(true);
+		const built = { systemPrompt: "s", transcriptPrompt: "t", nonces: [] } as never;
+		const first = buildAnalysisLlmRequest(built, "m");
+		expect(first.disableReasoning).toBe(true);
+		expect(first.timeoutMs).toBe(summaryCallTimeoutSeconds() * 1000);
+		// The repair call is built by the same function.
+		const repair = buildAnalysisLlmRequest(built, "m", { repair: { kind: "truncated" } });
+		expect(repair.disableReasoning).toBe(true);
+		expect(repair.timeoutMs).toBe(summaryCallTimeoutSeconds() * 1000);
 	});
 
 	test("only the small helper calls can use the fast provider; answers and summaries never do", async () => {

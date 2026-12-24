@@ -1366,6 +1366,26 @@ create it out of band with `CONCURRENTLY` first). Both tables start empty and ca
   their session.
 - **Rollback.** Rolling back below `0025` leaves the tables in place; drop them by hand when sure.
 
+## Upgrading to the analysis-reports migration (SQLite and Postgres; migration 0026)
+
+AGEN-165 (Labs flag `analysisReports`, off by default). Four new tables, `analysis_consents`, `ai_analysis_quota`,
+`ai_analysis_runs` and `ai_analysis_run_sessions`, and one trigger on `sessions`. The trigger,
+`trg_sessions_owner_change_drops_analysis_consent`, deletes a session's analysis consent when its `owner_user_id`
+changes; on Postgres it is a `plpgsql` function plus a trigger. Nothing existing is altered: `sessions` gains no
+column, and the migration only creates tables and the trigger, so it takes no lock on a large table. A rollback below
+this migration leaves the tables and the trigger in place; drop them by hand. Do not rebuild `sessions` on SQLite
+without recreating the trigger (the migration tests assert it exists on the final schema).
+
+## Upgrading to the work-log migration (SQLite and Postgres; migration 0027)
+
+AGEN-166 (the daily work log, under the Labs flag `analysisReports`). It adds six columns to `ai_analysis_runs`
+(`kind` default `'report'`, `worklog_date`, `worklog_timezone`, `no_sessions` default false, `schedule_key`,
+`priority` default 1), a unique index on `schedule_key` (a null key never conflicts) and a lookup index on
+`(kind, subject, worklog_date)`, plus two small tables, `analysis_worklog_settings` and `analysis_worklog_zones`.
+Every column is added with a constant default or as nullable, so the table is not rewritten; `ai_analysis_runs` is
+small (at most one active run per person and 90 days of history), so the index builds take no noticeable lock. A
+rollback below this migration leaves the columns and tables in place; drop them by hand.
+
 ## Moving an existing SQLite install to Drizzle migrate (AGEN-67)
 
 An existing SQLite install boots on the legacy init path by default. `AGENTPULSE_LEGACY_INIT=false` makes it boot

@@ -22,6 +22,7 @@ import { awaitSeamInsideAdminLock, withAdminLock } from "../db/admin-lock.js";
 import { getDb } from "../db/client.js";
 import { apiKeys, sessions, settings, users } from "../db/schema/index.js";
 import { requestWsRevalidation } from "../ws/revalidation.js";
+import { voidGrantsNotByOwner } from "./ai/analysis/consent.js";
 import { onKeyOwnerChanged, onKeysDeactivated } from "./mobile-devices-service.js";
 import {
 	type ServiceKeySummary,
@@ -235,6 +236,22 @@ export async function assertBootable(): Promise<void> {
 }
 
 /**
+ * Boot, team mode (stored or locked by env): analysis consents granted in solo, by no one or by anyone but the
+ * session's owner, are removed, as the solo-to-team switch removes them. An env-locked switch never goes through
+ * that switch, so without this a solo-era grant would keep working in team mode. Returns how many were removed.
+ */
+export async function voidSoloEraConsentAtBoot(): Promise<number> {
+	if ((await getMode()) !== "team") return 0;
+	const removed = await withAdminLock((tx) => voidGrantsNotByOwner(tx));
+	if (removed > 0) {
+		console.warn(
+			`[boot] removed ${removed} analysis consent(s) not granted by the session's owner`,
+		);
+	}
+	return removed;
+}
+
+/**
  * Some way to get an admin: the bootstrap env (username and password both
  * set; the bootstrap itself runs after the server starts, so the env counts),
  * a listed SSO subject, or an active admin row (local, or an SSO admin an
@@ -328,6 +345,8 @@ export async function setMode(input: SetModeInput, actor: Actor): Promise<SetMod
 				? await applyDecisionsForTeam(tx, input.serviceKeyDecisions)
 				: await clearForSolo(tx, input.serviceKeyDecisions);
 		await awaitSeamInsideAdminLock(modeSwitchStepHook, "decisions-applied");
+		// Analysis consent granted under solo rules (auth off, or on an unowned session) does not carry into team mode.
+		if (input.mode === "team") await voidGrantsNotByOwner(tx);
 
 		await upsertSetting(MODE_SETTING, input.mode, { allowProtected: true, tx });
 		await awaitSeamInsideAdminLock(modeSwitchStepHook, "mode-written");
