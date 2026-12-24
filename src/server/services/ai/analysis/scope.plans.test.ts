@@ -1,6 +1,7 @@
 /**
  * Plans and timing of the analysis scope statements (AGEN-165, step 13). Slow: runs under `bun run test:slow`.
- * Asserts the window resolves through `idx_events_created_at_id` and the per-session counts read the covering
+ * Asserts the window resolves through a created_at index (on SQLite either `idx_events_created_at_id` or the
+ * legacy `idx_events_created_at`, which is (created_at, rowid)) and the per-session counts read the covering
  * `(session_id, id)` index, then (SQLite) percy's ceiling: median of 9 runs <= 25 ms, any run <= 50 ms, over events
  * with 4 KiB payloads. Row counts scale with AGENTPULSE_ANALYSIS_PLAN_ROWS (default 200,000 timing rows; the plan
  * shape is the same at any size).
@@ -45,11 +46,16 @@ describeSqliteOnly("on SQLite", () => {
 				(sqlite.query(`EXPLAIN QUERY PLAN ${q}`).all(...params) as Array<{ detail: string }>)
 					.map((r) => r.detail)
 					.join(" | ");
-			expect(
-				planOf("SELECT id FROM events WHERE created_at >= ? ORDER BY created_at, id LIMIT 1", [
-					"2040-01-01 00:00:00",
-				]),
-			).toContain("idx_events_created_at_id");
+			// events.id is the rowid, so the legacy idx_events_created_at is (created_at, id) too: either index
+			// satisfies the order with no sort, and the planner may pick either.
+			const windowPlan = planOf(
+				"SELECT id FROM events WHERE created_at >= ? ORDER BY created_at, id LIMIT 1",
+				["2040-01-01 00:00:00"],
+			);
+			expect(windowPlan).toMatch(
+				/SEARCH events USING (COVERING )?INDEX idx_events_created_at(_id)? \(created_at>\?\)/,
+			);
+			expect(windowPlan).not.toContain("TEMP B-TREE");
 			const countPlan = planOf(
 				"SELECT COUNT(*) FROM (SELECT 1 FROM events WHERE session_id = ? AND id BETWEEN ? AND ? LIMIT 50001)",
 				[SID, 1, 1_000_000_000],
@@ -71,6 +77,8 @@ describeSqliteOnly("on SQLite", () => {
 			expect(perStatement[4] ?? 0).toBeLessThanOrEqual(25);
 			expect(perStatement.at(-1) ?? 0).toBeLessThanOrEqual(50);
 		},
+		// Seeding 200,000 rows with 4 KiB payloads takes over bun's 5 s default (13 s measured).
+		120_000,
 	);
 });
 
@@ -108,6 +116,8 @@ describeSqliteOnly("on SQLite, many small rows", () => {
 			);
 			expect(performance.now() - started).toBeLessThanOrEqual(500);
 		},
+		// Seeding a million rows takes well over bun's 5 s default on a CI runner (16 s measured).
+		120_000,
 	);
 });
 
