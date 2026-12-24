@@ -821,7 +821,7 @@ describeSqliteOnly("initializeDatabase boot routing — SQLite", () => {
 import { describePostgresOnly, isPostgresTest } from "../test-utils/backend.js";
 
 describePostgresOnly("initializeDatabase boot routing — Postgres", () => {
-	test("TC-1.3 fresh Postgres install creates every table (pairing_codes, ai_session_summaries and ai_watcher_reports among them) + 19 cascade FKs", async () => {
+	test("TC-1.3 fresh Postgres install creates every table (pairing_codes, ai_session_summaries and ai_watcher_reports among them) + 18 cascade FKs", async () => {
 		// Requires DATABASE_URL to point at an empty test database.
 		// Run with: AGENTPULSE_TEST_BACKEND=postgres DATABASE_URL=postgres://... bun test
 		const { default: postgres } = await import("postgres");
@@ -926,7 +926,7 @@ describePostgresOnly("initializeDatabase boot routing — Postgres", () => {
 				  AND rc.delete_rule = 'CASCADE'
 			`) as Array<{ table_name: string; delete_rule: string }>;
 
-			expect(cascadeFks.length, "expected 19 cascade FKs on sessions(session_id)").toBe(19);
+			expect(cascadeFks.length, "expected 18 cascade FKs on sessions(session_id)").toBe(18);
 			expect(
 				cascadeFks.map((r) => r.table_name),
 				"the summaries table is one of the cascade children",
