@@ -70,13 +70,34 @@ async function observe(features: string[], sessionId: string) {
 const rowsOf = (id: string) =>
 	getDb().select().from(sessionUsage).where(eq(sessionUsage.sessionId, id));
 
+const DEADLINE_MS = 5_000;
+/** Polls until `ready` holds or the deadline passes; the result says which. */
+async function until(ready: () => Promise<boolean>): Promise<boolean> {
+	const stopAt = Date.now() + DEADLINE_MS;
+	while (Date.now() < stopAt) {
+		if (await ready()) return true;
+		await Bun.sleep(25);
+	}
+	return ready();
+}
+const sessionExists = async (id: string) =>
+	(await getDb().select().from(sessions).where(eq(sessions.sessionId, id))).length > 0;
+
 describe("observer to server", () => {
 	test("a scan creates the session through hooks, then the usage lands in the table", async () => {
 		const id = `e2e-usage-${crypto.randomUUID().slice(0, 8)}`;
 		await observe(["session_usage"], id);
-		// The session row is made by the hook posts in the same scan, which race the usage post: the first
-		// usage post may answer retry:true; one more scan lands it.
-		if ((await rowsOf(id)).length === 0) await observe(["session_usage"], id);
+		// The hook posts create the session in the server's background: wait for the row, which is the only
+		// thing the first usage post (retry:true until it exists) was waiting for. Each scan below starts from
+		// a fresh state and sender, so it really re-sends.
+		expect(await until(() => sessionExists(id)), "the hooks create the session").toBe(true);
+		expect(
+			await until(async () => {
+				if ((await rowsOf(id)).length === 0) await observe(["session_usage"], id);
+				return (await rowsOf(id)).length > 0;
+			}),
+			"usage lands once the session exists",
+		).toBe(true);
 		const rows = await rowsOf(id);
 		expect(rows.map((r) => r.model).sort()).toEqual(["gpt-5.5", "gpt-5.5-codex"]);
 		expect(rows.every((r) => r.source === "codex_observer")).toBe(true);
