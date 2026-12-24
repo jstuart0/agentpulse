@@ -13,6 +13,16 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 - Reads are bounded (1 MiB a pass), the position is kept per file identity in `transcript_cursors`, and `GET /instance` reports the sync's state (the server's home path only to an admin).
 
 ### Added
+- **Token usage and estimated cost (AGEN-164, in progress).** The relay reports usage for observed Claude Code sessions from their transcripts. Managed Claude sessions (launched, prompted and continued) report their usage too, with a separate on-disk lane that keeps headless reports while the server is unreachable. Sessions show the tokens they used and an estimated cost
+  from published list prices (an estimate, never a bill; models with no published price count tokens only). The
+  Codex observer reports usage from the rollout files it already reads (`POST /api/v1/hooks/usage`, a separate route
+  that never creates or reopens a session). The session card, the session page (per-model table, admin "Reset
+  usage") and the dashboard (usage by model, collapsed) show it, and the MCP tool `get_usage_summary` reads it.
+  New endpoints: `GET /sessions/usage`, `GET`/`DELETE /sessions/:id/usage`; new capability `sessionUsage`.
+  Managed Codex sessions don't report usage from their own process yet (deferred): the Codex observer's report is
+  the only Codex source. A second report for one model with two run keys is folded before pricing, additive
+  totals are capped in SQL, and the dashboard's cached totals are dropped the moment a session changes owner,
+  is claimed, reset or deleted.
 - **Structural Codex observer** (`AGENTPULSE_CODEX_OBSERVER=structural`): only threads listed in `~/.agentpulse/codex-observer-enroll` are reported, and only their ids, event names, a fixed set of tool and model names (anything else is `other`) and turn ids. No text, directories or transcript paths leave the machine. Exclusion rules still win over enrollment. Codex's own native hooks are a separate channel and are not limited by it.
 - Hosts advertise `codex_observer_full|structural|off` (and `codex_native_hooks_seen`); the Hosts page shows what the observer reports, as of the supervisor's start.
 - **`AGENTPULSE_INSECURE_COOKIES=true`** sends the sign-in cookie without Secure on a solo production server reached over plain HTTP. Boot and the team-mode switch refuse it; Settings shows a notice while it's on. A development server listening beyond loopback with auth on now warns that its cookies aren't Secure, and a server in team mode whose cookies aren't Secure warns at boot that sessions are sent over plain HTTP. Thanks to Narwalrus (fork).
@@ -26,6 +36,7 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 - Excluded transcript rows are judged again when the rules change (removing a rule re-enables sync), and rejected rows expire after 24 hours.
 
 ### Upgrade notes
+- Migration `0025_session_usage` (both dialects) adds `session_usage`, `session_usage_runs`, `supervisors.codex_rate_limits` and one index on `managed_sessions`. Upgrade the server first, then supervisors.
 - Migration `0024_transcript_cursors` (both dialects) adds the `transcript_cursors` table. Upgrade the server first.
 - **Transcript sync now runs only in solo mode by default** (`AGENTPULSE_TRANSCRIPT_SYNC=auto`). In team mode the server no longer reads transcript files unless you set `on`. Set `off` to stop reading them anywhere.
 - Migration `0023` adds a column to `auth_sessions` (both databases).

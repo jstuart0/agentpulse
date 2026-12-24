@@ -18,6 +18,10 @@ export { managedDeliveryReceiptsPg as managedDeliveryReceipts } from "../src/ser
 export { forkToolCallsPg as forkToolCalls } from "../src/server/db/schema/core/fork-tool-calls";
 export { transcriptCursorsPg as transcriptCursors } from "../src/server/db/schema/core/transcript-cursors";
 export {
+	sessionUsagePg as sessionUsage,
+	sessionUsageRunsPg as sessionUsageRuns,
+} from "../src/server/db/schema/core/session-usage";
+export {
 	codexApprovalsPg as codexApprovals,
 	codexApprovalAuditPg as codexApprovalAudit,
 } from "../src/server/db/schema/core/codex-approvals";

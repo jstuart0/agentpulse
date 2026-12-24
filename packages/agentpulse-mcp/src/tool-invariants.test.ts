@@ -78,6 +78,8 @@ const OBSERVE_TOOL_NAMES = [
 	"list_projects_summary",
 	// AGEN-155 — whether a newer AgentPulse exists; read-only, no mutating counterpart.
 	"get_update_status",
+	// AGEN-164 — token usage and estimated cost by model; read-only.
+	"get_usage_summary",
 ];
 
 // F23: list_projects lives here, not OBSERVE_TOOL_NAMES — see file docstring.
@@ -226,18 +228,18 @@ describe("drift guard: no root anyOf/oneOf/allOf on any tool's input schema (ass
 });
 
 describe("drift guard: tool count sanity (assertion 20, corrected counts — see file docstring)", () => {
-	test("manage-scoped server registers exactly 34 tools (12 observe + 6 Phase-3 manage-only reads + 14 Phase-4 additions + 2 approvals, post-AGEN-155)", async () => {
+	test("manage-scoped server registers exactly 35 tools (13 observe + 6 Phase-3 manage-only reads + 14 Phase-4 additions + 2 approvals, post-AGEN-155)", async () => {
 		const { mcpClient, registry } = await connectServer(["manage"]);
 		const { tools } = await mcpClient.listTools();
-		expect(tools.length).toBe(34);
-		expect(registry.length).toBe(34);
+		expect(tools.length).toBe(35);
+		expect(registry.length).toBe(35);
 		expect(new Set(tools.map((t) => t.name))).toEqual(new Set(MANAGE_TOTAL));
 	});
 
-	test("observe-scoped server registers exactly 12 tools (AIMR-214-A: list_projects_summary; AGEN-155: get_update_status)", async () => {
+	test("observe-scoped server registers exactly 13 tools (AGEN-164: get_usage_summary; AIMR-214-A: list_projects_summary; AGEN-155: get_update_status)", async () => {
 		const { mcpClient } = await connectServer(["observe"]);
 		const { tools } = await mcpClient.listTools();
-		expect(tools.length).toBe(12);
+		expect(tools.length).toBe(13);
 		expect(new Set(tools.map((t) => t.name))).toEqual(new Set(OBSERVE_TOOL_NAMES));
 	});
 });
@@ -305,6 +307,7 @@ describe("drift guard: converse read-only check with real HTTP-verb instrumentat
 		preview_template: {},
 		list_hosts: {},
 		get_update_status: {},
+		get_usage_summary: {},
 	};
 
 	function instrumentedClient() {

@@ -152,7 +152,7 @@ describe("migration ledger boot: acceptance A, a Drizzle-born database that the 
 				expect(rows.at(-1)?.created_at).toBe(journalOf().entries[idx]?.when as number);
 				expect(
 					inspect(file, (db) =>
-						db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'fork_tool_calls'").get(),
+						db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'session_usage_runs'").get(),
 					),
 				).toBeNull();
 

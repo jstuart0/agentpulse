@@ -33,6 +33,8 @@ export const supervisorsSqlite = sqliteTable("supervisors", {
 	excludeRulesState: text("exclude_rules_state"),
 	/** What the host last said about its offline outbox, as JSON text (null = nothing to show). */
 	outboxState: text("outbox_state"),
+	/** The host's last Codex rate-limit windows as JSON text (null = none known). */
+	codexRateLimits: text("codex_rate_limits"),
 	createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
 	updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
 	/** The user who enrolled this host. Null for a pre-upgrade or unowned host. */
@@ -61,6 +63,7 @@ export const supervisorsPg = pgTable("supervisors", {
 	enrollmentState: pgText("enrollment_state").notNull().default("active"),
 	excludeRulesState: pgText("exclude_rules_state"),
 	outboxState: pgText("outbox_state"),
+	codexRateLimits: pgText("codex_rate_limits"),
 	createdAt: tsColumn("postgres", "created_at"),
 	updatedAt: tsColumn("postgres", "updated_at"),
 	ownerUserId: pgText("owner_user_id"),

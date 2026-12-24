@@ -195,6 +195,7 @@ describe("GET /capabilities", () => {
 				detailEventsLimit: true,
 				timelineKeyset: true,
 				statsToday: true,
+				sessionUsage: true,
 				askThreadsList: true,
 				compactToolOutcome: true,
 				codexApprovals: true,

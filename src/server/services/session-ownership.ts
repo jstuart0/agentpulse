@@ -21,6 +21,7 @@ import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { getDb } from "../db/client.js";
 import { launchRequests, managedSessions, sessions, supervisors } from "../db/schema/index.js";
+import { lockSessionUsage } from "./session-usage-lock.js";
 import { isSupervisorLive } from "./supervisor-liveness.js";
 
 export type SessionOwnershipReason = "foreign_owner" | "no_owner" | "launch_mismatch";
@@ -308,7 +309,7 @@ export async function resolveSessionOwnerInfo(
 	// biome-ignore lint/suspicious/noExplicitAny: dialect-portable handle, same shape as withTransaction's tx
 	db: any,
 	sessionId: string,
-): Promise<{ owner: string | null; isFork: boolean }> {
+): Promise<{ owner: string | null; isFork: boolean; launchAgentType: string | null }> {
 	const [managedOwnerRow] = await db
 		.select({
 			owner: sessionOwnerSql,
@@ -326,11 +327,16 @@ export async function resolveSessionOwnerInfo(
 				agentType: managedOwnerRow.launchAgentType,
 				metadata: managedOwnerRow.launchMetadata,
 			}),
+			launchAgentType: managedOwnerRow.launchAgentType ?? null,
 		};
 	}
 
 	const launch = await findLaunchRowByCorrelationId(sessionId, db);
-	return { owner: launch?.claimedBySupervisorId ?? null, isFork: isForkLaunch(launch ?? null) };
+	return {
+		owner: launch?.claimedBySupervisorId ?? null,
+		isFork: isForkLaunch(launch ?? null),
+		launchAgentType: launch?.agentType ?? null,
+	};
 }
 
 /**
@@ -368,8 +374,8 @@ export async function assertSupervisorCanWriteSessionInfo(
 	supervisorId: string,
 	sessionId: string,
 	opts?: { launchRequestId?: string | null },
-): Promise<{ isFork: boolean }> {
-	const { owner, isFork } = await resolveSessionOwnerInfo(getDb(), sessionId);
+): Promise<{ isFork: boolean; launchAgentType: string | null }> {
+	const { owner, isFork, launchAgentType } = await resolveSessionOwnerInfo(getDb(), sessionId);
 	if (owner === null) {
 		throw new SessionOwnershipError("no_owner", `No owner of record for session ${sessionId}`);
 	}
@@ -381,14 +387,16 @@ export async function assertSupervisorCanWriteSessionInfo(
 	}
 
 	const launchRequestId = opts?.launchRequestId;
-	if (!launchRequestId) return { isFork };
+	if (!launchRequestId) return { isFork, launchAgentType };
 
 	const [managedRow] = await getDb()
 		.select({ launchRequestId: managedSessions.launchRequestId })
 		.from(managedSessions)
 		.where(eq(managedSessions.sessionId, sessionId))
 		.limit(1);
-	if (managedRow && managedRow.launchRequestId === launchRequestId) return { isFork };
+	if (managedRow && managedRow.launchRequestId === launchRequestId) {
+		return { isFork, launchAgentType };
+	}
 
 	const [launchRow] = await getDb()
 		.select()
@@ -405,7 +413,7 @@ export async function assertSupervisorCanWriteSessionInfo(
 			`launchRequestId ${launchRequestId} does not name a launch ${supervisorId} claimed for session ${sessionId}`,
 		);
 	}
-	return { isFork };
+	return { isFork, launchAgentType };
 }
 
 /**
@@ -455,6 +463,7 @@ export async function claimObservedSession(
 		managed: typeof managedSessions.$inferInsert;
 	},
 ): Promise<void> {
+	await lockSessionUsage(tx, values.managed.sessionId);
 	const launched = await tx
 		.insert(launchRequests)
 		.values(values.launch)
@@ -482,6 +491,7 @@ export async function releaseObservedBinding(
 	tx: any,
 	input: { sessionId: string; launchRequestId: string; reason: string },
 ): Promise<boolean> {
+	await lockSessionUsage(tx, input.sessionId);
 	const launch = await findLaunchRowByCorrelationId(input.sessionId, tx);
 	const metadata = (launch?.metadata ?? null) as Record<string, unknown> | null;
 	if (!launch || launch.id !== input.launchRequestId || metadata?.boundObservedSession !== true) {

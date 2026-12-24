@@ -116,6 +116,12 @@ export const CAPABILITY_FEATURES: readonly CapabilityFeature[] = [
 		value: true,
 	},
 	{
+		// GET /sessions/:id/usage, GET /sessions/usage and the `usage` field on session rows (AGEN-164)
+		name: "sessionUsage",
+		proof: { kind: "route", method: "GET", path: "/sessions/:sessionId/usage" },
+		value: true,
+	},
+	{
 		// GET /sessions/stats carries completedToday, failedToday and launchesToday
 		name: "statsToday",
 		proof: { kind: "route", method: "GET", path: "/sessions/stats" },

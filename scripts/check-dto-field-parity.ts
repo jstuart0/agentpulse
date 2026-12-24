@@ -44,6 +44,14 @@ const INTERFACES = [
 	"CodexApprovalDecisionResponse",
 	// AGEN-117: the notice on the approvals list for a continued session stopped by a stranger's message.
 	"ClaudePeerTurnNotice",
+	// AGEN-164: usage and cost on rows, the detail and the aggregate. (`SessionUsageRow` and `SessionUsageDetail`
+	// are not vendored: no MCP tool reads the per-row view.)
+	"SessionUsageBrief",
+	"SessionUsageSummary",
+	"UsageAggregateModel",
+	"UsageAggregateSession",
+	"UsageAggregate",
+	"SupervisorRateLimitWindow",
 ] as const;
 
 const CODEX_APPROVALS_SOURCE = "src/shared/codex-approvals.ts";

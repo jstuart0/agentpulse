@@ -20,6 +20,7 @@ import {
 } from "./fts-ddl.js";
 import * as schema from "./schema/index.js";
 import { SESSION_CHILD_FK_TARGETS } from "./session-child-fks.js";
+import { SESSION_USAGE_DDL_SQLITE } from "./session-usage-ddl.js";
 import { describeLedgerReport, reconcileSqliteMigrationLedger } from "./sqlite-migration-ledger.js";
 import { TRANSCRIPT_CURSORS_DDL_SQLITE } from "./transcript-cursors-ddl.js";
 import { AI_DISPATCH_AUDIT_TRIGGERS_SQLITE, DEDUPE_OPEN_RUNS_SQL } from "./watcher-modes-ddl.js";
@@ -963,6 +964,7 @@ async function runLegacySqliteInit(sqlite: Database): Promise<void> {
 		"ALTER TABLE supervisors ADD COLUMN exclude_rules_state TEXT",
 		"ALTER TABLE supervisors ADD COLUMN outbox_state TEXT",
 		"ALTER TABLE supervisor_enrollment_tokens ADD COLUMN supervisor_id TEXT",
+		"ALTER TABLE supervisors ADD COLUMN codex_rate_limits TEXT",
 		"ALTER TABLE launch_requests ADD COLUMN requested_launch_mode TEXT NOT NULL DEFAULT 'interactive_terminal'",
 		"ALTER TABLE launch_requests ADD COLUMN routing_policy TEXT",
 		"ALTER TABLE launch_requests ADD COLUMN resolved_supervisor_id TEXT",
@@ -1132,6 +1134,8 @@ async function runLegacySqliteInit(sqlite: Database): Promise<void> {
 		...FORK_TOOL_CALLS_DDL_SQLITE,
 		// Migration 0024 (AGEN-163): where the transcript sync stands in each session's file.
 		...TRANSCRIPT_CURSORS_DDL_SQLITE,
+		// Migration 0025 (AGEN-164): session usage counters, additive-report receipts, the managed index.
+		...SESSION_USAGE_DDL_SQLITE,
 		// Migration 0020 (AGEN-87): Codex approvals and their append-only audit. The
 		// approvals table is born with its cascade FK, so it is not in
 		// rebuildSessionChildFks. Same columns, index names and column order as the

@@ -176,6 +176,13 @@
 			"when": 1798041406221,
 			"tag": "0024_transcript_cursors",
 			"breakpoints": true
+		},
+		{
+			"idx": 25,
+			"version": "6",
+			"when": 1798063686704,
+			"tag": "0025_session_usage",
+			"breakpoints": true
 		}
 	]
 }

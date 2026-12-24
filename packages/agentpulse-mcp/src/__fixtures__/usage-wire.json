@@ -1,0 +1,55 @@
+{
+	"aggregate": {
+		"ownerScope": { "kind": "all" },
+		"hostFilter": { "kind": "all" },
+		"since": "2026-11-23T00:00:00.000Z",
+		"totals": {
+			"sessions": 3,
+			"totalTokens": 5100,
+			"estCostUsd": 0.0123,
+			"costLowerBound": true,
+			"unpricedTokens": 400
+		},
+		"byModel": [
+			{
+				"model": "claude-sonnet-5",
+				"totalTokens": 4700,
+				"estCostUsd": 0.0123,
+				"costLowerBound": false,
+				"sessions": 2
+			}
+		],
+		"other": {
+			"model": "other",
+			"totalTokens": 400,
+			"estCostUsd": null,
+			"costLowerBound": true,
+			"sessions": 1
+		},
+		"topSessions": [
+			{
+				"sessionId": "s1",
+				"displayName": "quiet-otter",
+				"totalTokens": 4700,
+				"estCostUsd": 0.0123,
+				"costLowerBound": false
+			}
+		],
+		"degraded": false
+	},
+	"brief": { "totalTokens": 1155, "estCostUsd": 0.0034, "costLowerBound": true },
+	"summary": {
+		"totalTokens": 1155,
+		"estCostUsd": 0.0034,
+		"costLowerBound": true,
+		"inputTokens": 1050,
+		"cacheReadTokens": 0,
+		"cacheWriteTokens": 0,
+		"outputTokens": 105,
+		"unpricedTokens": 55,
+		"models": ["claude-sonnet-5", "mystery"],
+		"updatedAt": "2026-12-23 10:00:00",
+		"contextTokens": 400,
+		"contextWindow": 272000
+	}
+}

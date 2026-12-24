@@ -963,6 +963,23 @@ An old relay or supervisor doesn't apply rules at all. Update or reinstall it; `
 - Transcripts the agents keep on disk are not touched.
 - **Windows (PowerShell) support is written but has never been executed on Windows.** Don't rely on it.
 
+## Token usage and cost
+
+Sessions show the tokens they used, and an estimated cost from published list prices (an estimate, never a bill;
+a model with no published price counts tokens only). Where the numbers come from:
+
+- **Codex** sessions: the supervisor's Codex observer reads each rollout's token counts. A Codex session you
+  launched or took over through AgentPulse shows usage the same way while the observer follows its rollout;
+  usage reported by the managed Codex process itself is not sent yet (deferred).
+- **Claude Code** sessions you launch, prompt or continue through AgentPulse: the supervisor reads the usage
+  Claude Code reports at the end of each turn.
+- **Claude Code** sessions observed through the **relay**: the relay reads the session's transcript on the same
+  machine (only the numbers and model ids are sent, never text), under your exclude rules.
+
+Gaps, stated: Claude Code posting straight to the server (direct mode) reports no usage; the relay counts a
+session from where it first saw it (a session resumed or first seen mid-file undercounts what came before);
+subagent usage is not counted; and a server older than this feature ignores usage reports.
+
 ## Supervisor offline behaviour
 
 When the supervisor can't reach the server, the agents it launched keep running and the reports it would have sent are kept on the host, then sent in order when the server is back.

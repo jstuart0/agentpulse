@@ -57,6 +57,8 @@ const READ_METHODS = new Set(["GET", "HEAD"]);
 const OBSERVE_READS: ReadonlySet<string> = new Set([
 	"/sessions",
 	"/sessions/stats",
+	"/sessions/usage",
+	"/sessions/:sessionId/usage",
 	"/sessions/:sessionId",
 	"/sessions/:sessionId/timeline",
 	"/sessions/:sessionId/events/:eventId/context",
@@ -300,6 +302,8 @@ export const ALWAYS_ADMIN_ROUTES: ReadonlyMap<string, { humanOnly: boolean }> = 
 	// checks that on top of this route-level gate.
 	["PATCH /api-keys/:id", { humanOnly: false }],
 	["PATCH /admin/supervisors/:id", { humanOnly: false }],
+	// Clears one session's usage rows and receipts (AGEN-164). An admin's manage key may; it is not human-only.
+	["DELETE /sessions/:sessionId/usage", { humanOnly: false }],
 	["PATCH /sessions/:sessionId/owner", { humanOnly: false }],
 	// Only asks the server to read the public release feed now; it starts nothing anywhere (AGEN-155).
 	["POST /update/check", { humanOnly: false }],

@@ -97,6 +97,11 @@ import {
 } from "./dashboard-view-state.js";
 
 // The Summary panel is behind a Labs flag that is off by default: it loads when the tab opens.
+const SessionUsagePanel = lazy(() =>
+	import("../components/session-detail/SessionUsagePanel.js").then((m) => ({
+		default: m.SessionUsagePanel,
+	})),
+);
 const SessionSummaryTab = lazy(() =>
 	import("../components/session-detail/SessionSummaryTab.js").then((m) => ({
 		default: m.SessionSummaryTab,
@@ -1008,6 +1013,15 @@ export function SessionDetailPage() {
 					</Suspense>
 				) : workspaceTab === "activity" ? (
 					<>
+						{session.usage && (
+							<Suspense fallback={null}>
+								<SessionUsagePanel
+									sessionId={session.sessionId}
+									teamMode={ownershipFlags.showTeamCopy}
+									canReset={isAdmin}
+								/>
+							</Suspense>
+						)}
 						<ActivityTimeline
 							ref={timelineContainerRef}
 							endRef={timelineEndRef}

@@ -473,7 +473,7 @@ type SessionListFilters = {
  * `unassigned` and `service` are both ownerless and differ by whether a key is
  * on record (the same split the DTO's ownerKind uses).
  */
-function ownerScopeCondition(owner: OwnerScope | undefined): SQL | undefined {
+export function ownerScopeCondition(owner: OwnerScope | undefined): SQL | undefined {
 	if (!owner) return undefined;
 	switch (owner.kind) {
 		case "user":

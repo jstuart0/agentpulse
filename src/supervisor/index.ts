@@ -84,6 +84,7 @@ import {
 } from "./services/session-resume.js";
 import { assertTrustedRootsExcludeAgentpulseDir } from "./services/spawn-cwd.js";
 import { createUpdateDrain } from "./services/update-drain.js";
+import { createUsageState } from "./services/usage-state.js";
 
 const REQUEST_TIMEOUT_MS = 15_000;
 /** How often the exclude rules are re-read for a changed symlink, the stamp is refreshed and sessions a new rule covers are closed. */
@@ -240,6 +241,9 @@ async function main() {
 	const threadRecord = createManagedThreadRecord({
 		path: join(home, ".agentpulse", "managed-threads.json"),
 	});
+	// What the server takes for usage and the newest Codex rate-limit windows (AGEN-164); the observer starts
+	// before registration answers, so the feature list is bound later and nothing is posted until then.
+	const usageState = createUsageState();
 	const observer = observerOptionsFromEnv(process.env, home);
 	if (observer.badValue !== undefined) {
 		console.warn(
@@ -253,6 +257,7 @@ async function main() {
 	if (nativeWarning) console.warn(nativeWarning);
 	if (observer.mode !== "off") {
 		void startCodexObserver({
+			usageState,
 			serverUrl: config.serverUrl,
 			apiKey: config.apiKey ?? null,
 			observer,
@@ -295,6 +300,7 @@ async function main() {
 		version: config.version,
 		rules,
 		outbox,
+		usage: usageState,
 		isBridgeActive: (sessionId) => bridgeSpool.isBridgeActive(sessionId),
 		credentialTripwire,
 		onCredentialRejected: disposeRuntimesAndExit,
@@ -309,6 +315,7 @@ async function main() {
 	const approvalsWiring = wireCodexApprovals({ gate, serverFeatures: registration.serverFeatures });
 	// The same list for the Claude turn guard's renewals, kept current by every heartbeat.
 	const serverFeatures = createServerFeatures(registration.serverFeatures);
+	usageState.bindServerFeatures(serverFeatures);
 	// A launch's or prompt's last status, kept and retried until the server answers.
 	const finalReport = createFinalReporter();
 
@@ -475,7 +482,11 @@ async function main() {
 				() =>
 					request(`/supervisors/${registration.supervisor.id}/heartbeat`, {
 						method: "POST",
-						body: heartbeatBody(gate.rulesState(), heartbeatOutbox(outbox.summary(), Date.now())),
+						body: heartbeatBody(
+							gate.rulesState(),
+							heartbeatOutbox(outbox.summary(), Date.now()),
+							usageState.offers() ? usageState.rateLimitsSnapshot() : null,
+						),
 					}) as Promise<{ serverFeatures?: string[] } | null>,
 			);
 			serverFeatures.set(beat?.serverFeatures);

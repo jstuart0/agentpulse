@@ -16,6 +16,10 @@ export { managedDeliveryReceiptsSqlite as managedDeliveryReceipts } from "../src
 export { forkToolCallsSqlite as forkToolCalls } from "../src/server/db/schema/core/fork-tool-calls";
 export { transcriptCursorsSqlite as transcriptCursors } from "../src/server/db/schema/core/transcript-cursors";
 export {
+	sessionUsageRunsSqlite as sessionUsageRuns,
+	sessionUsageSqlite as sessionUsage,
+} from "../src/server/db/schema/core/session-usage";
+export {
 	codexApprovalsSqlite as codexApprovals,
 	codexApprovalAuditSqlite as codexApprovalAudit,
 } from "../src/server/db/schema/core/codex-approvals";

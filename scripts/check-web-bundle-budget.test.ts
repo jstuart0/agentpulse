@@ -45,6 +45,8 @@ describe("checkBudget", () => {
 			"OpenCodePluginFiles",
 			"NewSessionDialog",
 			"FirstRunLaunchOffer",
+			"SessionUsagePanel",
+			"UsageOverview",
 		]);
 		for (const b of BUDGETS) expect(b.maxGzip).toBeGreaterThan(0);
 	});

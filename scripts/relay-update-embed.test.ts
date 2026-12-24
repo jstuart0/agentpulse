@@ -205,6 +205,7 @@ describe("drift in an embedded block is caught (demonstrated once)", () => {
 			"release-manifest",
 			"relay-installer-parts",
 			"exclude-materialize",
+			"agent-usage-claude",
 			"agent-session-markers",
 		]);
 	});

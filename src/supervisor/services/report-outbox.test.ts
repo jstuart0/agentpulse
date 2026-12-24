@@ -145,6 +145,20 @@ function plant(
 }
 
 describe("FIFO, restart and the healthy host", () => {
+	test("ignores usage lane: the usage directory beside the sessions is neither adopted, listed nor removed", async () => {
+		const lane = join(home, ".agentpulse", "supervisor-outbox", "usage");
+		mkdirSync(lane, { recursive: true, mode: 0o700 });
+		const file = join(lane, `u-${"a".repeat(32)}.json`);
+		writeFileSync(file, '{"v":1}', { mode: 0o600 });
+		const box = open();
+		await box.ready();
+		expect(box.sessions()).toEqual([]);
+		expect(box.unknownDirs()).toEqual([]);
+		putState(box, "s1", { status: "active" });
+		box.ageOut(Date.now() + 10 * 24 * 3600_000);
+		expect(existsSync(file)).toBe(true);
+	});
+
 	test("a session's entries come out in the order they went in, across kinds", async () => {
 		const box = open();
 		await box.ready();

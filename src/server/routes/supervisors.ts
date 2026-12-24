@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { Context, Next } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { SESSION_USAGE_SERVER_FEATURE } from "../../shared/agent-usage.js";
 import { cleanHostText } from "../../shared/clean-host-text.js";
 import {
 	CLAUDE_APPROVALS_SERVER_FEATURE,
@@ -86,8 +87,10 @@ import { REPLAY_RETRY_AFTER_SECONDS, tryAcquireReplay } from "../services/replay
 import {
 	SessionOwnershipError,
 	assertSupervisorCanWriteSession,
+	assertSupervisorCanWriteSessionInfo,
 } from "../services/session-ownership.js";
 import { broadcastSweptSessions, getSession } from "../services/session-tracker.js";
+import { ingestManagedUsage } from "../services/session-usage-managed.js";
 import { boundedWellFormedValue, wellFormedText } from "../services/storage-text.js";
 import { parseRegistrationShape } from "../services/supervisor-capabilities.js";
 import {
@@ -95,6 +98,7 @@ import {
 	recordHeartbeatExcludeState,
 } from "../services/supervisor-exclude-state.js";
 import { parseOutboxState } from "../services/supervisor-outbox-state.js";
+import { parseRateLimits } from "../services/supervisor-rate-limits.js";
 import {
 	enrollSupervisor,
 	getSupervisor,
@@ -263,6 +267,7 @@ const SERVER_FEATURES = [
 	CODEX_APPROVALS_SERVER_FEATURE,
 	CLAUDE_APPROVALS_SERVER_FEATURE,
 	CLAUDE_TURN_CONTROL,
+	SESSION_USAGE_SERVER_FEATURE,
 ] as const;
 
 /**
@@ -472,7 +477,12 @@ supervisorsAgentRouter.post(
 		const supervisorId = c.req.param("id") ?? "";
 		const body = await readHeartbeatBody(c);
 		await recordHeartbeatExcludeState(supervisorId, body);
-		const supervisor = await heartbeatSupervisor(supervisorId, parseOutboxState(body));
+		const supervisor = await heartbeatSupervisor(
+			supervisorId,
+			parseOutboxState(body),
+			undefined,
+			parseRateLimits(body),
+		);
 		if (!supervisor) return c.json({ error: "Supervisor not found" }, 404);
 		return c.json({ supervisor, serverFeatures: currentServerFeatures() });
 	},
@@ -863,6 +873,55 @@ supervisorsAgentRouter.post(
 				return c.json({ error: err.code }, err.code === "detail_unavailable" ? 503 : 409);
 			}
 			throw err;
+		}
+	},
+);
+
+// Token usage of a managed session (AGEN-164). The source is decided here from the launch, never taken from the body.
+const MANAGED_USAGE_BODY_BYTES = 16 * 1024;
+const MANAGED_USAGE_REPORTS_PER_MINUTE = 120;
+const MANAGED_USAGE_RETRY_AFTER_SECONDS = 5;
+const managedUsageLimiter = new FixedWindowCounter(60_000);
+const managedUsageBodyLimit = bodyLimit({
+	maxSize: MANAGED_USAGE_BODY_BYTES,
+	onError: (c) => c.json({ error: "payload_too_large" }, 413),
+});
+
+supervisorsAgentRouter.post(
+	"/supervisors/:id/managed-sessions/:sessionId/usage",
+	requireSupervisorAuth(),
+	wellFormedPathParams,
+	managedUsageBodyLimit,
+	async (c) => {
+		const supervisorId = c.req.param("id") ?? "";
+		const sessionId = c.req.param("sessionId") ?? "";
+		const late = c.req.header(REPLAY_HEADER) === "1";
+		if (!managedUsageLimiter.tryConsume(supervisorId, MANAGED_USAGE_REPORTS_PER_MINUTE)) {
+			c.header("Retry-After", String(MANAGED_USAGE_RETRY_AFTER_SECONDS));
+			return c.json({ error: "rate_limited" }, 429);
+		}
+		const body = parseJsonObject(await c.req.text());
+		if (!body) return c.json({ error: "invalid_body" }, 400);
+		const release = admitReplay(late, supervisorId);
+		if (!release) return replayBusy(c);
+		try {
+			const info = await assertSupervisorCanWriteSessionInfo(supervisorId, sessionId);
+			const answer = await ingestManagedUsage({
+				supervisorId,
+				sessionId,
+				body,
+				isFork: info.isFork,
+				launchAgentType: info.launchAgentType,
+				nowMs: Date.now(),
+			});
+			if (answer.ok) return c.json({ recorded: answer.recorded }, 201);
+			if (answer.error === "session_not_owned") return c.json({ error: answer.error }, 403);
+			return c.json({ error: answer.error }, answer.error === "agent_mismatch" ? 409 : 400);
+		} catch (err) {
+			if (err instanceof SessionOwnershipError) return c.json({ error: "session_not_owned" }, 403);
+			throw err;
+		} finally {
+			release();
 		}
 	},
 );

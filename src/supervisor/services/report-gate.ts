@@ -1,4 +1,31 @@
 import { randomUUID } from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { UsageRouteBody } from "../../shared/agent-usage.js";
+import {
+	CODEX_SYNC_TIMEOUT_MS,
+	type CodexApprovalLive,
+	type CodexApprovalReportRequest,
+	type CodexApprovalReportResponse,
+	type CodexApprovalResolved,
+	type ParsedApprovalSyncResponse,
+	parseApprovalReportResponse,
+	parseApprovalSyncResponse,
+} from "../../shared/codex-approvals.js";
+import {
+	type LoadExcludeRulesResult,
+	MAX_CWD_LENGTH,
+	evaluateExclusion,
+} from "../../shared/exclude-rules.js";
+import type { ForkToolCallsReportBody } from "../../shared/fork-tool-calls.js";
+import {
+	DELIVERY_ID_HEADER,
+	REPLAY_HEADER,
+	SUPERVISOR_EXCLUDE_STATE_STAMP_RELATIVE_PATH,
+} from "../../shared/hook-headers.js";
+import { clampEventContent } from "../../shared/managed-report-limits.js";
+import { writePrivateFileAtomicNoFollow } from "../../shared/private-file.js";
+import type { AppliedForkOptions } from "../../shared/session-resume.js";
 /**
  * The one place a supervisor report about a session leaves the machine.
  *
@@ -47,32 +74,7 @@ import { randomUUID } from "node:crypto";
  * The supervisor does not see AGENTPULSE_SKIP of the agent it launched; the path
  * rules are what cover it.
  */
-import { existsSync, realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
-import {
-	CODEX_SYNC_TIMEOUT_MS,
-	type CodexApprovalLive,
-	type CodexApprovalReportRequest,
-	type CodexApprovalReportResponse,
-	type CodexApprovalResolved,
-	type ParsedApprovalSyncResponse,
-	parseApprovalReportResponse,
-	parseApprovalSyncResponse,
-} from "../../shared/codex-approvals.js";
-import {
-	type LoadExcludeRulesResult,
-	MAX_CWD_LENGTH,
-	evaluateExclusion,
-} from "../../shared/exclude-rules.js";
-import type { ForkToolCallsReportBody } from "../../shared/fork-tool-calls.js";
-import {
-	DELIVERY_ID_HEADER,
-	REPLAY_HEADER,
-	SUPERVISOR_EXCLUDE_STATE_STAMP_RELATIVE_PATH,
-} from "../../shared/hook-headers.js";
-import { clampEventContent } from "../../shared/managed-report-limits.js";
-import { writePrivateFileAtomicNoFollow } from "../../shared/private-file.js";
-import type { AppliedForkOptions } from "../../shared/session-resume.js";
+import type { SupervisorRateLimits } from "../../shared/types.js";
 import type {
 	ManagedSession,
 	ManagedSessionEventInput,
@@ -96,6 +98,7 @@ import {
 	markCredentialHandled,
 	sessionBackoffMs,
 } from "./report-resilience.js";
+import { type UsageLaneAnswer, type UsageLaneCounters, createUsageLane } from "./usage-lane.js";
 
 /** The one sentence a refused launch or control action reports, whatever the reason. */
 export const LAUNCH_REFUSED_MESSAGE = "This host doesn't allow launches in that directory.";
@@ -218,6 +221,11 @@ interface ReportGateBaseDeps {
 	 * record is not forgotten to make room, since forgetting it would strand the bridge's reports.
 	 */
 	isBridgeActive?: (sessionId: string) => boolean;
+	/**
+	 * Whether the server takes usage (AGEN-164). Without it `reportUsage` sends nothing and keeps nothing.
+	 * Usage is its own lane: it shares no state with the outbox and never feeds the credential tripwire.
+	 */
+	usage?: { offers(): boolean };
 	/** Jitter and backoff draw from this; a test passes a fixed one. */
 	random?: () => number;
 	/** Runs `fn` after `ms`. The default is an unref'd timer; a test resolves it at once. */
@@ -307,6 +315,16 @@ export interface ReportGate {
 		body: ForkToolCallsReportBody,
 	): Promise<{ outcome: "sent" | "excluded" | "blocked" }>;
 	/**
+	 * Reports a managed session's token usage (AGEN-164). Never rejects and is not awaited by callers. A
+	 * cumulative report is sent live and dropped on any failure (the next, larger total heals it); an additive
+	 * one is sent live whatever the outbox holds and, when the server can't take it right now, kept in the
+	 * usage lane and sent later. An excluded session, invalid rules or a server that doesn't offer usage send
+	 * and keep nothing.
+	 */
+	reportUsage(sessionId: string, body: UsageRouteBody): Promise<void>;
+	/** Counters for the usage senders and the lane, for logs and tests. */
+	usageCounters(): UsageLaneCounters & { usageLiveDropped: number };
+	/**
 	 * The host's approvals poll. Entries about a session a rule covers (or whose rules can't be trusted) are
 	 * left out; with nothing left, nothing is sent. Never queued; a 10 s limit.
 	 */
@@ -392,12 +410,22 @@ export function heartbeatOutbox(summary: OutboxSummary, nowMs: number): OutboxSu
 export function heartbeatBody(
 	state: "none" | "ok" | "invalid",
 	outbox?: OutboxSummary,
+	rateLimits?: SupervisorRateLimits | null,
 ): string | undefined {
-	if (state !== "invalid" && !outbox) return undefined;
+	const limits = rateLimits ? boundedRateLimits(rateLimits) : null;
+	if (state !== "invalid" && !outbox && !limits) return undefined;
 	return JSON.stringify({
 		excludeRulesState: state === "invalid" ? "invalid" : "none",
 		...(outbox ? { outbox } : {}),
+		...(limits ? { codexRateLimits: limits } : {}),
 	});
+}
+
+/** The most bytes the Codex windows may take on the heartbeat (AGEN-164); over it they are left off. */
+export const HEARTBEAT_RATE_LIMITS_MAX_BYTES = 320;
+
+function boundedRateLimits(limits: SupervisorRateLimits): SupervisorRateLimits | null {
+	return JSON.stringify(limits).length <= HEARTBEAT_RATE_LIMITS_MAX_BYTES ? limits : null;
 }
 
 export function launchRefusalBody() {
@@ -1249,6 +1277,56 @@ export function createReportGate(deps: ReportGateDeps): ReportGate {
 		return flushing;
 	}
 
+	// ---- usage (AGEN-164) ----
+	const usageLane = deps.usage ? createUsageLane({ home: deps.home, now, random, log }) : null;
+	let usageLiveDropped = 0;
+
+	function usageAnswer(error: unknown): UsageLaneAnswer {
+		if (error instanceof SupervisorRequestError) {
+			const transient =
+				error.status === 408 ||
+				error.status === 425 ||
+				error.status === 429 ||
+				// An older replica answering during a rolling update has no usage route: wait, never wipe the lane.
+				error.status === 404 ||
+				error.status === 405 ||
+				error.status >= 500;
+			return transient ? { kind: "retry", retryAfterMs: error.retryAfterMs } : { kind: "drop" };
+		}
+		return { kind: "retry" };
+	}
+
+	/** One usage post. It never goes through sendText: a 401 or 403 here is an older server's answer for the missing route, not a rejected credential. */
+	async function sendUsage(
+		sessionId: string,
+		text: string,
+		replay: boolean,
+	): Promise<UsageLaneAnswer> {
+		try {
+			await deps.request(`${base}/managed-sessions/${sessionId}/usage`, {
+				method: "POST",
+				body: text,
+				...(replay ? { headers: replayHeader(true) } : {}),
+			});
+			return { kind: "ok" };
+		} catch (error) {
+			return usageAnswer(error);
+		}
+	}
+
+	async function drainUsageLane(): Promise<void> {
+		if (!usageLane || offline) return;
+		try {
+			await usageLane.drain({
+				send: (id, text) => sendUsage(id, text, true),
+				decide,
+				offers: () => deps.usage?.offers() === true,
+			});
+		} catch (error) {
+			log(`[supervisor] usage lane drain failed: ${error instanceof Error ? error.name : "error"}`);
+		}
+	}
+
 	checkStateFile();
 
 	return {
@@ -1381,6 +1459,37 @@ export function createReportGate(deps: ReportGateDeps): ReportGate {
 			return { outcome: "sent" };
 		},
 
+		async reportUsage(sessionId, body) {
+			try {
+				if (deps.usage?.offers() !== true) return;
+				if (decide(sessionId) !== "send") return;
+				const additive = body.usage.merge === "additive";
+				if (!additive && offline) {
+					usageLiveDropped++;
+					return;
+				}
+				const answer = await sendUsage(sessionId, JSON.stringify(body), false);
+				if (answer.kind === "ok") return;
+				const actionId = body.usage.models[0]?.runKey;
+				if (
+					answer.kind === "retry" &&
+					additive &&
+					actionId &&
+					usageLane?.enqueue(sessionId, actionId, body)
+				) {
+					return;
+				}
+				usageLiveDropped++;
+			} catch {
+				usageLiveDropped++;
+			}
+		},
+
+		usageCounters: () => ({
+			...(usageLane?.counters() ?? { usageLaneDropped: 0, usageLaneAged: 0, usageLaneInvalid: 0 }),
+			usageLiveDropped,
+		}),
+
 		async syncApprovals(entries) {
 			const sendable = (item: { sessionId: string }) => decide(item.sessionId) === "send";
 			const live = entries.live.filter(sendable).map(({ approvalId, revision }) => ({
@@ -1454,6 +1563,9 @@ export function createReportGate(deps: ReportGateDeps): ReportGate {
 					await serialize(sessionId, () => closeIfNeeded(sessionId));
 				}
 			}
+			for (const sessionId of usageLane?.sessions() ?? []) {
+				if (judge(sessionId, state) === "excluded") usageLane?.purge(sessionId);
+			}
 			// What the outbox holds for a session a rule now covers goes too, held entries included.
 			for (const sessionId of outbox?.sessions() ?? []) {
 				if (judge(sessionId, state) !== "excluded") continue;
@@ -1464,7 +1576,10 @@ export function createReportGate(deps: ReportGateDeps): ReportGate {
 			}
 		},
 
-		flush,
+		async flush() {
+			await flush();
+			await drainUsageLane();
+		},
 		noteServerUnreachable: markOffline,
 		noteServerReachable() {
 			tripwire?.reset();

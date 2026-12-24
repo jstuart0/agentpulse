@@ -19,6 +19,7 @@ import { PRIMARY_BUTTON } from "../components/DialogParts.js";
 import { FirstRunLaunchCard } from "../components/FirstRunLaunchCard.js";
 import { FirstRunWelcome } from "../components/FirstRunWelcome.js";
 import { LazyNewSessionDialog, PendingLaunchReminder } from "../components/LazyNewSessionDialog.js";
+import { LazyUsageOverview } from "../components/LazyUsage.js";
 import { OwnerSelect } from "../components/OwnerSelect.js";
 import { ScopeSwitch } from "../components/ScopeSwitch.js";
 import { SelectedSessionActions } from "../components/SelectedSessionActions.js";
@@ -873,6 +874,7 @@ export function DashboardPage() {
 					{refreshDelayed && (
 						<output className="mb-2 block text-xs text-hint">Updates are delayed. Retrying…</output>
 					)}
+					{scope && <LazyUsageOverview scope={scope} viewerUserId={viewerUserId} />}
 					<ConnectMachineCard suppress={emptyState?.actions.includes("setup") ?? false} />
 
 					{host !== HOST_ALL && (

@@ -1571,6 +1571,8 @@ describe("no approval grant (AGEN-87, D12): the Codex approval routes belong to 
 	const BASE_RESPOND_READS = [
 		"/sessions",
 		"/sessions/stats",
+		"/sessions/usage",
+		"/sessions/:sessionId/usage",
 		"/sessions/:sessionId",
 		"/sessions/:sessionId/timeline",
 		"/sessions/:sessionId/events/:eventId/context",

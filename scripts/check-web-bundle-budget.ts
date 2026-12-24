@@ -104,12 +104,18 @@ export const BUDGETS: Budget[] = [
 	{ chunk: "SessionSummaryTab", maxGzip: 12_500, measured: 11_582 },
 	{ chunk: "CodexApprovalCard", maxGzip: 15_300, measured: 15_022 },
 	{ chunk: "SessionTakeoverCard", maxGzip: 8_200, measured: 7_904 },
-	{ chunk: "DashboardPage", maxGzip: 27_200, measured: 26_341 },
+	// AGEN-164: +200 over the quick-launch limit (27,200). It pays for the usage overview and the card chip lazy
+	// boundaries (about 104 bytes measured at 3184653e: 27,175 on main, 27,304 with usage) plus a small allowance;
+	// the usage code itself lives in the UsageOverview chunk.
+	{ chunk: "DashboardPage", maxGzip: 27_400, measured: 27_304 },
 	{ chunk: "index", maxGzip: 123_800, measured: 123_674 },
 	{ chunk: "SetupPage", maxGzip: 10_300, measured: 9_774 },
 	{ chunk: "OpenCodePluginFiles", maxGzip: 24_000, measured: 23_905 },
 	{ chunk: "NewSessionDialog", maxGzip: 10_800, measured: 9_912 },
 	{ chunk: "FirstRunLaunchOffer", maxGzip: 1_000, measured: 927 },
+	// AGEN-164: usage, two lazy chunks; index grew 73 bytes (three api methods), under its limit.
+	{ chunk: "SessionUsagePanel", maxGzip: 1_645, measured: 1_495 },
+	{ chunk: "UsageOverview", maxGzip: 1_330, measured: 1_248 },
 ];
 
 /** Text only the New session dialog may carry: finding it in the entry or dashboard chunk means it went eager. */

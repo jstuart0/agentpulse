@@ -129,9 +129,15 @@ describe("sqlite migration ledger: the legacy-built database, changed", () => {
 			forced: "gap",
 		},
 		{
-			name: "the last entry's table dropped (0024)",
+			name: "an entry's table dropped while a later entry is intact (0024)",
 			sql: "DROP TABLE transcript_cursors",
 			through: "0023_auth_session_cookie_secure",
+			forced: "gap",
+		},
+		{
+			name: "the last entry's table dropped (0025)",
+			sql: "DROP TABLE session_usage_runs; DROP TABLE session_usage; DROP INDEX idx_managed_sessions_provider_thread_id; ALTER TABLE supervisors DROP COLUMN codex_rate_limits",
+			through: "0024_transcript_cursors",
 			forced: "none",
 		},
 		{

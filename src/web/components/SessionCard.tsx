@@ -38,6 +38,7 @@ import { useUiPrefsStore } from "../stores/ui-prefs-store.js";
 import { useUserStore } from "../stores/user-store.js";
 import { AgentTypeBadge } from "./AgentTypeBadge.js";
 import { IntelligenceBadge } from "./IntelligenceBadge.js";
+import { LazyUsageChip } from "./LazyUsage.js";
 import { OwnerChip } from "./OwnerChip.js";
 import { SessionHostTag } from "./SessionHostTag.js";
 import { StatusBadge } from "./StatusBadge.js";
@@ -735,6 +736,7 @@ export function SessionCard({ session, intelligence, ownerChip }: SessionCardPro
 				>
 					{formatDuration(session.lastActivityAt)} ago
 				</span>
+				{session.usage && <LazyUsageChip usage={session.usage} />}
 				<span className="text-xs text-muted-foreground ml-auto">{session.totalToolUses} tools</span>
 			</div>
 
