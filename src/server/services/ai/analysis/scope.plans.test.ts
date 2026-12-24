@@ -157,10 +157,17 @@ describePostgresOnly("on Postgres", () => {
 				sql`EXPLAIN SELECT created_at FROM events WHERE ${scope.sessionEventsInRange(sql`${"plan-pg-7"}`, null, 1_000_000_000)} ORDER BY session_id DESC, id DESC LIMIT 1`,
 				sql`EXPLAIN SELECT created_at FROM events WHERE ${scope.sessionEventsInRange(sql`${"plan-pg-7"}`, 1, null)} ORDER BY session_id, id LIMIT 1`,
 			];
-			for (const query of plans) {
+			for (const [i, query] of plans.entries()) {
 				const plan = JSON.stringify(await db.execute(query));
-				expect(plan).toContain("idx_events_session_id_id");
 				expect(plan).not.toContain("Seq Scan");
+				if (i === 0) {
+					// The capped count reads the whole id range of one session, so any index that leads on
+					// session_id serves it; with these statistics the planner may pick the dedup-key index.
+					expect(plan).toMatch(/idx_events_session_id_id|uq_events_session_dedup_key/);
+				} else {
+					// The edge reads need the (session_id, id) order, which only this index gives.
+					expect(plan).toContain("idx_events_session_id_id");
+				}
 			}
 		},
 		60_000,
