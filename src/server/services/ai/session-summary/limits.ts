@@ -2,6 +2,7 @@
  * AGEN-69: every limit the session-summary evidence path uses, in one file
  * (plan D-19). The loader reads within these, the ledger caps within these.
  */
+import { EDIT_TOOLS } from "../../../../shared/file-changes.js";
 
 /** Events per chunk statement, and the most chunks one scan reads. */
 export const CHUNK_SIZE = 5000;
@@ -83,14 +84,7 @@ export const CHUNK_BYTES_CEILING = 1_500_000;
 // it may be a shell call, so it is name and status only unless the loader pairs
 // it with its Pre row.
 export const READ_CLASS_TOOLS: readonly string[] = ["read", "glob", "grep", "ls", "view"];
-export const EDIT_TOOLS: readonly string[] = [
-	"write",
-	"edit",
-	"multiedit",
-	"notebookedit",
-	"apply_patch",
-	"create",
-];
+export { EDIT_TOOLS };
 export const SHELL_TOOLS: readonly string[] = ["bash", "shell", "exec_command"];
 
 /** Agents whose hooks include a failure event: for them a PostToolUse row is evidence of success.
