@@ -342,3 +342,39 @@ describe("the newer log", () => {
 		expect(said).toEqual([WORKLOG_EDIT.newer]);
 	});
 });
+
+describe("what a write says on screen", () => {
+	test("save, choose and delete each leave their line until the next action", async () => {
+		const { day: model } = await mount();
+		const step = async (next: WorklogDayView, run: () => unknown) => {
+			current = next;
+			await act(async () => {
+				await run();
+			});
+			await flush();
+		};
+		expect(model().confirmation).toBeNull();
+
+		await step(generated(), () => model().startEdit());
+		await act(async () => model().type("mine"));
+		analysisApi.saveWorklogEdit = async () => edited("mine", "t1");
+		await step(edited("mine", "t1"), () => model().save());
+		expect(model().confirmation).toBe(WORKLOG_EDIT.saved);
+		expect(said.filter((s) => s === WORKLOG_EDIT.saved)).toHaveLength(1);
+		await step(edited("mine", "t1"), () => model().askDelete());
+		expect(model().confirmation).toBeNull();
+
+		const back = generated({ choiceToken: "t2" });
+		analysisApi.deleteWorklogEdit = async () => back;
+		await step(back, () => model().confirmDelete());
+		expect(model().confirmation).toBe(WORKLOG_EDIT.deletedInUse);
+
+		const chosen = edited("mine", "t3");
+		analysisApi.chooseWorklogVersion = async () => chosen;
+		await step(chosen, () => model().choose("r1", "e1"));
+		expect(model().confirmation).toBe(WORKLOG_EDIT.used);
+		// Another tab moved on: the line no longer describes what is shown.
+		await step(generated({ choiceToken: "t4" }), () => model().reload());
+		expect(model().confirmation).toBeNull();
+	});
+});

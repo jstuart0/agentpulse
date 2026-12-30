@@ -33,6 +33,7 @@ import {
 	refusalText,
 	removalVerdict,
 	screenVersion,
+	versionName,
 	writeFailureText,
 } from "../pages/worklog-edit-state.js";
 import { WORKLOG_POLL_MS, shouldPollWorklog } from "../pages/worklog-view-state.js";
@@ -57,6 +58,8 @@ export interface DeleteAsk {
 	/** The choice token when the dialog was opened. */
 	baseToken: string | null;
 	hasDraft: boolean;
+	/** Which edit this is, as the page names it. */
+	name: string | null;
 	busy: boolean;
 	error: string | null;
 }
@@ -88,6 +91,8 @@ export function useWorklogDay({ date, tag, announce, onDaysChanged }: UseWorklog
 	const [discardAsk, setDiscardAsk] = useState<DiscardAsk | null>(null);
 	const [deleteAsk, setDeleteAsk] = useState<DeleteAsk | null>(null);
 	const [focus, setFocus] = useState<{ target: FocusTarget; nonce: number } | null>(null);
+	/** What the last write did, shown while the day still has the choice that write left. */
+	const [written, setWritten] = useState<{ message: string; token: string | null } | null>(null);
 
 	useSyncExternalStore(subscribeDrafts, draftsRevision, draftsRevision);
 
@@ -196,6 +201,9 @@ export function useWorklogDay({ date, tag, announce, onDaysChanged }: UseWorklog
 	const drafts = changedDrafts(tag, date);
 	const shown = view ? screenVersion(view, opened) : null;
 
+	const succeeded = (message: string, next: WorklogDayView) =>
+		setWritten({ message, token: next.choiceToken ?? null });
+
 	function closeEditor() {
 		setEditingRun(null);
 		setConflict(null);
@@ -208,6 +216,7 @@ export function useWorklogDay({ date, tag, announce, onDaysChanged }: UseWorklog
 		setConflict(null);
 		setSaveError(null);
 		setNotice(null);
+		setWritten(null);
 	}
 
 	function beginFromScreen() {
@@ -272,6 +281,7 @@ export function useWorklogDay({ date, tag, announce, onDaysChanged }: UseWorklog
 		inFlight.current = true;
 		setSaving(true);
 		setSaveError(null);
+		setWritten(null);
 		order.markApplied();
 
 		const done = (next: WorklogDayView) => {
@@ -285,6 +295,7 @@ export function useWorklogDay({ date, tag, announce, onDaysChanged }: UseWorklog
 			if (!alive.current) return;
 			closeEditor();
 			setOpened(null);
+			succeeded(WORKLOG_EDIT.saved, next);
 			moveFocus("heading");
 		};
 
@@ -321,6 +332,7 @@ export function useWorklogDay({ date, tag, announce, onDaysChanged }: UseWorklog
 	async function openVersion(entry: WorklogVersionEntry) {
 		setNotice(null);
 		setError(null);
+		setWritten(null);
 		if (entry.inUse) {
 			setOpened(null);
 			moveFocus("heading");
@@ -346,6 +358,7 @@ export function useWorklogDay({ date, tag, announce, onDaysChanged }: UseWorklog
 
 	function closeVersion() {
 		setOpened(null);
+		setWritten(null);
 		moveFocus("heading");
 	}
 
@@ -356,6 +369,7 @@ export function useWorklogDay({ date, tag, announce, onDaysChanged }: UseWorklog
 		setBusy(true);
 		setError(null);
 		setNotice(null);
+		setWritten(null);
 		order.markApplied();
 
 		const done = (next: WorklogDayView) => {
@@ -367,6 +381,7 @@ export function useWorklogDay({ date, tag, announce, onDaysChanged }: UseWorklog
 			announce(WORKLOG_EDIT.used);
 			if (!alive.current) return;
 			setOpened(null);
+			succeeded(WORKLOG_EDIT.used, next);
 			moveFocus("heading");
 		};
 
@@ -395,11 +410,13 @@ export function useWorklogDay({ date, tag, announce, onDaysChanged }: UseWorklog
 		if (!view || !shown?.editId) return;
 		const fromIt = readDraft(tag, date, shown.runId);
 		setNotice(null);
+		setWritten(null);
 		setDeleteAsk({
 			editId: shown.editId,
 			inUse: opened === null,
 			baseToken: view.choiceToken ?? null,
 			hasDraft: !!fromIt && isChanged(fromIt) && fromIt.editId === shown.editId,
+			name: versionName(view.versions ?? [], shown.runId, shown.editId),
 			busy: false,
 			error: null,
 		});
@@ -426,7 +443,9 @@ export function useWorklogDay({ date, tag, announce, onDaysChanged }: UseWorklog
 			moveDraftTokens(tag, date, ask.baseToken, next.choiceToken ?? null);
 			apply(next);
 			onDaysChanged();
-			close(ask.inUse ? WORKLOG_EDIT.deletedInUse : WORKLOG_EDIT.deleted);
+			const message = ask.inUse ? WORKLOG_EDIT.deletedInUse : WORKLOG_EDIT.deleted;
+			succeeded(message, next);
+			close(message);
 		} catch (err) {
 			const code = refusalCode(err);
 			const message =
@@ -457,6 +476,7 @@ export function useWorklogDay({ date, tag, announce, onDaysChanged }: UseWorklog
 		inFlight.current = true;
 		setBusy(true);
 		setError(null);
+		setWritten(null);
 		try {
 			await analysisApi.generateWorklogDay(date);
 			announce(WORKLOG.generateStarted);
@@ -478,6 +498,7 @@ export function useWorklogDay({ date, tag, announce, onDaysChanged }: UseWorklog
 		reload: load,
 		error,
 		notice,
+		confirmation: written && (view?.choiceToken ?? null) === written.token ? written.message : null,
 		busy,
 		focus,
 		moveFocus,

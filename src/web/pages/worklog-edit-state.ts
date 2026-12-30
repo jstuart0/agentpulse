@@ -162,6 +162,55 @@ export function showVersions(view: WorklogDayView): boolean {
 	return versions.length > 1 || versions.some((v) => !v.inUse);
 }
 
+const whenFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const timeFormat = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+
+export function versionTime(iso: string): string {
+	const at = new Date(iso);
+	return Number.isNaN(at.getTime()) ? iso : whenFormat.format(at);
+}
+
+/** When the log an edit came from was made, but only when the day has two logs to tell apart. */
+function madeAt(versions: WorklogVersionEntry[], runId: string): string | null {
+	const logs = versions.filter((v) => v.editId === null);
+	const log = logs.find((v) => v.runId === runId);
+	return logs.length > 1 && log ? log.createdAt : null;
+}
+
+/** One row of the version list: what it is, and when. */
+export function versionRow(
+	versions: WorklogVersionEntry[],
+	entry: WorklogVersionEntry,
+): { name: string; when: string } {
+	const when = versionTime(entry.createdAt);
+	if (entry.editId === null) return { name: WORKLOG_EDIT.generated, when };
+	const made = madeAt(versions, entry.runId);
+	if (made === null) return { name: WORKLOG_EDIT.editedByYou(entry.version ?? 0), when };
+	// The log's date is already said, so a save on that day needs only its time.
+	const saved = new Date(entry.createdAt);
+	const sameDay = saved.toDateString() === new Date(made).toDateString();
+	return {
+		name: WORKLOG_EDIT.editedFrom(entry.version ?? 0, versionTime(made)),
+		when: WORKLOG_EDIT.savedWhen(sameDay ? timeFormat.format(saved) : when),
+	};
+}
+
+/** The name of one version, for the line above an opened one and for the delete dialog. */
+export function versionName(
+	versions: WorklogVersionEntry[],
+	runId: string,
+	editId: string | null,
+): string | null {
+	const entry = versions.find((v) => v.runId === runId && v.editId === editId);
+	if (!entry) return null;
+	const when = versionTime(entry.createdAt);
+	if (entry.editId === null) return WORKLOG_EDIT.openedGenerated(when);
+	const made = madeAt(versions, runId);
+	return made === null
+		? WORKLOG_EDIT.openedEdit(entry.version ?? 0, when)
+		: WORKLOG_EDIT.openedEditFrom(entry.version ?? 0, versionTime(made), when);
+}
+
 export interface NewerLine {
 	text: string;
 	/** The newer log, when it can be viewed or chosen. */
@@ -170,11 +219,12 @@ export interface NewerLine {
 	choose: boolean;
 }
 
-export function newerLine(view: WorklogDayView): NewerLine | null {
+export function newerLine(view: WorklogDayView, versionOpen = false): NewerLine | null {
 	const newer = view.newer;
-	if (!newer) return null;
-	if (newer.removed) return { text: WORKLOG_EDIT.newerGone, runId: null, choose: false };
 	const gone = view.state === "tombstone";
+	// Reading an older version, the person needs no nudge; on a hidden day the new log is the way out.
+	if (!newer || (versionOpen && !gone)) return null;
+	if (newer.removed) return { text: WORKLOG_EDIT.newerGone, runId: null, choose: false };
 	return {
 		text: gone ? WORKLOG_EDIT.newReady : WORKLOG_EDIT.newer,
 		runId: newer.runId,
@@ -182,8 +232,13 @@ export function newerLine(view: WorklogDayView): NewerLine | null {
 	};
 }
 
-export function deleteDialogLines(inUse: boolean, hasDraft: boolean): string[] {
+export function deleteDialogLines(
+	inUse: boolean,
+	hasDraft: boolean,
+	name: string | null = null,
+): string[] {
 	return [
+		...(name ? [`${name}.`] : []),
 		...(inUse ? [WORKLOG_EDIT.deleteInUse] : []),
 		WORKLOG_EDIT.deleteBody,
 		...(hasDraft ? [WORKLOG_EDIT.deleteDraft] : []),

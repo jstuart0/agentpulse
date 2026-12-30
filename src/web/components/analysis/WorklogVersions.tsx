@@ -2,18 +2,7 @@ import { useState } from "react";
 import type { WorklogVersionEntry } from "../../../shared/analysis-worklog.js";
 import { WORKLOG_EDIT } from "../../lib/analysis-copy.js";
 
-const whenFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-
-export function versionTime(iso: string): string {
-	const at = new Date(iso);
-	return Number.isNaN(at.getTime()) ? iso : whenFormat.format(at);
-}
-
-function kindOf(entry: WorklogVersionEntry): string {
-	return entry.editId === null
-		? WORKLOG_EDIT.generated
-		: WORKLOG_EDIT.editedByYou(entry.version ?? 0);
-}
+import { versionRow, versionTime } from "../../pages/worklog-edit-state.js";
 
 /** The day's generated logs and saved edits. A removed log is listed but can't be opened. */
 export function WorklogVersions({
@@ -42,6 +31,7 @@ export function WorklogVersions({
 				<ul className="space-y-1">
 					{versions.map((entry) => {
 						const key = `${entry.runId}:${entry.editId ?? ""}`;
+						const row = versionRow(versions, entry);
 						return (
 							<li key={key}>
 								{entry.removed ? (
@@ -57,8 +47,8 @@ export function WorklogVersions({
 											openedKey === key ? "border-primary bg-muted" : "border-border"
 										}`}
 									>
-										<span className="font-medium">{kindOf(entry)}</span>
-										<span className="text-muted-foreground"> · {versionTime(entry.createdAt)}</span>
+										<span className="font-medium">{row.name}</span>
+										<span className="text-muted-foreground"> · {row.when}</span>
 										{entry.inUse && <span className="font-medium"> · {WORKLOG_EDIT.inUse}</span>}
 									</button>
 								)}

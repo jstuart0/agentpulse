@@ -12,6 +12,8 @@ import {
 	editorCheck,
 	newerLine,
 	showVersions,
+	versionName,
+	versionTime,
 } from "../../pages/worklog-edit-state.js";
 import {
 	coverageNote,
@@ -22,7 +24,7 @@ import {
 import { ConfirmDialog } from "../ConfirmDialog.js";
 import { ReportBody } from "./ReportBody.js";
 import { BUTTON, WorklogCopy, WorklogEditor } from "./WorklogEditor.js";
-import { WorklogVersions, versionTime } from "./WorklogVersions.js";
+import { WorklogVersions } from "./WorklogVersions.js";
 
 const HEADING_ID = "wl-day-heading";
 
@@ -127,13 +129,17 @@ export function WorklogDay({
 	const offered = generation.ok || generation.reason !== null || generation.generating;
 	const coverage = view ? coverageNote(view) : null;
 	const attemptNote = view ? lastAttemptNote(view) : null;
-	const newer = view ? newerLine(view) : null;
+	const newer = view ? newerLine(view, opened !== null) : null;
 	const onScreen = opened ?? view;
 	const report = onScreen?.run?.kind === "run" ? onScreen.run : null;
 	const edit = onScreen?.edit ?? null;
 	const openedRemoved = opened !== null && opened.run.kind !== "run";
 	const banners = draft ? [] : day.drafts.filter((d) => d.runId !== day.offer);
 	const versions = view?.versions ?? [];
+	const openedName =
+		opened?.run.kind === "run"
+			? versionName(versions, opened.run.id, opened.edit?.id ?? null)
+			: null;
 
 	const chooseNewer = async () => {
 		const entry = versions.find((v) => v.runId === newer?.runId && v.editId === null);
@@ -187,6 +193,8 @@ export function WorklogDay({
 				</p>
 			)}
 			{day.notice && <p className="text-xs text-amber-800 dark:text-amber-300">{day.notice}</p>}
+			{/* Not a live region: the page's announcer has already said it. */}
+			{day.confirmation && <p className="text-xs font-medium">{day.confirmation}</p>}
 			{view && (
 				<p className="text-xs">
 					{view.state === "log" ? WORKLOG_DAY_STATE_LABEL.log : WORKLOG_DAY_BODY[view.state]}
@@ -206,7 +214,7 @@ export function WorklogDay({
 							aria-disabled={day.busy}
 							className={BUTTON}
 						>
-							{newer.choose ? WORKLOG_EDIT.use : WORKLOG_EDIT.viewIt}
+							{newer.choose ? WORKLOG_EDIT.useNew : WORKLOG_EDIT.viewIt}
 						</button>
 					)}
 				</div>
@@ -258,7 +266,9 @@ export function WorklogDay({
 					{opened && (
 						<div className="flex flex-wrap items-center gap-2">
 							<p className="text-xs font-medium basis-full">
-								{openedRemoved ? WORKLOG_DAY_BODY.tombstone : WORKLOG_EDIT.notInUse}
+								{openedRemoved
+									? WORKLOG_DAY_BODY.tombstone
+									: `${openedName ? `${openedName}. ` : ""}${WORKLOG_EDIT.notInUse}`}
 							</p>
 							{shown && (
 								<button
@@ -311,17 +321,15 @@ export function WorklogDay({
 					{edit ? (
 						<div className="space-y-2">
 							<p className="text-xs font-medium">{WORKLOG_EDIT.editedBanner}</p>
-							<pre className="text-xs whitespace-pre-wrap [overflow-wrap:anywhere] font-sans">
+							<div className="text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
 								{edit.text}
-							</pre>
+							</div>
 						</div>
 					) : report?.report ? (
 						<ReportBody report={report.report} coverage={report.coverage} />
 					) : (
 						onScreen?.markdown && (
-							<pre className="text-xs whitespace-pre-wrap break-words font-sans">
-								{onScreen.markdown}
-							</pre>
+							<div className="text-xs whitespace-pre-wrap break-words">{onScreen.markdown}</div>
 						)
 					)}
 					{coverage && !opened && !edit && (
@@ -360,6 +368,7 @@ export function WorklogDay({
 				<ConfirmDialog
 					title={WORKLOG_EDIT.discardTitle}
 					confirmLabel={WORKLOG_EDIT.discard}
+					cancelLabel={WORKLOG_EDIT.keepText}
 					destructive
 					fallbackFocusId={HEADING_ID}
 					onConfirm={day.confirmDiscard}
@@ -379,9 +388,11 @@ export function WorklogDay({
 					onConfirm={() => void day.confirmDelete()}
 					onCancel={day.cancelDelete}
 				>
-					{deleteDialogLines(day.deleteAsk.inUse, day.deleteAsk.hasDraft).map((line) => (
-						<p key={line}>{line}</p>
-					))}
+					{deleteDialogLines(day.deleteAsk.inUse, day.deleteAsk.hasDraft, day.deleteAsk.name).map(
+						(line) => (
+							<p key={line}>{line}</p>
+						),
+					)}
 				</ConfirmDialog>
 			)}
 		</section>

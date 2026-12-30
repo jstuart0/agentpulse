@@ -16,8 +16,10 @@ const COPIED_MS = 2_000;
 export function WorklogCopy({
 	text,
 	announce,
+	primary = false,
 }: {
 	text: string;
+	primary?: boolean;
 	announce: (message: string) => void;
 }) {
 	const [copied, setCopied] = useState(false);
@@ -46,7 +48,11 @@ export function WorklogCopy({
 
 	return (
 		<>
-			<button type="button" onClick={() => void copy()} className={BUTTON}>
+			<button
+				type="button"
+				onClick={() => void copy()}
+				className={primary ? PRIMARY_BUTTON : BUTTON}
+			>
 				{copied ? WORKLOG.copied : WORKLOG.copyButton}
 			</button>
 			{fallback && (
@@ -114,17 +120,19 @@ export function WorklogEditor({
 			<label htmlFor="wl-editor" className="block text-xs font-medium">
 				{WORKLOG_EDIT.editorLabel(draft.date)}
 			</label>
-			<div id="wl-editor-help" className="space-y-1 text-[11px] text-muted-foreground">
-				{helpLines(team, draft.editId === null).map((line) => (
-					<p key={line}>{line}</p>
-				))}
-			</div>
+			{!draft.removed && (
+				<div id="wl-editor-help" className="space-y-1 text-[11px] text-muted-foreground">
+					{helpLines(team, draft.editId === null).map((line) => (
+						<p key={line}>{line}</p>
+					))}
+				</div>
+			)}
 			<textarea
 				id="wl-editor"
 				ref={box}
 				value={draft.text}
 				readOnly={saving || draft.removed}
-				aria-describedby="wl-editor-help"
+				aria-describedby={draft.removed ? undefined : "wl-editor-help"}
 				onChange={(e) => onType(e.target.value)}
 				onKeyDown={(e) => {
 					if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey)) return;
@@ -146,7 +154,13 @@ export function WorklogEditor({
 							{WORKLOG_EDIT.conflict}
 						</p>
 						<div className="flex flex-wrap gap-2">
-							<button type="button" onClick={onSaveMine} aria-disabled={saving} className={BUTTON}>
+							<button
+								type="button"
+								onClick={onSaveMine}
+								aria-disabled={!check.canSave}
+								aria-describedby={check.reason ? "wl-save-reason" : undefined}
+								className={PRIMARY_BUTTON}
+							>
 								{WORKLOG_EDIT.saveMine}
 							</button>
 							<button
@@ -155,7 +169,7 @@ export function WorklogEditor({
 								aria-expanded={conflict.showOther}
 								className={BUTTON}
 							>
-								{WORKLOG_EDIT.showOther}
+								{conflict.showOther ? WORKLOG_EDIT.hideOther : WORKLOG_EDIT.showOther}
 							</button>
 							<button type="button" onClick={onDiscardMine} className={BUTTON}>
 								{WORKLOG_EDIT.discardMine}
@@ -164,15 +178,19 @@ export function WorklogEditor({
 						{conflict.showOther && (
 							<section ref={other} aria-label={WORKLOG_EDIT.otherLabel} className="space-y-1">
 								<h3 className="text-xs font-medium">{WORKLOG_EDIT.otherLabel}</h3>
-								<pre className="max-h-64 overflow-y-auto rounded border border-border p-2 text-xs whitespace-pre-wrap [overflow-wrap:anywhere] font-sans">
+								<div className="max-h-64 overflow-y-auto rounded border border-border p-2 text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
 									{conflict.otherText ?? WORKLOG_EDIT.removedEntry}
-								</pre>
+								</div>
 							</section>
 						)}
 					</div>
 				)}
 			</div>
-			<div className="sticky bottom-0 space-y-2 border-t border-border bg-card py-3 md:static">
+			{/* In a conflict the footer holds only what went wrong, so without that it is not drawn. */}
+			<div
+				hidden={!!conflict && !draft.removed && !saveError && !visibleReason}
+				className="sticky bottom-0 space-y-2 border-t border-border bg-card py-3 md:static"
+			>
 				{saveError && (
 					<p role="alert" className="text-xs text-red-800 dark:text-red-300">
 						{saveError}
@@ -186,30 +204,32 @@ export function WorklogEditor({
 						{check.reason}
 					</p>
 				)}
-				<div className="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
+				<div className="flex flex-wrap gap-2 md:justify-end [&>button]:flex-1 md:[&>button]:flex-none">
 					{draft.removed ? (
 						<>
 							<button type="button" onClick={onCloseRemoved} className={BUTTON}>
 								{WORKLOG_EDIT.close}
 							</button>
-							<WorklogCopy text={draft.text} announce={announce} />
+							<WorklogCopy text={draft.text} announce={announce} primary />
 						</>
 					) : (
 						<>
-							<button type="button" onClick={onCancel} className={BUTTON}>
-								{WORKLOG_EDIT.cancel}
-							</button>
-							{/* In a conflict "Save mine and use it" is the save. */}
+							{/* In a conflict "Save mine and use it" is the save, and "Discard mine" the way out. */}
 							{!conflict && (
-								<button
-									type="button"
-									onClick={onSave}
-									aria-disabled={!check.canSave}
-									aria-describedby={check.reason ? "wl-save-reason" : undefined}
-									className={PRIMARY_BUTTON}
-								>
-									{saving ? WORKLOG_EDIT.saving : WORKLOG_EDIT.save}
-								</button>
+								<>
+									<button type="button" onClick={onCancel} className={BUTTON}>
+										{WORKLOG_EDIT.cancel}
+									</button>
+									<button
+										type="button"
+										onClick={onSave}
+										aria-disabled={!check.canSave}
+										aria-describedby={check.reason ? "wl-save-reason" : undefined}
+										className={PRIMARY_BUTTON}
+									>
+										{saving ? WORKLOG_EDIT.saving : WORKLOG_EDIT.save}
+									</button>
+								</>
 							)}
 						</>
 					)}

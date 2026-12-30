@@ -27,6 +27,9 @@ import {
 	removalVerdict,
 	screenVersion,
 	showVersions,
+	versionName,
+	versionRow,
+	versionTime,
 	writeFailureText,
 } from "./worklog-edit-state.js";
 import { daysWithDrafts } from "./worklog-view-state.js";
@@ -267,6 +270,46 @@ describe("the version on screen", () => {
 			runId: null,
 			choose: false,
 		});
+	});
+
+	test("with two logs on a day, an edit names the log it came from", () => {
+		const made = new Date(2033, 2, 10, 23, 14).toISOString();
+		const at = new Date(2033, 2, 10, 23, 20).toISOString();
+		const edit = entry("r1", "e1", { createdAt: at });
+		const one = [entry("r1", null, { createdAt: made }), edit];
+		const two = [...one, entry("r2", null)];
+		expect(versionRow(one, edit)).toEqual({
+			name: WORKLOG_EDIT.editedByYou(1),
+			when: versionTime(at),
+		});
+		const row = versionRow(two, edit);
+		expect(row.name).toBe(`Edited by you, edit 1 of the log made ${versionTime(made)}`);
+		// Saved the day the log was made: the time alone tells them apart.
+		expect(row.when).toStartWith("saved ");
+		expect(row.when).not.toContain("2033");
+		const later = entry("r1", "e1", { createdAt: new Date(2033, 2, 12, 8, 0).toISOString() });
+		expect(versionRow(two, later).when).toContain("2033");
+
+		expect(versionName(one, "r1", "e1")).toBe(`Edit 1, saved ${versionTime(at)}`);
+		expect(versionName(two, "r1", "e1")).toBe(
+			`Edit 1 of the log made ${versionTime(made)}, saved ${versionTime(at)}`,
+		);
+		expect(versionName(one, "r1", null)).toBe(`Generated log, made ${versionTime(made)}`);
+		expect(versionName(one, "gone", null)).toBeNull();
+	});
+
+	test("an open version hides the newer-log line, but not the offer on a hidden day", () => {
+		const newer = { runId: "r2", createdAt: "x", removed: false };
+		expect(newerLine(view({ newer }), true)).toBeNull();
+		expect(newerLine(view({ newer, state: "tombstone" }), true)).toMatchObject({ choose: true });
+		expect(WORKLOG_EDIT.newReady).toBe("A new log is ready.");
+	});
+
+	test("the delete dialog names the edit", () => {
+		expect(deleteDialogLines(false, false, "Edit 2, saved today")).toEqual([
+			"Edit 2, saved today.",
+			WORKLOG_EDIT.deleteBody,
+		]);
 	});
 
 	test("the delete dialog's words", () => {
