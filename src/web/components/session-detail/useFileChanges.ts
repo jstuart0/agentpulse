@@ -291,13 +291,17 @@ export function createFileChangesController(deps: ControllerDeps) {
 			update({ open });
 			fillOpen();
 		},
-		/** From the named edit on (a gap's button), or else what follows the last loaded one. */
+		/** The gap starting at the named edit, or else what follows the last loaded one. */
 		showMoreEdits(key: string, from?: number) {
 			const ids = rowOf(key)?.editIds ?? [];
-			const left =
-				from === undefined
-					? editsPastLoaded(ids, state.details)
-					: ids.slice(Math.max(ids.indexOf(from), 0)).filter((id) => !state.details.has(id));
+			let left: number[];
+			if (from === undefined) left = editsPastLoaded(ids, state.details);
+			else {
+				// A gap ends at the next loaded edit: its button names no more than that.
+				const rest = ids.slice(Math.max(ids.indexOf(from), 0));
+				const end = rest.findIndex((id) => state.details.has(id));
+				left = end === -1 ? rest : rest.slice(0, end);
+			}
 			for (const id of left.slice(0, EDIT_BATCH)) {
 				deferred.delete(id);
 				wanted.add(id);

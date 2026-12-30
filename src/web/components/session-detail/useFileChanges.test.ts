@@ -357,4 +357,27 @@ describe("useFileChanges: reading", () => {
 		expect(detailAsked).toHaveLength(2);
 		expect(h.value().state.details.has(120)).toBe(false);
 	});
+
+	test("a gap's button stops where the gap does", async () => {
+		pages = [
+			indexPage(
+				[prompt(1)],
+				Array.from({ length: 60 }, (_, i) => edit(100 + i)),
+			),
+		];
+		// Edits 21 to 30 are left out of the first answer, so loaded ones sit on both sides.
+		details = async (ids) => ({
+			v: 1,
+			edits: ids.filter((id) => id < 120).map((id) => detailEdit(id)),
+			notReturned: ids.filter((id) => id >= 120),
+			notFound: [],
+		});
+		const h = await mount();
+		const key = h.firstKey();
+		await run(() => h.value().actions.toggle(key));
+		details = null;
+		await run(() => h.value().actions.showMoreEdits(key, 130));
+		await run(() => h.value().actions.showMoreEdits(key, 120));
+		expect(detailAsked.at(-1)).toEqual(Array.from({ length: 10 }, (_, i) => 120 + i));
+	});
 });
