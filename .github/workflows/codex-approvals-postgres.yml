@@ -238,6 +238,10 @@ jobs:
             src/server/services/retention-worklog.test.ts \
             src/server/db/worklog-edits-migration.test.ts \
             src/server/services/retention-worklog-edits.test.ts \
+            src/server/services/ai/analysis/worklog-edits.test.ts \
+            src/server/services/ai/analysis/worklog-edits.race.test.ts \
+            src/server/services/ai/analysis/worklog-draft-render.test.ts \
+            src/server/services/ai/analysis/worklog-edits.guard.test.ts \
             src/server/db/analysis-upgrade.test.ts
           bun scripts/check-junit-cases.ts analysis-junit.xml \
             "two concurrent manual generations at count 4 make one run" \
@@ -278,4 +282,9 @@ jobs:
             "an owner change while the call is in flight aborts it, and nothing is stored" \
             "an answer that arrives after consent was lost is dropped, keeping only metadata" \
             "the consent read counts the finished reports a withdrawal would delete" \
-            "rows written under 0025 survive both steps, on a database of its own"
+            "rows written under 0025 survive both steps, on a database of its own" \
+            "a save that starts while a withdrawal is uncommitted waits, then is refused" \
+            "a choice that starts while a withdrawal is uncommitted waits, then is refused" \
+            "a withdrawal that starts while a save holds the lock waits, then deletes its edit" \
+            "a change committed after the save's consent check is hidden at once" \
+            "two first saves, then two later saves: one wins and the loser uses nothing"

@@ -226,6 +226,14 @@ export async function setStanding(opts: {
 	return token;
 }
 
+/** Dates a session's consent before a run that is being made old, so that the run isn't hidden. */
+export async function backdateConsent(sessionId: string, grantedAt: string): Promise<void> {
+	await getDb()
+		.update(analysisConsents)
+		.set({ grantedAt })
+		.where(eq(analysisConsents.sessionId, sessionId));
+}
+
 export async function removeConsent(sessionId: string): Promise<void> {
 	await getDb().delete(analysisConsents).where(eq(analysisConsents.sessionId, sessionId));
 }
