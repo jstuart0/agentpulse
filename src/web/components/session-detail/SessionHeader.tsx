@@ -1,5 +1,5 @@
 import { AlertTriangle, Check, Info, Undo2, Wand2 } from "lucide-react";
-import { type Ref, useState } from "react";
+import { type Ref, Suspense, lazy, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { AGENT_METADATA } from "../../../shared/constants.js";
 import { getOperationalStatus } from "../../../shared/session-state.js";
@@ -7,6 +7,7 @@ import type { AgentType, Session, SessionEvent } from "../../../shared/types.js"
 import { useCopyFeedback } from "../../hooks/useCopyFeedback.js";
 import { useOwnershipUi } from "../../hooks/useOwnershipUi.js";
 import { useSummaryAvailability } from "../../hooks/useSummaryAvailable.js";
+import { toolCountLabel } from "../../lib/display-text.js";
 import { isFork } from "../../lib/fork-session.js";
 import type { OwnerChipModel } from "../../lib/owner-chip.js";
 import {
@@ -20,6 +21,7 @@ import { formatDuration } from "../../lib/utils.js";
 import { type AckActionKind, ackActionLabel } from "../../pages/dashboard-view-state.js";
 import { useLabsStore } from "../../stores/labs-store.js";
 import { useProjectsStore } from "../../stores/projects-store.js";
+import { useUiVariantStore } from "../../stores/ui-variant-store.js";
 import { useUserStore } from "../../stores/user-store.js";
 import { AgentTypeBadge } from "../AgentTypeBadge.js";
 import { OwnerChip } from "../OwnerChip.js";
@@ -28,16 +30,17 @@ import { StatusBadge } from "../StatusBadge.js";
 import { AnalysisConsentSwitch } from "./AnalysisConsentSwitch.js";
 import { InlineRename } from "./InlineRename.js";
 import { SessionOverflowMenu } from "./SessionOverflowMenu.js";
-import { FilterToggle, ModeButton, ScrollJumpControls } from "./SharedControls.js";
+import { ScrollJumpControls } from "./SharedControls.js";
 import type { TimelineMode } from "./TimelineView.js";
-import { WorkspaceTabBar, activityTabWorking } from "./WorkspaceTabBar.js";
+import { WorkspaceTabBar } from "./WorkspaceTabBar.js";
+import { FilterRow } from "./classic/ClassicFilterRow.js";
 import { buildExportMarkdown } from "./export-markdown.js";
 import { forkToolsReason } from "./fork-status-view.js";
 import { controlBlockedReason } from "./host-control-view.js";
 import { launchLinkLabel } from "./session-takeover-view.js";
 import { STOP_NOT_OWNER_REASON, canStopSession, stopControlLabel } from "./stop-view.js";
 
-interface SessionHeaderProps {
+export interface SessionHeaderProps {
 	session: Session;
 	displayName: string;
 	allEvents: SessionEvent[];
@@ -68,6 +71,10 @@ interface SessionHeaderProps {
 	mayStop?: boolean;
 	/** The one acknowledge-family action available right now (AGEN), or null when none applies (see permissionWaitNote/notOwnerNote for why). */
 	ackAction: { kind: AckActionKind; forOwnerName?: string | null; onClick: () => void } | null;
+	/** The Current layout's header leaves out "Mark as seen" once opening the session has already marked it seen this visit (an Undo brings it back). */
+	autoAcknowledged?: boolean;
+	/** The page is about to mark this session seen on its own (waiting, may acknowledge, tab visible, not yet done this turn). */
+	autoAckArmed?: boolean;
 	/** Set when a WAITING session is blocked on an outstanding permission prompt — no button can clear it (deriveAckAction). */
 	permissionWaitNote?: string | null;
 	/** Set when the viewer isn't the session's owner. */
@@ -77,6 +84,11 @@ interface SessionHeaderProps {
 	/** Team mode: who owns the session, shown in the header on desktop (the page opens on Activity, where the Overview's Owner field isn't). */
 	ownerChip?: OwnerChipModel | null;
 }
+
+// The Current layout's header, tab bar and toolbar load only for people who chose that layout.
+const CurrentSessionHeader = lazy(() =>
+	import("./current/CurrentSessionHeader.js").then((m) => ({ default: m.CurrentSessionHeader })),
+);
 
 /**
  * Session workspace header. Mobile-aware: on phones the top row is
@@ -152,6 +164,42 @@ export function SessionHeader(props: SessionHeaderProps) {
 	// While a stop is on its way the button is simply off; the sentence ("Stopping Claude on ...") is the
 	// composer's, so the page doesn't say it twice.
 	const stopDisabled = stopBlockedReason !== null || stopping;
+
+	const currentLayout = useUiVariantStore((s) => s.variant === "current");
+	if (currentLayout) {
+		return (
+			<Suspense
+				fallback={
+					<div
+						ref={headerRef}
+						id="session-header"
+						data-session-header=""
+						tabIndex={-1}
+						className="sticky top-0 z-10 h-24 flex-shrink-0 border-b border-border bg-background"
+					/>
+				}
+			>
+				<CurrentSessionHeader
+					{...props}
+					view={{
+						operationalStatus,
+						canStop,
+						forkSession,
+						canRename: access.canRename,
+						hostLabel,
+						linkedProjectName: linkedProject?.name ?? null,
+						stopBlockedReason,
+						stopDisabled,
+						summaryAvailable,
+						aiTabEnabled,
+						instructionsLabel:
+							AGENT_METADATA[session.agentType as AgentType]?.instructionsFile ?? "CLAUDE.md",
+						toolsOffReason,
+					}}
+				/>
+			</Suspense>
+		);
+	}
 
 	return (
 		<div
@@ -331,7 +379,9 @@ export function SessionHeader(props: SessionHeaderProps) {
 							</svg>
 						</button>
 						{forkSession ? null : (
-							<span className="text-xs text-muted-foreground">{session.totalToolUses} tools</span>
+							<span className="text-xs text-muted-foreground">
+								{toolCountLabel(session.totalToolUses)}
+							</span>
 						)}
 						<AgentTypeBadge agentType={session.agentType} />
 					</div>
@@ -394,7 +444,6 @@ export function SessionHeader(props: SessionHeaderProps) {
 					instructionsLabel={
 						AGENT_METADATA[session.agentType as AgentType]?.instructionsFile ?? "CLAUDE.md"
 					}
-					isWorking={activityTabWorking(session)}
 					hasLaunch={Boolean(session.managedSession?.launchRequestId)}
 					aiTabEnabled={aiTabEnabled}
 					summaryAvailable={summaryAvailable}
@@ -448,81 +497,4 @@ export function SessionHeader(props: SessionHeaderProps) {
 	);
 }
 
-/**
- * Shared mode + filter row for both the mobile collapsed drawer and
- * the desktop inline toolbar.
- */
-export function FilterRow(props: {
-	mode: TimelineMode;
-	onModeChange: (mode: TimelineMode) => void;
-	showTools: boolean;
-	onToggleTools: () => void;
-	showNoisyTools: boolean;
-	onToggleNoisyTools: () => void;
-	showSystem: boolean;
-	onToggleSystem: () => void;
-	/** Set on a continued session: the Tools and Noisy toggles are off, and this says why. */
-	toolsOffReason?: string | null;
-}) {
-	const {
-		mode,
-		onModeChange,
-		showTools,
-		onToggleTools,
-		showNoisyTools,
-		onToggleNoisyTools,
-		showSystem,
-		onToggleSystem,
-		toolsOffReason = null,
-	} = props;
-	return (
-		<>
-			<ModeButton
-				active={mode === "prompts"}
-				label="Prompts"
-				onClick={() => onModeChange("prompts")}
-			/>
-			<ModeButton
-				active={mode === "conversation"}
-				label="Conversation"
-				onClick={() => onModeChange("conversation")}
-			/>
-			<ModeButton
-				active={mode === "progress"}
-				label="Progress"
-				onClick={() => onModeChange("progress")}
-			/>
-			<ModeButton
-				active={mode === "terminal"}
-				label="Terminal"
-				onClick={() => onModeChange("terminal")}
-			/>
-			<ModeButton active={mode === "debug"} label="Debug" onClick={() => onModeChange("debug")} />
-			<FilterToggle
-				active={showSystem}
-				label="System"
-				onClick={onToggleSystem}
-				disabled={mode === "prompts" || mode === "conversation"}
-			/>
-			<FilterToggle
-				active={showTools || mode === "debug" || mode === "terminal"}
-				label="Tools"
-				onClick={onToggleTools}
-				disabled={toolsOffReason !== null}
-				title={toolsOffReason ?? undefined}
-			/>
-			<FilterToggle
-				active={showNoisyTools}
-				label="Noisy"
-				onClick={onToggleNoisyTools}
-				disabled={
-					toolsOffReason !== null || !(showTools || mode === "debug" || mode === "terminal")
-				}
-				title={toolsOffReason ?? undefined}
-			/>
-			{toolsOffReason ? (
-				<span className="text-[10px] text-muted-foreground">{toolsOffReason}</span>
-			) : null}
-		</>
-	);
-}
+export { FilterRow };

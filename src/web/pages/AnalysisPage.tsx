@@ -7,7 +7,9 @@ import type {
 	AnalysisRunView,
 } from "../../shared/analysis-report.js";
 import { AGENT_METADATA } from "../../shared/constants.js";
+import { AiGatedPage } from "../components/AiGatedPage.js";
 import { LabsBadge } from "../components/LabsBadge.js";
+import { PageShell } from "../components/PageShell.js";
 import { ReportBody } from "../components/analysis/ReportBody.js";
 import { type AnalysisTabId, AnalysisTabs, TAB_IDS } from "../components/analysis/analysis-tabs.js";
 import { analysisApi } from "../lib/analysis-api.js";
@@ -54,6 +56,15 @@ function errorText(code: string | null): string | null {
 
 /** Cross-session analysis reports. Every string from the server is shown as React text, never markup. */
 export function AnalysisPage() {
+	const [reads, setReads] = useState(0);
+	return (
+		<AiGatedPage page="analysis" title={PAGE.title} onRetry={() => setReads((n) => n + 1)}>
+			{({ interactive }) => <AnalysisView key={reads} interactive={interactive} />}
+		</AiGatedPage>
+	);
+}
+
+function AnalysisView({ interactive }: { interactive: boolean }) {
 	const [tab, setTab] = useState<AnalysisTabId>("reports");
 	const [candidates, setCandidates] = useState<AnalysisCandidateSession[] | null>(null);
 	const [picked, setPicked] = useState<string[]>([]);
@@ -206,14 +217,19 @@ export function AnalysisPage() {
 	}
 
 	return (
-		<div className="p-4 md:p-6 space-y-4 max-w-5xl mx-auto">
-			<header>
-				<div className="flex items-center gap-2">
-					<h1 className="text-xl font-semibold">{PAGE.title}</h1>
-					<LabsBadge />
-				</div>
-			</header>
-
+		<PageShell
+			page="analysis"
+			classic={{ outer: "p-4 md:p-6 space-y-4 max-w-5xl mx-auto" }}
+			badge={<LabsBadge />}
+			classicHeader={
+				<header>
+					<div className="flex items-center gap-2">
+						<h1 className="text-xl font-semibold">{PAGE.title}</h1>
+						<LabsBadge />
+					</div>
+				</header>
+			}
+		>
 			<output aria-live="polite" className="sr-only">
 				{announcement}
 			</output>
@@ -234,7 +250,7 @@ export function AnalysisPage() {
 				aria-labelledby={TAB_IDS.worklog.tab}
 				hidden={tab !== "worklog"}
 			>
-				{tab === "worklog" && <WorklogTab />}
+				{tab === "worklog" && <WorklogTab aiActive={interactive} />}
 			</div>
 
 			<div
@@ -272,114 +288,116 @@ export function AnalysisPage() {
 							</div>
 						)}
 
-						<section
-							className="rounded border border-border bg-card p-3 space-y-3"
-							aria-labelledby="an-pick"
-						>
-							<h2 id="an-pick" className="text-sm font-medium">
-								{PAGE.pickHeading}
-							</h2>
-							{candidates === null ? (
-								<p className="text-xs text-muted-foreground">{PAGE.loading}</p>
-							) : candidates.length === 0 ? (
-								<p className="text-xs text-muted-foreground">{PAGE.noCandidates}</p>
-							) : (
-								<ul className="space-y-1">
-									{candidates.map((c) => (
-										<li key={c.sessionId}>
-											<label className="flex items-center gap-2 text-xs min-h-[44px] md:min-h-[32px]">
-												<input
-													type="checkbox"
-													className="h-4 w-4"
-													checked={picked.includes(c.sessionId)}
-													onChange={() => {
-														const next = togglePick(picked, c.sessionId);
-														setPicked(next.ids);
-														setPreview(null);
-														setPickNote(next.refused ? REFUSAL_LABEL.too_many_sessions : null);
-													}}
-												/>
-												<span className="font-medium">{c.label}</span>
-												<span className="text-muted-foreground">
-													{PAGE.candidateLine(
-														AGENT_METADATA[c.agentType as keyof typeof AGENT_METADATA]?.label ??
-															c.agentType,
-														c.machine,
-														c.lastActivityAt ? formatTimeAgo(c.lastActivityAt) : null,
-													)}
-												</span>
-											</label>
-										</li>
-									))}
-								</ul>
-							)}
-							<p className="text-[11px] text-muted-foreground" aria-live="polite">
-								{pickNote ?? `${picked.length} of ${MAX_PICK} chosen`}
-							</p>
-
-							<div className="flex flex-wrap items-center gap-2">
-								<label className="text-xs" htmlFor="an-window">
-									{PAGE.windowHeading}
-								</label>
-								<select
-									id="an-window"
-									value={preset}
-									onChange={(e) => {
-										setPreset(e.target.value as WindowPreset);
-										setPreview(null);
-									}}
-									className="text-xs rounded border border-border bg-background px-2 py-1 min-h-[44px] md:min-h-0"
-								>
-									{WINDOW_PRESETS.map((p) => (
-										<option key={p.id} value={p.id}>
-											{p.label}
-										</option>
-									))}
-								</select>
-								<button
-									type="button"
-									onClick={() => void runPreview()}
-									aria-disabled={busy || picked.length === 0}
-									className="text-xs px-3 py-1 min-h-[44px] md:min-h-0 rounded border border-border bg-background hover:bg-muted aria-disabled:opacity-50"
-								>
-									{PAGE.previewButton}
-								</button>
-								<button
-									type="button"
-									onClick={() => void startRun()}
-									aria-disabled={!start.ok}
-									aria-describedby={start.reason ? "an-start-reason" : undefined}
-									className="text-xs px-3 py-1 min-h-[44px] md:min-h-0 rounded border border-border bg-primary text-primary-foreground aria-disabled:opacity-50"
-								>
-									{PAGE.startButton}
-								</button>
-							</div>
-							{start.reason && (
-								<p id="an-start-reason" className="text-[11px] text-muted-foreground">
-									{start.reason}
+						{interactive && (
+							<section
+								className="rounded border border-border bg-card p-3 space-y-3"
+								aria-labelledby="an-pick"
+							>
+								<h2 id="an-pick" className="text-sm font-medium">
+									{PAGE.pickHeading}
+								</h2>
+								{candidates === null ? (
+									<p className="text-xs text-muted-foreground">{PAGE.loading}</p>
+								) : candidates.length === 0 ? (
+									<p className="text-xs text-muted-foreground">{PAGE.noCandidates}</p>
+								) : (
+									<ul className="space-y-1">
+										{candidates.map((c) => (
+											<li key={c.sessionId}>
+												<label className="flex items-center gap-2 text-xs min-h-[44px] md:min-h-[32px]">
+													<input
+														type="checkbox"
+														className="h-4 w-4"
+														checked={picked.includes(c.sessionId)}
+														onChange={() => {
+															const next = togglePick(picked, c.sessionId);
+															setPicked(next.ids);
+															setPreview(null);
+															setPickNote(next.refused ? REFUSAL_LABEL.too_many_sessions : null);
+														}}
+													/>
+													<span className="font-medium">{c.label}</span>
+													<span className="text-muted-foreground">
+														{PAGE.candidateLine(
+															AGENT_METADATA[c.agentType as keyof typeof AGENT_METADATA]?.label ??
+																c.agentType,
+															c.machine,
+															c.lastActivityAt ? formatTimeAgo(c.lastActivityAt) : null,
+														)}
+													</span>
+												</label>
+											</li>
+										))}
+									</ul>
+								)}
+								<p className="text-[11px] text-muted-foreground" aria-live="polite">
+									{pickNote ?? `${picked.length} of ${MAX_PICK} chosen`}
 								</p>
-							)}
-							<p className="text-[11px] text-muted-foreground">{PAGE.readsNote}</p>
 
-							{preview && (
-								<ul className="space-y-1 text-xs">
-									{preview.sessions.map((s) => (
-										<li key={s.sessionId} className="rounded border border-border/70 p-2">
-											<span className="font-medium">{s.label}</span>
-											<span className="text-muted-foreground">
-												{" "}
-												· {s.eventsInRange} {s.eventsInRange === 1 ? "event" : "events"} in range
-											</span>
-											{previewNotes(s).map((n) => (
-												<p key={n} className="text-[11px] text-muted-foreground">
-													{n}
-												</p>
-											))}
-										</li>
-									))}
-								</ul>
-							)}
-						</section>
+								<div className="flex flex-wrap items-center gap-2">
+									<label className="text-xs" htmlFor="an-window">
+										{PAGE.windowHeading}
+									</label>
+									<select
+										id="an-window"
+										value={preset}
+										onChange={(e) => {
+											setPreset(e.target.value as WindowPreset);
+											setPreview(null);
+										}}
+										className="text-xs rounded border border-border bg-background px-2 py-1 min-h-[44px] md:min-h-0"
+									>
+										{WINDOW_PRESETS.map((p) => (
+											<option key={p.id} value={p.id}>
+												{p.label}
+											</option>
+										))}
+									</select>
+									<button
+										type="button"
+										onClick={() => void runPreview()}
+										aria-disabled={busy || picked.length === 0}
+										className="text-xs px-3 py-1 min-h-[44px] md:min-h-0 rounded border border-border bg-background hover:bg-muted aria-disabled:opacity-50"
+									>
+										{PAGE.previewButton}
+									</button>
+									<button
+										type="button"
+										onClick={() => void startRun()}
+										aria-disabled={!start.ok}
+										aria-describedby={start.reason ? "an-start-reason" : undefined}
+										className="text-xs px-3 py-1 min-h-[44px] md:min-h-0 rounded border border-border bg-primary text-primary-foreground aria-disabled:opacity-50"
+									>
+										{PAGE.startButton}
+									</button>
+								</div>
+								{start.reason && (
+									<p id="an-start-reason" className="text-[11px] text-muted-foreground">
+										{start.reason}
+									</p>
+								)}
+								<p className="text-[11px] text-muted-foreground">{PAGE.readsNote}</p>
+
+								{preview && (
+									<ul className="space-y-1 text-xs">
+										{preview.sessions.map((s) => (
+											<li key={s.sessionId} className="rounded border border-border/70 p-2">
+												<span className="font-medium">{s.label}</span>
+												<span className="text-muted-foreground">
+													{" "}
+													· {s.eventsInRange} {s.eventsInRange === 1 ? "event" : "events"} in range
+												</span>
+												{previewNotes(s).map((n) => (
+													<p key={n} className="text-[11px] text-muted-foreground">
+														{n}
+													</p>
+												))}
+											</li>
+										))}
+									</ul>
+								)}
+							</section>
+						)}
 
 						<section className="space-y-2" aria-labelledby="an-runs">
 							<h2 id="an-runs" className="text-sm font-medium">
@@ -428,7 +446,7 @@ export function AnalysisPage() {
 					</>
 				)}
 			</div>
-		</div>
+		</PageShell>
 	);
 }
 

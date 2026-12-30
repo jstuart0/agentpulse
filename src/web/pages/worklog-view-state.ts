@@ -99,8 +99,10 @@ export function generateState(
 	view: WorklogDayView | null,
 	now: Date,
 	busy: boolean,
+	aiActive = true,
 ): GenerateState {
 	if (busy) return { ok: false, reason: null, generating: true };
+	if (!aiActive) return { ok: false, reason: WORKLOG.aiUnavailableReason };
 	if (!settings?.enabled) return { ok: false, reason: WORKLOG.disabledReason };
 	if (date !== yesterdayFor(settings, now)) return { ok: false, reason: WORKLOG.onlyYesterday };
 	if (settings.enabledOn && date < settings.enabledOn) {

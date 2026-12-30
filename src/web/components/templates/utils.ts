@@ -158,3 +158,13 @@ export function joinHostCompatibility(
 		},
 	}));
 }
+
+/** The editor and preview are shown for a chosen template or a new one being written, not by default (audit M6). */
+export function templateEditorOpen(selectedId: string | null, composing: boolean): boolean {
+	return composing || selectedId !== null;
+}
+
+/** Counts of hosts and launches are drawn once there is something to count; with neither they are zeros above the "connect a machine" note. */
+export function showTemplateTiles(hostCount: number, launchCount: number): boolean {
+	return hostCount > 0 || launchCount > 0;
+}

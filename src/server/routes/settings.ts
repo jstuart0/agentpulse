@@ -23,7 +23,12 @@ import {
 	revokeApiKey,
 } from "../services/service-keys.js";
 import { ProtectedSettingError, upsertSetting } from "../services/settings-service.js";
-import { getTelemetryDiagnostics, sendTelemetryNow } from "../services/telemetry.js";
+import {
+	collectsUiLayouts,
+	getTelemetryDiagnostics,
+	sendTelemetryNow,
+	withoutUiLayouts,
+} from "../services/telemetry.js";
 import {
 	WorkspaceValidationError,
 	getWorkspaceSettings,
@@ -38,6 +43,8 @@ settingsRouter.use("*", requireAuth());
 settingsRouter.use("*", requireOperatorScope());
 
 const INSTANCE_SETTING_PREFIX = "instance.";
+// The saved ping (`telemetry.ts`); read back here so an opted-out instance can drop its layout counts.
+const TELEMETRY_LAST_PAYLOAD_SETTING = "telemetry:last_payload";
 // The update check's stored envelope and replay memory (AGEN-155): read through /health and /capabilities.
 const UPDATE_SETTING_PREFIX = "update.";
 // The one user-settable key a member may write in team mode; the others are an admin's.
@@ -54,7 +61,11 @@ settingsRouter.get("/settings", async (c) => {
 		if (row.key.startsWith(INSTANCE_SETTING_PREFIX) || row.key.startsWith(UPDATE_SETTING_PREFIX)) {
 			continue;
 		}
-		result[row.key] = row.value;
+		// Read-side drop (second line): an opted-out instance never returns layout counts from a payload saved earlier.
+		result[row.key] =
+			row.key === TELEMETRY_LAST_PAYLOAD_SETTING && !collectsUiLayouts()
+				? withoutUiLayouts(row.value)
+				: row.value;
 	}
 	return c.json(result);
 });

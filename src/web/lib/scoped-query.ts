@@ -23,6 +23,8 @@ export interface SessionFilters {
 	/** The dashboard's Active, Completed or Archived tab, listed by the server. */
 	tab?: "active" | "completed" | "archived";
 	q?: string;
+	/** `card`: the narrow rows a list draws (the server's allowlist), not the full session. */
+	view?: "card";
 	limit?: number;
 	offset?: number;
 }

@@ -15,6 +15,10 @@
 export { sessionsPg as sessions } from "../src/server/db/schema/core/sessions";
 export { eventsPg as events } from "../src/server/db/schema/core/events";
 export { managedDeliveryReceiptsPg as managedDeliveryReceipts } from "../src/server/db/schema/core/managed-delivery-receipts";
+export {
+	uiLayoutCountersPg as uiLayoutCounters,
+	uiLayoutReportsPg as uiLayoutReports,
+} from "../src/server/db/schema/core/ui-layout-reports";
 export { forkToolCallsPg as forkToolCalls } from "../src/server/db/schema/core/fork-tool-calls";
 export { transcriptCursorsPg as transcriptCursors } from "../src/server/db/schema/core/transcript-cursors";
 export {

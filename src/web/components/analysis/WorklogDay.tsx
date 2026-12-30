@@ -94,6 +94,7 @@ export function WorklogDay({
 	team,
 	settings,
 	focusRequest,
+	aiActive,
 	announce,
 	onDaysChanged,
 }: {
@@ -103,6 +104,8 @@ export function WorklogDay({
 	settings: WorklogSettings | null;
 	/** Counts the person's picks of this day: each one moves focus to its heading. */
 	focusRequest: number;
+	/** False while AI is paused or off: Generate is shown disabled with the reason. */
+	aiActive: boolean;
 	announce: (message: string) => void;
 	onDaysChanged: () => void;
 }) {
@@ -126,7 +129,7 @@ export function WorklogDay({
 		else heading.current?.focus();
 	}, [focus]);
 
-	const generation = generateState(date, settings, view, new Date(), day.busy);
+	const generation = generateState(date, settings, view, new Date(), day.busy, aiActive);
 	const offered = generation.ok || generation.reason !== null || generation.generating;
 	const coverage = view ? coverageNote(view) : null;
 	const attemptNote = view ? lastAttemptNote(view) : null;

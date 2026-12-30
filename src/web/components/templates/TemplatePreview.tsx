@@ -26,8 +26,8 @@ export function TemplatePreviewPanel({
 			<div>
 				<h2 className="text-sm font-semibold text-foreground">Launch Preview</h2>
 				<p className="text-xs text-muted-foreground mt-1">
-					This is the normalized launch contract AgentPulse hands to the supervisor. The preview
-					itself does not start anything.
+					This is the setup AgentPulse would send to the machine. Previewing it does not start
+					anything.
 				</p>
 			</div>
 

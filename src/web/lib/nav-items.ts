@@ -40,3 +40,18 @@ export function drawerItems(
 		],
 	};
 }
+
+/**
+ * Whether a primary nav item is the current one. The Dashboard also owns the session pages (`/sessions/:id` is
+ * where a dashboard card leads, and its back link says "Back to dashboard"); every other item is current on its
+ * own path and below it. There is no Sessions item: `/sessions` was the dashboard under a second name.
+ */
+export function navItemCurrent(to: string, pathname: string): boolean {
+	if (to === "/") return pathname === "/" || pathname.startsWith("/sessions/");
+	return pathname === to || pathname.startsWith(`${to}/`);
+}
+
+/** Where the old `/sessions` address goes: the dashboard, keeping any query or fragment. */
+export function sessionsRedirectTarget(location: { search: string; hash: string }) {
+	return { pathname: "/", search: location.search, hash: location.hash };
+}

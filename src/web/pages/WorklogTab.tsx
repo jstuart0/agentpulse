@@ -34,7 +34,7 @@ function zoneChoices(): string[] {
 }
 
 /** The daily work log. Every string from the server, the log text included, is shown as React text, never markup. */
-export function WorklogTab() {
+export function WorklogTab({ aiActive }: { aiActive: boolean }) {
 	const [settings, setSettings] = useState<WorklogSettings | null>(null);
 	const [enabled, setEnabled] = useState(false);
 	const [zone, setZone] = useState("UTC");
@@ -285,6 +285,7 @@ export function WorklogTab() {
 					team={team}
 					settings={settings}
 					focusRequest={focusRequest}
+					aiActive={aiActive}
 					announce={announce}
 					onDaysChanged={reloadDays}
 				/>

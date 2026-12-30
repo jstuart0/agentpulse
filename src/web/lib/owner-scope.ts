@@ -17,6 +17,11 @@ export interface DashboardScope {
 	excludeScratch: boolean;
 	/** Which machine's sessions (see host-scope.ts); absent or empty is every machine. */
 	host?: string;
+	/**
+	 * One project's sessions (the dashboard's `?project=` filter). Only the session lists ask for it
+	 * (they pass it as a filter): it is not in scopeQuery(), because the stats call has no project filter.
+	 */
+	projectId?: string;
 }
 
 export interface ScopeQuery {

@@ -24,6 +24,10 @@ export { sessionsPg as sessions } from "./core/sessions.js";
 export { eventsPg as events } from "./core/events.js";
 export { managedDeliveryReceiptsPg as managedDeliveryReceipts } from "./core/managed-delivery-receipts.js";
 export {
+	uiLayoutCountersPg as uiLayoutCounters,
+	uiLayoutReportsPg as uiLayoutReports,
+} from "./core/ui-layout-reports.js";
+export {
 	codexApprovalsPg as codexApprovals,
 	codexApprovalAuditPg as codexApprovalAudit,
 } from "./core/codex-approvals.js";

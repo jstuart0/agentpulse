@@ -133,6 +133,14 @@ function listChange(
 	return { sessions, liveChanges: state.liveChanges + 1 };
 }
 
+const liveRowListeners = new Set<(session: Session) => void>();
+
+/** Every row a live update (or a poll) applied, for a reader that keeps a list of its own (the session list beside session pages). */
+export function onLiveSessionRow(listener: (session: Session) => void): () => void {
+	liveRowListeners.add(listener);
+	return () => liveRowListeners.delete(listener);
+}
+
 export const useSessionStore = create<SessionStore>((set) => ({
 	sessions: [],
 	stats: null,
@@ -171,10 +179,12 @@ export const useSessionStore = create<SessionStore>((set) => ({
 
 	// A-M6: unified upsert used by WS handler (session_created / session_updated)
 	// and by the polling path when it needs to merge a single updated session.
-	applySessionUpdate: (session) =>
+	applySessionUpdate: (session) => {
+		for (const listener of liveRowListeners) listener(session);
 		set((state) =>
 			listChange(state, applySessionUpdateToList(state.sessions, session, currentListScope())),
-		),
+		);
+	},
 
 	removeSessions: (sessionIds) =>
 		set((state) => {

@@ -85,6 +85,11 @@ export const EXPECTED_SUITES: readonly string[] = [
 	"src/server/services/ai/analysis/worklog-edits.race.test.ts",
 	"src/server/services/ai/analysis/worklog-draft-render.test.ts",
 	"src/server/services/ai/analysis/worklog-edits.guard.test.ts",
+	// AGEN-188: layout reports (migration, the capped write path and its lock, the route and the opt-out).
+	"src/server/db/ui-layout-migration.test.ts",
+	"src/server/services/ui-layout-reports.test.ts",
+	"src/server/services/ui-layout-reports.guard.test.ts",
+	"src/server/routes/ui-layout.test.ts",
 	// Upgrade path: a database through 0025 with rows gets the reports and work-log migrations and keeps them.
 	"src/server/db/analysis-upgrade.test.ts",
 	// AGEN-163: the transcript cursor table, its migration and the worker's passes over it.

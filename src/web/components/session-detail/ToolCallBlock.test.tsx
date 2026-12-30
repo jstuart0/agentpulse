@@ -58,3 +58,29 @@ describe("ToolCallBlock diffs", () => {
 		expect(html).not.toContain("No changes");
 	});
 });
+
+describe("ToolCallBlock failed calls (Phase 2 review finding 5)", () => {
+	const html = (eventType: string) =>
+		renderToStaticMarkup(
+			<ToolCallBlock
+				event={
+					{
+						eventType,
+						toolName: "Bash",
+						toolInput: { command: "bun test" },
+					} as unknown as SessionEvent
+				}
+			/>,
+		);
+	test("a failed Bash call has the red mark and says failed in words", () => {
+		const failed = html("PostToolUseFailure");
+		expect(failed).toContain("text-red-600");
+		expect(failed).toContain(">failed<");
+		expect(failed).not.toContain("⏺");
+	});
+	test("a call that worked keeps the ordinary bullet and no failed word", () => {
+		const ok = html("PostToolUse");
+		expect(ok).toContain("⏺");
+		expect(ok).not.toContain(">failed<");
+	});
+});

@@ -11,6 +11,7 @@ import { SESSION_RESUMED_EVENT_TYPE } from "../../../shared/session-resume.js";
 import { INTERRUPTED_STATUS, TURN_STOPPED_BY_PERSON } from "../../../shared/stop-turn.js";
 import type { EventCategory, EventSource, SessionEvent } from "../../../shared/types.js";
 import { timeAttribute } from "../../lib/event-time.js";
+import { TOOL_FAILED_EVENT, TURN_FAILED_EVENT } from "../../lib/failure-signal.js";
 import { cn, formatTimeAgo } from "../../lib/utils.js";
 import { MarkdownContent } from "../MarkdownContent.js";
 import { HostSentence } from "./HostSentence.js";
@@ -247,7 +248,7 @@ export function TimelineCard({
 export const APPROVAL_RESOLVED_EVENT = "ManagedApprovalResolved";
 
 /** A prompt turn that ended in failure: shown in every mode, so Conversation can say a turn went wrong. */
-const FAILED_TURN_EVENT = "HeadlessPromptFailed";
+const FAILED_TURN_EVENT = TURN_FAILED_EVENT;
 
 /**
  * Rows whose text comes from a host or a model and so is shown as plain text, never parsed as Markdown:
@@ -409,9 +410,11 @@ export function getVisibleEvents<
 	if (!showSystem) categories.delete("system_event");
 
 	return allEvents.filter((event) => {
-		if (showSystem && event.eventType === FAILED_TURN_EVENT && event.category === "system_event") {
+		// A failure is shown in every mode and whatever the filters say (M7): a session that failed must say so.
+		if (event.eventType === FAILED_TURN_EVENT && event.category === "system_event") {
 			return Boolean(event.content);
 		}
+		if (event.eventType === TOOL_FAILED_EVENT) return Boolean(event.content);
 		if (
 			mode !== "prompts" &&
 			isTurnSummaryRow({ eventType: event.eventType ?? "", content: event.content })

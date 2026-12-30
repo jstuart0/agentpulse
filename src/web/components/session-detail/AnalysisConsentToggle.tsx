@@ -187,7 +187,6 @@ export function AnalysisConsentToggle({
 				{removed && !consented ? (
 					<button
 						type="button"
-						role="menuitem"
 						aria-disabled="true"
 						ref={removedRef as React.RefObject<HTMLButtonElement>}
 						className="block w-full px-3 py-1.5 min-h-[44px] text-left text-xs text-muted-foreground"
@@ -198,8 +197,7 @@ export function AnalysisConsentToggle({
 					<>
 						<button
 							type="button"
-							role="menuitemcheckbox"
-							aria-checked={consented === true}
+							aria-pressed={consented === true}
 							aria-disabled={disabled}
 							onClick={() => void press()}
 							className="block w-full px-3 py-1.5 min-h-[44px] text-left text-xs hover:bg-muted aria-disabled:opacity-60"
@@ -222,7 +220,6 @@ export function AnalysisConsentToggle({
 						</button>
 						<button
 							type="button"
-							role="menuitem"
 							aria-expanded={helpOpen}
 							onClick={() => setHelpOpen((v) => !v)}
 							className="block w-full px-3 py-1.5 min-h-[44px] text-left text-xs hover:bg-muted"
@@ -237,7 +234,6 @@ export function AnalysisConsentToggle({
 						{failedChange !== null && (
 							<button
 								type="button"
-								role="menuitem"
 								onClick={() => void change(failedChange)}
 								className="block w-full px-3 py-1.5 min-h-[44px] text-left text-xs text-red-800 dark:text-red-300 hover:bg-muted"
 							>

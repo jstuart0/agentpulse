@@ -99,6 +99,8 @@ import { summaryLeaseSeconds } from "./ai/session-summary/service-limits.js";
 import { deleteClosedApprovals } from "./codex-approvals.js";
 import { pruneForkToolCalls } from "./fork-tool-detail.js";
 import { deleteRevokedDevices } from "./mobile-devices-service.js";
+import { enforceUiLayoutOptOut } from "./telemetry.js";
+import { pruneUiLayoutReports } from "./ui-layout-reports.js";
 import { toDbTimestamp } from "./util/db-time.js";
 
 export const EVENTS_RETENTION_DAYS_KEY = "eventsRetentionDays";
@@ -156,6 +158,8 @@ export interface RetentionRunResult {
 	analysisRunsDeleted: number;
 	analysisReportsPurged: number;
 	analysisQuotaRowsDeleted: number;
+	/** Layout reports (UI usability campaign) older than 30 days deleted by this pass. Pruned whether or not event retention is on. */
+	uiLayoutReportsDeleted: number;
 	batches: number;
 	retentionDays: number;
 	/** true when the setting was unset/0/invalid — the pass did nothing. */
@@ -535,6 +539,7 @@ export async function runRetentionPass(now: Date = new Date()): Promise<Retentio
 			analysisRunsDeleted: 0,
 			analysisReportsPurged: 0,
 			analysisQuotaRowsDeleted: 0,
+			uiLayoutReportsDeleted: 0,
 			batches: 0,
 			retentionDays: 0,
 			disabled: false,
@@ -584,6 +589,15 @@ export async function runRetentionPass(now: Date = new Date()): Promise<Retentio
 			console.error("[retention] work log settings prune failed:", err);
 			return 0;
 		});
+		// Layout reports (UI usability campaign): 30 days, whether or not event retention is on. While opted out
+		// both tables are emptied instead and the saved ping payload loses its `ui_layouts` field.
+		const uiLayoutReportsDeleted = await pruneUiLayoutReports(now).catch((err) => {
+			console.error("[retention] layout report prune failed:", err);
+			return 0;
+		});
+		await enforceUiLayoutOptOut().catch((err) => {
+			console.error("[retention] layout report opt-out cleanup failed:", err);
+		});
 		if (days <= 0) {
 			lastRun = {
 				startedAt: now.toISOString(),
@@ -598,6 +612,7 @@ export async function runRetentionPass(now: Date = new Date()): Promise<Retentio
 				analysisRunsDeleted,
 				analysisReportsPurged,
 				analysisQuotaRowsDeleted,
+				uiLayoutReportsDeleted,
 				batches: 0,
 				retentionDays: 0,
 				disabled: true,
@@ -661,6 +676,7 @@ export async function runRetentionPass(now: Date = new Date()): Promise<Retentio
 			analysisRunsDeleted,
 			analysisReportsPurged,
 			analysisQuotaRowsDeleted,
+			uiLayoutReportsDeleted,
 			batches,
 			retentionDays: days,
 			disabled: false,

@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { Session, SessionEvent } from "../../../shared/types.js";
 import { useCopyFeedback } from "../../hooks/useCopyFeedback.js";
+import { useDismiss, useFocusFirstOnOpen } from "../../hooks/useDismiss.js";
 import { AnalysisConsentSwitch } from "./AnalysisConsentSwitch.js";
 import { buildExportMarkdown } from "./export-markdown.js";
 import { launchLinkLabel } from "./session-takeover-view.js";
@@ -26,6 +27,8 @@ interface SessionOverflowMenuProps {
 	onJumpTop: () => void;
 	onJumpBottom: () => void;
 	onStop: () => void;
+	/** Current layout: the trigger is a full touch target (44px below md, 32px above). */
+	touchTarget?: boolean;
 }
 
 /**
@@ -46,35 +49,29 @@ export function SessionOverflowMenu({
 	onJumpTop,
 	onJumpBottom,
 	onStop,
+	touchTarget = false,
 }: SessionOverflowMenuProps) {
 	const [open, setOpen] = useState(false);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const navigate = useNavigate();
 	const { copy } = useCopyFeedback();
 
-	useEffect(() => {
-		if (!open) return;
-		function handlePointer(e: MouseEvent) {
-			// A confirmation opened from a menu item lives in a portal: pressing in it isn't an outside press.
-			if ((e.target as Element).closest?.('[role="dialog"],[role="alertdialog"]')) return;
-			if (!containerRef.current?.contains(e.target as Node)) {
-				setOpen(false);
-			}
-		}
-		function handleKey(e: KeyboardEvent) {
-			if (e.key === "Escape") setOpen(false);
-		}
-		document.addEventListener("mousedown", handlePointer);
-		document.addEventListener("keydown", handleKey);
-		return () => {
-			document.removeEventListener("mousedown", handlePointer);
-			document.removeEventListener("keydown", handleKey);
-		};
-	}, [open]);
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const panelRef = useRef<HTMLFieldSetElement>(null);
+	const panelId = useId();
+	const closeMenu = useCallback(() => setOpen(false), []);
+	useDismiss(open, containerRef, closeMenu, triggerRef);
+	useFocusFirstOnOpen(open, panelRef);
+
+	/** Closes the menu and puts focus back on its button, so choosing an item never drops focus onto the page body. */
+	function finish() {
+		setOpen(false);
+		triggerRef.current?.focus();
+	}
 
 	async function handleExport() {
 		await copy(buildExportMarkdown(displayName, session, allEvents), "Session copied as Markdown");
-		setOpen(false);
+		finish();
 	}
 
 	return (
@@ -82,11 +79,16 @@ export function SessionOverflowMenu({
 			<button
 				type="button"
 				id="session-more-actions"
+				ref={triggerRef}
 				onClick={() => setOpen((v) => !v)}
 				aria-label="More actions"
-				aria-haspopup="menu"
 				aria-expanded={open}
-				className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+				aria-controls={open ? panelId : undefined}
+				className={
+					touchTarget
+						? "flex min-h-11 min-w-11 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:min-h-8 md:min-w-8"
+						: "rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+				}
 			>
 				<svg
 					className="w-4 h-4"
@@ -104,22 +106,24 @@ export function SessionOverflowMenu({
 				</svg>
 			</button>
 			{open && (
-				<div
-					role="menu"
-					className="absolute right-0 top-full mt-1 z-30 min-w-[10rem] rounded-md border border-border bg-card shadow-lg py-1 text-xs"
+				<fieldset
+					id={panelId}
+					ref={panelRef}
+					className="absolute right-0 top-full m-0 mt-1 z-30 min-w-[10rem] rounded-md border border-border bg-card px-0 shadow-lg py-1 text-xs"
 				>
+					<legend className="sr-only">More actions</legend>
 					<MenuItem
 						label="Jump to top"
 						onClick={() => {
 							onJumpTop();
-							setOpen(false);
+							finish();
 						}}
 					/>
 					<MenuItem
 						label="Jump to bottom"
 						onClick={() => {
 							onJumpBottom();
-							setOpen(false);
+							finish();
 						}}
 					/>
 					<MenuItem label="Copy as Markdown" onClick={handleExport} />
@@ -140,7 +144,7 @@ export function SessionOverflowMenu({
 							disabled={stoppingTurn}
 							onClick={() => {
 								onStopTurn();
-								setOpen(false);
+								finish();
 							}}
 						/>
 					)}
@@ -153,11 +157,11 @@ export function SessionOverflowMenu({
 							disabled={stopDisabledReason !== null || stopping}
 							onClick={() => {
 								onStop();
-								setOpen(false);
+								finish();
 							}}
 						/>
 					)}
-				</div>
+				</fieldset>
 			)}
 		</div>
 	);
@@ -185,7 +189,6 @@ export function MenuItem({
 		<>
 			<button
 				type="button"
-				role="menuitem"
 				onClick={onClick}
 				disabled={disabled}
 				aria-describedby={disabledReason ? reasonId : undefined}

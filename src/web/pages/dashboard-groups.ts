@@ -381,3 +381,55 @@ export function groupHeader<T extends GroupableSession & OperationalStatusInput>
 		showAllHost: null,
 	};
 }
+
+// ── The Current layout's grouped cards ──────────────────────────────────────
+
+/** What a card leaves out because the header above it already says it; null when it says everything. */
+export type CardDrop = "project" | "agent" | "machine" | null;
+
+/** Grouping by user already shows the owner on the header, and the card's owner chip is off then, so there is nothing to drop. */
+export function cardDropFor(groupBy: GroupBy): CardDrop {
+	return groupBy === "user" ? null : groupBy;
+}
+
+/**
+ * A group of exactly one card whose header has nothing to act on ("Show all of ...") is drawn as a compact row
+ * among the others, not as a header over a card that takes a row of its own.
+ */
+export function isRowGroup(
+	cardCount: number,
+	header: Pick<GroupHeader, "showAll" | "showAllHost">,
+): boolean {
+	return cardCount === 1 && header.showAll === null && header.showAllHost === null;
+}
+
+/**
+ * The one label over a run of row groups: the sessions in it each belong to a group of one, so on a phone they would
+ * otherwise read as more cards of the group above.
+ */
+export function rowRunLabel(groupBy: GroupBy): string {
+	return groupBy === "user"
+		? "Other people"
+		: groupBy === "agent"
+			? "Other agents"
+			: groupBy === "machine"
+				? "Other machines"
+				: "Other projects";
+}
+
+export type GridSegment<G> =
+	| { kind: "group"; group: G }
+	/** Consecutive row groups, in the order the groups came in. */
+	| { kind: "rows"; groups: G[] };
+
+/** Splits ordered groups into headed groups and runs of row groups. Never reorders. */
+export function segmentGroups<G>(entries: readonly { group: G; row: boolean }[]): GridSegment<G>[] {
+	const out: GridSegment<G>[] = [];
+	for (const { group, row } of entries) {
+		const last = out[out.length - 1];
+		if (!row) out.push({ kind: "group", group });
+		else if (last?.kind === "rows") last.groups.push(group);
+		else out.push({ kind: "rows", groups: [group] });
+	}
+	return out;
+}
