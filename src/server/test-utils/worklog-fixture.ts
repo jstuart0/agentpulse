@@ -8,7 +8,9 @@ import {
 	aiAnalysisRunSessions,
 	aiAnalysisRuns,
 	analysisConsents,
+	analysisWorklogEdits,
 	analysisWorklogSettings,
+	analysisWorklogStanding,
 	analysisWorklogZones,
 	sessions,
 } from "../db/schema/index.js";
@@ -184,6 +186,44 @@ export async function insertRun(opts: InsertRun): Promise<string> {
 			);
 	}
 	return id;
+}
+
+/** A saved edit of a run, inserted directly. */
+export async function insertEdit(opts: {
+	runId: string;
+	version?: number;
+	body?: string;
+}): Promise<string> {
+	const id = crypto.randomUUID();
+	await getDb()
+		.insert(analysisWorklogEdits)
+		.values({
+			id,
+			runId: opts.runId,
+			version: opts.version ?? 1,
+			body: opts.body ?? "Edited text.",
+			createdAt: new Date().toISOString(),
+		});
+	return id;
+}
+
+/** The chosen version of a date; `editId` null means the generated log. */
+export async function setStanding(opts: {
+	subject: string;
+	date: string;
+	runId: string;
+	editId: string | null;
+}): Promise<string> {
+	const token = crypto.randomUUID();
+	await getDb().insert(analysisWorklogStanding).values({
+		subject: opts.subject,
+		worklogDate: opts.date,
+		runId: opts.runId,
+		editId: opts.editId,
+		token,
+		updatedAt: new Date().toISOString(),
+	});
+	return token;
 }
 
 export async function removeConsent(sessionId: string): Promise<void> {

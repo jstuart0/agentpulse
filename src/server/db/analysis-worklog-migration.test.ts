@@ -13,8 +13,15 @@ import { describePostgresOnly } from "../test-utils/backend.js";
 
 const { getDb, initializeDatabase } = await import("./client.js");
 const { executeRows } = await import("./sql-helpers.js");
-const { ANALYSIS_DDL_SQLITE, ANALYSIS_WORKLOG_DDL_SQLITE } = await import("./analysis-ddl.js");
+const { ANALYSIS_DDL_SQLITE, ANALYSIS_WORKLOG_DDL_SQLITE, ANALYSIS_WORKLOG_EDITS_DDL_SQLITE } =
+	await import("./analysis-ddl.js");
 
+/** The legacy init's statements for every analysis migration, in order. */
+const LEGACY_STATEMENTS = [
+	...ANALYSIS_DDL_SQLITE,
+	...ANALYSIS_WORKLOG_DDL_SQLITE,
+	...ANALYSIS_WORKLOG_EDITS_DDL_SQLITE,
+];
 const ROOT = resolve(import.meta.dir, "../../../drizzle");
 const TMP = mkdtempSync(join(tmpdir(), "ap-worklog-"));
 afterAll(() => rmSync(TMP, { recursive: true, force: true }));
@@ -79,7 +86,7 @@ describe("SQLite: Drizzle migrate and the legacy init build the same columns and
 		migrate(drizzle(born), { migrationsFolder: join(ROOT, "sqlite") });
 		const legacy = new Database(join(TMP, "legacy.db"));
 		legacy.exec("CREATE TABLE sessions (session_id TEXT PRIMARY KEY, owner_user_id TEXT);");
-		for (const statement of [...ANALYSIS_DDL_SQLITE, ...ANALYSIS_WORKLOG_DDL_SQLITE]) {
+		for (const statement of LEGACY_STATEMENTS) {
 			legacy.exec(statement);
 		}
 		const cols = (db: Database, t: string) =>
@@ -107,10 +114,10 @@ describe("SQLite: Drizzle migrate and the legacy init build the same columns and
 	test("the init is safe to run again", () => {
 		const db = new Database(join(TMP, "again.db"));
 		db.exec("CREATE TABLE sessions (session_id TEXT PRIMARY KEY, owner_user_id TEXT);");
-		for (const statement of [...ANALYSIS_DDL_SQLITE, ...ANALYSIS_WORKLOG_DDL_SQLITE]) {
+		for (const statement of LEGACY_STATEMENTS) {
 			db.exec(statement);
 		}
-		for (const statement of [...ANALYSIS_DDL_SQLITE, ...ANALYSIS_WORKLOG_DDL_SQLITE]) {
+		for (const statement of LEGACY_STATEMENTS) {
 			try {
 				db.exec(statement);
 			} catch (error) {

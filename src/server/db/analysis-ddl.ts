@@ -126,3 +126,29 @@ export const ANALYSIS_WORKLOG_DDL_SQLITE: readonly string[] = [
 		PRIMARY KEY (subject, effective_from)
 	)`,
 ];
+
+/**
+ * Migration "analysis_worklog_edits": saved edits of a work log, the chosen version per date, and the per-run
+ * edit-version counter. Runs after ANALYSIS_WORKLOG_DDL_SQLITE; the ALTER replays as "duplicate column name".
+ */
+export const ANALYSIS_WORKLOG_EDITS_DDL_SQLITE: readonly string[] = [
+	`CREATE TABLE IF NOT EXISTS analysis_worklog_edits (
+		id TEXT PRIMARY KEY NOT NULL,
+		run_id TEXT NOT NULL REFERENCES ai_analysis_runs(id) ON DELETE CASCADE,
+		version INTEGER NOT NULL,
+		body TEXT NOT NULL,
+		created_at TEXT NOT NULL
+	)`,
+	"CREATE UNIQUE INDEX IF NOT EXISTS uq_analysis_worklog_edits_run_version ON analysis_worklog_edits(run_id, version)",
+	`CREATE TABLE IF NOT EXISTS analysis_worklog_standing (
+		subject TEXT NOT NULL,
+		worklog_date TEXT NOT NULL,
+		run_id TEXT NOT NULL REFERENCES ai_analysis_runs(id) ON DELETE CASCADE,
+		edit_id TEXT,
+		token TEXT NOT NULL,
+		updated_at TEXT NOT NULL,
+		PRIMARY KEY (subject, worklog_date)
+	)`,
+	"CREATE INDEX IF NOT EXISTS idx_analysis_worklog_standing_run ON analysis_worklog_standing(run_id)",
+	"ALTER TABLE ai_analysis_runs ADD COLUMN last_edit_version INTEGER NOT NULL DEFAULT 0",
+];

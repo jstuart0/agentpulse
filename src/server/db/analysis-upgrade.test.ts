@@ -2,7 +2,7 @@
  * Upgrade path of the analysis migrations (AGEN-165, AGEN-166): a database migrated through `0025_session_usage` and
  * holding rows gets `0026_analysis_reports` and `0027_analysis_worklog` applied, and every row survives. The work-log
  * step is taken separately, over a run row written under the reports step, so the column defaults are proved on
- * existing data. SQLite always; Postgres on a throwaway database of its own (the shared test database is left alone).
+ * existing data. The edit tables are a third step, over a work-log run written under 0027. SQLite always; Postgres on a throwaway database of its own (the shared test database is left alone).
  */
 import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
@@ -19,6 +19,8 @@ afterAll(() => rmSync(TMP, { recursive: true, force: true }));
 const BASE_TAG = "0025_session_usage";
 const REPORTS_TAG = "0026_analysis_reports";
 const WORKLOG_TAG = "0027_analysis_worklog";
+const LOG_RUN =
+	"INSERT INTO ai_analysis_runs (id, status, subject, cap_date, time_from, time_to, created_at, updated_at, kind, worklog_date) VALUES ('log-1', 'succeeded', 'user:u1', '2026-12-23', '2026-12-22', '2026-12-23', '2026-12-23 12:00:00', '2026-12-23 12:00:00', 'worklog', '2026-12-22')";
 
 type Entry = { idx: number; tag: string };
 type Journal = { entries: Entry[] } & Record<string, unknown>;
@@ -89,6 +91,10 @@ describe("SQLite upgrade: 0025 to 0026 to 0027 keeps the data", () => {
 			"INSERT INTO ai_analysis_run_sessions (run_id, session_id, ordinal, included) VALUES ('run-1', 'up-2', 0, 1)",
 		);
 
+		migrate(drizzle(db), { migrationsFolder: folderThrough("sqlite", WORKLOG_TAG, "mig-27") });
+		expect(tableNow("analysis_worklog_edits")).toBeNull();
+		db.exec(LOG_RUN);
+
 		migrate(drizzle(db), { migrationsFolder: join(ROOT, "sqlite") });
 		expect(db.prepare("SELECT * FROM sessions ORDER BY session_id").all()).toEqual([
 			{ ...(before.sessions[0] as object), owner_user_id: "u2" },
@@ -106,6 +112,11 @@ describe("SQLite upgrade: 0025 to 0026 to 0027 keeps the data", () => {
 		expect(run.no_sessions).toBe(0);
 		expect(run.schedule_key).toBeNull();
 		expect(run.worklog_date).toBeNull();
+		expect(
+			db.prepare("SELECT kind, last_edit_version FROM ai_analysis_runs WHERE id = 'log-1'").get(),
+		).toEqual({ kind: "worklog", last_edit_version: 0 });
+		expect(tableNow("analysis_worklog_edits")).not.toBeNull();
+		expect(tableNow("analysis_worklog_standing")).not.toBeNull();
 		expect(db.prepare("SELECT count(*) AS n FROM ai_analysis_run_sessions").get()).toEqual({
 			n: 1,
 		});
@@ -175,6 +186,10 @@ describePostgresOnly("Postgres upgrade: 0025 to 0026 to 0027 keeps the data", ()
 				"INSERT INTO ai_analysis_runs (id, status, subject, cap_date, time_from, time_to, created_at, updated_at) VALUES ('run-1', 'succeeded', 'user:u1', '2026-12-23', '2026-12-22', '2026-12-23', '2026-12-23 11:00:00', '2026-12-23 11:00:00')",
 			);
 
+			await migrate(db, { migrationsFolder: folderThrough("postgres", WORKLOG_TAG, "pg-27") });
+			expect(await exists("analysis_worklog_edits")).toBe(false);
+			await client.unsafe(LOG_RUN);
+
 			await migrate(db, { migrationsFolder: join(ROOT, "postgres") });
 			const after = await snapshot();
 			expect(after.events).toEqual(before.events);
@@ -188,6 +203,15 @@ describePostgresOnly("Postgres upgrade: 0025 to 0026 to 0027 keeps the data", ()
 			expect(run?.schedule_key).toBeNull();
 			expect(await exists("analysis_worklog_settings")).toBe(true);
 			expect(await exists("analysis_worklog_zones")).toBe(true);
+			const log = (
+				await client.unsafe(
+					"SELECT kind, last_edit_version FROM ai_analysis_runs WHERE id = 'log-1'",
+				)
+			)[0];
+			expect(log?.kind).toBe("worklog");
+			expect(Number(log?.last_edit_version)).toBe(0);
+			expect(await exists("analysis_worklog_edits")).toBe(true);
+			expect(await exists("analysis_worklog_standing")).toBe(true);
 		} finally {
 			await client.end({ timeout: 5 });
 			await admin.unsafe(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);

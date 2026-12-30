@@ -84,6 +84,8 @@ export {
 	aiAnalysisRunSessionsPg as aiAnalysisRunSessions,
 } from "./ai/ai-analysis.js";
 export {
+	analysisWorklogEditsPg as analysisWorklogEdits,
 	analysisWorklogSettingsPg as analysisWorklogSettings,
+	analysisWorklogStandingPg as analysisWorklogStanding,
 	analysisWorklogZonesPg as analysisWorklogZones,
 } from "./ai/ai-analysis-worklog.js";

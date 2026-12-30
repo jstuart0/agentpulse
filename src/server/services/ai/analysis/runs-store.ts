@@ -31,6 +31,7 @@ import {
 	aiAnalysisQuota,
 	aiAnalysisRunSessions,
 	aiAnalysisRuns,
+	analysisWorklogEdits,
 	analysisWorklogZones,
 	sessions,
 } from "../../../db/schema/index.js";
@@ -836,7 +837,10 @@ async function settleWithdrawnBatch(
 	}
 }
 
-/** Removes a finished run's content: report, provenance and coverage go, the scope shrinks to ids. */
+/**
+ * Removes a finished run's content: report, provenance, coverage and any saved work-log edits go, the scope
+ * shrinks to ids.
+ */
 export async function purgeRunInTx(
 	// biome-ignore lint/suspicious/noExplicitAny: dialect-portable transaction handle
 	tx: any,
@@ -879,7 +883,10 @@ export async function purgeRunInTx(
 			),
 		)
 		.returning({ id: aiAnalysisRuns.id });
-	return purged.length > 0;
+	if (purged.length === 0) return false;
+	// After the update, which holds the run's row lock: a save that got there first has committed by now.
+	await tx.delete(analysisWorklogEdits).where(eq(analysisWorklogEdits.runId, runId));
+	return true;
 }
 
 registerConsentWithdrawalHook(onConsentWithdrawn);

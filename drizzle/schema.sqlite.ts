@@ -72,6 +72,8 @@ export {
 	aiAnalysisRunSessionsSqlite as aiAnalysisRunSessions,
 } from "../src/server/db/schema/ai/ai-analysis";
 export {
+	analysisWorklogEditsSqlite as analysisWorklogEdits,
 	analysisWorklogSettingsSqlite as analysisWorklogSettings,
+	analysisWorklogStandingSqlite as analysisWorklogStanding,
 	analysisWorklogZonesSqlite as analysisWorklogZones,
 } from "../src/server/db/schema/ai/ai-analysis-worklog";

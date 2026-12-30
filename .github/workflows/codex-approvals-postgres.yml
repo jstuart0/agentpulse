@@ -236,6 +236,8 @@ jobs:
             src/server/services/ai/analysis/worklog-quota.concurrency.test.ts \
             src/server/routes/ai-worklog.test.ts \
             src/server/services/retention-worklog.test.ts \
+            src/server/db/worklog-edits-migration.test.ts \
+            src/server/services/retention-worklog-edits.test.ts \
             src/server/db/analysis-upgrade.test.ts
           bun scripts/check-junit-cases.ts analysis-junit.xml \
             "two concurrent manual generations at count 4 make one run" \

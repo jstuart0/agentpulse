@@ -75,6 +75,9 @@ export const EXPECTED_SUITES: readonly string[] = [
 	"src/server/services/ai/analysis/worklog-quota.concurrency.test.ts",
 	"src/server/routes/ai-worklog.test.ts",
 	"src/server/services/retention-worklog.test.ts",
+	// AGEN-166 editing: the edit tables and the removal of saved edits.
+	"src/server/db/worklog-edits-migration.test.ts",
+	"src/server/services/retention-worklog-edits.test.ts",
 	// Upgrade path: a database through 0025 with rows gets the reports and work-log migrations and keeps them.
 	"src/server/db/analysis-upgrade.test.ts",
 	// AGEN-163: the transcript cursor table, its migration and the worker's passes over it.

@@ -9,6 +9,7 @@ import { getDb } from "../../../db/client.js";
 import {
 	aiAnalysisQuota,
 	aiAnalysisRuns,
+	analysisWorklogEdits,
 	analysisWorklogSettings,
 	analysisWorklogZones,
 	users,
@@ -141,6 +142,7 @@ export async function pruneAnalysisQuota(now: Date = new Date()): Promise<number
  * The work log's small tables (AGEN-166): settings rows whose person was deleted go, zone rows of a subject with no
  * settings row go, and zone history older than the newest row at or before the retention cutoff goes (that newest row
  * still says which zone was in force on the cutoff date, so an old log's day window can be worked out).
+ * Saved edits of a purged run go too: a binary from before editing purges runs without knowing that table.
  */
 export async function pruneWorklogRows(now: Date, eventRetentionDays: number): Promise<number> {
 	const cutoffDate = new Date(
@@ -149,6 +151,12 @@ export async function pruneWorklogRows(now: Date, eventRetentionDays: number): P
 		.toISOString()
 		.slice(0, 10);
 	const db = getDb();
+	const purgedEdits = await db
+		.delete(analysisWorklogEdits)
+		.where(
+			sql`EXISTS (SELECT 1 FROM ${aiAnalysisRuns} WHERE ${aiAnalysisRuns.id} = ${analysisWorklogEdits.runId} AND ${aiAnalysisRuns.purgedAt} IS NOT NULL)`,
+		)
+		.returning({ id: analysisWorklogEdits.id });
 	const orphanSettings = await db
 		.delete(analysisWorklogSettings)
 		.where(
@@ -170,5 +178,5 @@ export async function pruneWorklogRows(now: Date, eventRetentionDays: number): P
 			sql`${analysisWorklogZones.effectiveFrom} < (SELECT MAX(z2.effective_from) FROM analysis_worklog_zones z2 WHERE z2.subject = ${analysisWorklogZones.subject} AND z2.effective_from <= ${cutoffDate})`,
 		)
 		.returning({ subject: analysisWorklogZones.subject });
-	return orphanSettings.length + orphanZones.length + oldZones.length;
+	return purgedEdits.length + orphanSettings.length + orphanZones.length + oldZones.length;
 }
