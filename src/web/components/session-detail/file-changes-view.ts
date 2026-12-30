@@ -233,6 +233,8 @@ function countsOf(files: readonly FileChangeSummary[]): Counts {
 		} else if (file.op === "delete") counts.deleted = true;
 		// A cell has no earlier content recorded, so there is nothing to count against.
 		else if (file.op === "notebook") continue;
+		// "+0 -0" reads as nothing changed. Opening the file says what did.
+		else if (file.added === 0 && file.removed === 0) continue;
 		else if (file.added === null || file.removed === null) counts.uncounted = true;
 		else {
 			counts.compared = true;

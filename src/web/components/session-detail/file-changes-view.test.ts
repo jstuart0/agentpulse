@@ -422,3 +422,14 @@ describe("what an OpenCode session may get wrong", () => {
 		expect(notes("claude_code")).toEqual([COPY.caveat]);
 	});
 });
+
+describe("an edit that changed no line", () => {
+	test("shows no zero counts, on its row or in the prompt's total", () => {
+		const section = buildSections(
+			fromPage(indexPage([prompt(1)], [edit(2, [summary("/a", { added: 0, removed: 0 })])])),
+		)[0];
+		expect(section?.files[0]?.counts).toBe("1 edit");
+		expect(section?.files[0]?.spoken).toBe("1 edit");
+		expect(section?.summary).toBe("1 file");
+	});
+});
