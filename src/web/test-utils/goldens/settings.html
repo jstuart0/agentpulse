@@ -1,0 +1,283 @@
+<div class="p-3 md:p-6 max-w-3xl">
+<h1 class="text-xl md:text-2xl font-bold text-foreground mb-2">Settings</h1>
+<p class="text-sm text-muted-foreground mb-6">Manage API keys, appearance, and dashboard configuration.</p>
+<section class="border border-border bg-card rounded-lg p-5 mb-6">
+<h2 class="text-sm font-semibold mb-3">Appearance</h2>
+<div class="flex items-center justify-between gap-4 mb-4">
+<div>
+<p class="text-sm text-foreground">Theme</p>
+<p class="text-xs text-muted-foreground">Toggle between dark and light mode</p>
+</div>
+<button type="button" role="switch" aria-checked="true" aria-label="Dark mode" class="relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-ring" style="background-color:hsl(var(--primary))">
+<span class="inline-block h-4 w-4 rounded-full bg-card border border-border transition-transform" style="transform:translateX(24px)">
+</span>
+</button>
+</div>
+<div class="flex items-center justify-between gap-4 border-t border-border pt-4">
+<div>
+<p class="text-sm text-foreground">Project color tint</p>
+<p class="text-xs text-muted-foreground">Tint session cards and tabs by working directory so multi-repo dashboards group visually at a glance.</p>
+</div>
+<button type="button" class="relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-ring" style="background-color:hsl(var(--primary))" aria-pressed="true">
+<span class="inline-block h-4 w-4 rounded-full bg-card border border-border transition-transform" style="transform:translateX(24px)">
+</span>
+</button>
+</div>
+</section>
+<section class="border border-border bg-card rounded-lg p-5 mb-6">
+<h2 class="text-sm font-semibold mb-1">Local Supervisor</h2>
+<p class="text-xs text-muted-foreground mb-4">Phase 2 orchestration uses a local supervisor for capability reporting and launch validation. No sessions are launched yet.</p>
+<div class="rounded-md border border-dashed border-border p-4 text-sm text-muted-foreground">No supervisor registered. Run <code class="font-mono">bun run supervisor</code> to register this machine. To install just the supervisor on another machine, create an enrollment token on the Hosts page and run:<code class="mt-1 block break-all font-mono text-foreground">curl --proto &#x27;=https&#x27; -fsSL https://agentpulse.example/install-local.sh | AGENTPULSE_SUPERVISOR_ENROLLMENT_TOKEN=&lt;token&gt; bash -s -- --supervisor-only --server-url https://agentpulse.example</code>
+</div>
+</section>
+<section class="border border-border bg-card rounded-lg p-5 mb-6">
+<h2 class="text-sm font-semibold mb-1">Recent Launch Validation</h2>
+<p class="text-xs text-muted-foreground mb-4">Validated launch requests are stored here before dispatch exists.</p>
+<div class="text-sm text-muted-foreground">No launch requests yet. Use the Templates page to validate one.</div>
+</section>
+<section class="border border-border bg-card rounded-lg p-5 mb-6">
+<h2 class="text-sm font-semibold mb-3">Session Configuration</h2>
+<fieldset disabled="" class="m-0 min-w-0 border-0 p-0">
+<div class="space-y-4">
+<div>
+<label for="setting-idle-timeout" class="text-sm text-foreground block mb-1">Idle Timeout (minutes)</label>
+<p class="text-xs text-muted-foreground mb-2">Sessions with no activity for this long are marked idle.</p>
+<input id="setting-idle-timeout" type="number" min="1" max="60" class="w-24 rounded-md border border-input bg-background px-3 py-1.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" value="5"/>
+</div>
+<div>
+<label for="setting-end-timeout" class="text-sm text-foreground block mb-1">End Timeout (minutes)</label>
+<p class="text-xs text-muted-foreground mb-2">Sessions with no activity for this long are marked completed.</p>
+<input id="setting-end-timeout" type="number" min="5" max="1440" class="w-24 rounded-md border border-input bg-background px-3 py-1.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" value="30"/>
+</div>
+<div>
+<label for="setting-event-retention" class="text-sm text-foreground block mb-1">Event Retention (days)</label>
+<p class="text-xs text-muted-foreground mb-2">Disabled by default (0). When set to a positive number of days, events older than that are periodically and permanently deleted.</p>
+<input id="setting-event-retention" type="number" min="0" max="365" class="w-24 rounded-md border border-input bg-background px-3 py-1.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" value="0"/>
+</div>
+</div>
+</fieldset>
+</section>
+<section id="settings-labs" aria-labelledby="_R_1c_" class="border border-border bg-card rounded-lg p-5 mb-6 relative">
+<div class="flex items-center gap-2 mb-1">
+<h2 id="_R_1c_" tabindex="-1" class="text-sm font-semibold focus:outline-none">Labs</h2>
+<span title="This feature is experimental and may change." class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30">
+<span aria-hidden="true" class="inline-block h-1.5 w-1.5 rounded-full bg-amber-400">
+</span>Labs</span>
+</div>
+<p class="text-xs text-muted-foreground mb-4">Experimental features. Toggles here hide the related nav items, tabs, and surfaces from the rest of the app. Defaults preserve what&#x27;s already shipped.</p>
+<div class="text-sm text-muted-foreground">No labs data.</div>
+</section>
+<section id="settings-ai" aria-labelledby="_R_1k_" class="border border-border bg-card rounded-lg p-5 mb-6 relative">
+<div class="flex items-center gap-2 mb-1">
+<h2 id="_R_1k_" tabindex="-1" class="text-sm font-semibold focus:outline-none">AI watcher</h2>
+<span title="This feature is experimental and may change." class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30">
+<span aria-hidden="true" class="inline-block h-1.5 w-1.5 rounded-full bg-amber-400">
+</span>Labs</span>
+</div>
+<p class="text-xs text-muted-foreground mb-4">Attach an LLM to any session. Watcher proposals require human approval.</p>
+<div class="text-sm text-muted-foreground">Loading AI settings…</div>
+</section>
+<section class="border border-border bg-card rounded-lg p-5 mb-6">
+<h2 class="text-sm font-semibold mb-1">Workspaces</h2>
+<p class="text-xs text-muted-foreground mb-4">Where AgentPulse creates fresh directories when you say &quot;new&quot; in Ask. Settings here apply to scratch workspaces only — your existing project paths are unaffected.</p>
+<div class="text-sm text-muted-foreground">Loading workspace settings…</div>
+</section>
+<section class="border border-border bg-card rounded-lg p-5 mb-6 relative">
+<div class="flex items-center gap-2 mb-1">
+<h2 class="text-sm font-semibold">Telegram HITL channel</h2>
+<span title="This feature is experimental and may change." class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30">
+<span aria-hidden="true" class="inline-block h-1.5 w-1.5 rounded-full bg-amber-400">
+</span>Labs</span>
+</div>
+<p class="text-xs text-muted-foreground mb-4">Forward watcher HITL requests to a Telegram chat with inline Approve / Decline buttons. Enrolled channels can be assigned per session on the session AI tab.</p>
+<div class="text-sm text-muted-foreground">Loading…</div>
+</section>
+<section class="border border-border bg-card rounded-lg p-5 mb-6 relative">
+<h2 class="text-sm font-semibold">Discord <span title="This feature is experimental and may change." class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30">
+<span aria-hidden="true" class="inline-block h-1.5 w-1.5 rounded-full bg-amber-400">
+</span>Labs</span>
+</h2>
+<fieldset class="mt-3 space-y-4 text-sm">
+<p>Use a webhook owned by your Discord application, so the messages can carry buttons. Enroll the channel first, then save this public HTTPS Interactions Endpoint URL in the Discord Developer Portal. The channel stays unverified, and no button works, until Discord has pinged that URL with your application&#x27;s key.</p>
+<div class="flex flex-wrap items-center gap-2">
+<code class="break-all text-xs">https://agentpulse.example/api/v1/channels/discord/interactions</code>
+<button type="button" class="rounded border border-border px-3 py-1 hover:bg-muted disabled:opacity-50">Copy URL</button>
+</div>
+<p class="text-xs text-muted-foreground">Minimal hides prompts and allows declines only. Full shows redacted prompts and report notes. Only the reviewers you list can use the buttons, and only from the server and channel the webhook posts to; a click from anyone else is refused. A reviewer acts with the channel owner’s permissions, so list only people you trust to release a prompt to an agent.</p>
+<form class="grid gap-3 sm:grid-cols-2">
+<label>Label (optional)<input class="block w-full rounded border border-border bg-background px-3 py-2 mt-1" maxLength="80" name="label"/>
+</label>
+<label>Webhook URL<input class="block w-full rounded border border-border bg-background px-3 py-2 mt-1" type="password" autoComplete="off" required="" name="webhookUrl"/>
+</label>
+<label>Application public key<input class="block w-full rounded border border-border bg-background px-3 py-2 mt-1" pattern="[a-fA-F0-9]{64}" required="" name="publicKey"/>
+</label>
+<label>Reviewer Discord user ids<input class="block w-full rounded border border-border bg-background px-3 py-2 mt-1" placeholder="123456789012345678, 234567890123456789" autoComplete="off" required="" name="reviewerIds"/>
+<span class="text-xs text-muted-foreground">1 to 10 numeric ids, separated by commas or spaces. Turn on Developer Mode in Discord, then right-click a user and choose Copy User ID.</span>
+</label>
+<label>Message detail<select class="block w-full rounded border border-border bg-background px-3 py-2 mt-1" name="detail">
+<option value="minimal">Minimal</option>
+<option value="full">Full</option>
+</select>
+</label>
+<button type="submit" class="rounded border border-border px-3 py-1 hover:bg-muted disabled:opacity-50 self-end py-2">Enroll Discord channel</button>
+</form>
+<output class="block">
+</output>
+</fieldset>
+</section>
+<section id="settings-team" aria-labelledby="settings-team-heading" class="mb-6 rounded-lg border border-border bg-card p-5">
+<h2 id="settings-team-heading" tabindex="-1" class="mb-3 text-sm font-semibold focus:outline-none">Team</h2>
+<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+<div>
+<p class="text-sm text-foreground">Team mode · <span class="font-medium">Off</span>
+</p>
+<p class="text-xs text-hint">For installs where several people sign in.</p>
+</div>
+<button type="button" class="min-h-[44px] rounded-md border border-border px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-0">Set up team mode</button>
+</div>
+</section>
+<section id="settings-api-keys" class="border border-border bg-card rounded-lg p-5 mb-6">
+<h2 id="api-keys-heading" tabindex="-1" class="text-sm font-semibold mb-1 focus:outline-none">API Keys</h2>
+<p class="text-xs text-muted-foreground mb-4">API keys authenticate hook events from Claude Code, Codex CLI, Copilot CLI, and OpenCode, and the relay that forwards them from other machines.</p>
+<fieldset disabled="" class="m-0 min-w-0 border-0 p-0">
+<div class="flex flex-col gap-2 mb-4">
+<div class="flex flex-col sm:flex-row gap-2">
+<input type="text" placeholder="Key name (e.g. macbook-hooks)" aria-label="Key name" class="flex-1 min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring" value=""/>
+<button type="button" disabled="" class="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors">Create Key</button>
+</div>
+<div class="flex items-center gap-4 text-xs text-muted-foreground">
+<span class="font-medium text-foreground">Scopes:</span>
+<label class="flex items-center gap-1.5 cursor-pointer">
+<input type="checkbox" class="rounded border-input" checked=""/>
+<span>Hook ingest</span>
+<span class="text-muted-foreground/60">(hook events)</span>
+</label>
+<label class="flex items-center gap-1.5 cursor-pointer">
+<input type="checkbox" class="rounded border-input"/>
+<span>Manage</span>
+<span class="text-muted-foreground/60">(supervisors, API keys)</span>
+</label>
+<label class="flex items-center gap-1.5 cursor-pointer">
+<input type="checkbox" class="rounded border-input"/>
+<span>Observe (read-only)</span>
+<span class="text-muted-foreground/60">(sessions, search, AI reads)</span>
+</label>
+<label class="flex items-center gap-1.5 cursor-pointer">
+<input type="checkbox" class="rounded border-input"/>
+<span>Respond (mobile)</span>
+<span class="text-muted-foreground/60">(read, mark as seen, live updates)</span>
+</label>
+</div>
+</div>
+</fieldset>
+<div class="space-y-2">
+<div class="h-12 bg-muted rounded animate-pulse">
+</div>
+<div class="h-12 bg-muted rounded animate-pulse">
+</div>
+</div>
+</section>
+<section id="settings-mobile" aria-labelledby="_R_34_" class="border border-border bg-card rounded-lg p-5 mb-6 relative">
+<div class="flex items-center gap-2 mb-1">
+<h2 id="_R_34_" tabindex="-1" class="text-sm font-semibold focus:outline-none">Mobile</h2>
+</div>
+<p class="text-xs text-muted-foreground mb-4">Pair a phone: scan a one-time code with the AgentPulse app.</p>
+<h3 class="text-xs font-semibold text-foreground mb-2">Pair a phone</h3>
+<div class="space-y-4">
+<div class="space-y-3">
+<fieldset class="space-y-2">
+<legend class="text-xs font-medium text-foreground mb-1">What the phone may do</legend>
+<label class="flex min-h-[44px] items-start gap-2 text-xs cursor-pointer md:min-h-0">
+<input type="radio" class="mt-0.5" name="pairing-access" checked="" value="respond"/>
+<span>
+<span class="font-medium text-foreground">Respond only</span>
+<span class="block text-muted-foreground">See sessions, mark them as seen and get live updates. Can&#x27;t launch, stop or change anything.</span>
+</span>
+</label>
+<label class="flex min-h-[44px] items-start gap-2 text-xs cursor-pointer md:min-h-0">
+<input type="radio" class="mt-0.5" name="pairing-access" value="full"/>
+<span>
+<span class="font-medium text-foreground">Full access</span>
+<span class="block text-muted-foreground">Everything you can do here: launch, stop, prompt, manage keys and settings.</span>
+</span>
+</label>
+</fieldset>
+<label class="block text-xs">
+<span class="font-medium text-foreground">Name for this phone (optional)</span>
+<input type="text" maxLength="64" placeholder="Kitchen iPhone" class="mt-1 w-full max-w-xs rounded-md border border-input bg-background px-3 py-2 text-sm" value=""/>
+</label>
+<button type="button" class="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors">Show pairing code</button>
+</div>
+<div>
+<h3 class="text-xs font-semibold text-foreground mt-2 mb-2">Paired phones</h3>
+<p class="text-xs text-muted-foreground">Loading phones…</p>
+</div>
+</div>
+</section>
+<section id="settings-account" aria-labelledby="settings-account-heading" class="border border-border bg-card rounded-lg p-5 mb-6">
+<h2 id="settings-account-heading" tabindex="-1" class="text-sm font-semibold mb-1 focus:outline-none">Account</h2>
+<p class="text-xs text-hint mb-4">Change the password you sign in with. You&#x27;ll stay signed in on this browser.</p>
+<form noValidate="" class="space-y-4" aria-label="Change password">
+<div class="space-y-1">
+<label for="_R_fc_" class="block text-sm text-foreground">Current password</label>
+<input id="_R_fc_" type="password" autoComplete="current-password" class="min-h-[44px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm md:min-h-0 text-foreground focus:outline-none focus:ring-2 focus:ring-ring aria-[invalid=true]:border-red-500" value=""/>
+</div>
+<div class="space-y-1">
+<label for="_R_fcH1_" class="block text-sm text-foreground">New password</label>
+<input id="_R_fcH1_" type="password" autoComplete="new-password" aria-describedby="_R_fcH3_" class="min-h-[44px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm md:min-h-0 text-foreground focus:outline-none focus:ring-2 focus:ring-ring aria-[invalid=true]:border-red-500" value=""/>
+<output class="sr-only">0 of 4 rules met. Still needed: at least 12 characters, an uppercase letter, a digit, a symbol.</output>
+<ul id="_R_fcH3_" class="grid gap-x-4 gap-y-0.5 pt-1 text-xs sm:grid-cols-2">
+<li class="text-hint">
+<span aria-hidden="true">○ </span>At least 12 characters<span class="sr-only"> (not met yet)</span>
+</li>
+<li class="text-hint">
+<span aria-hidden="true">○ </span>An uppercase letter<span class="sr-only"> (not met yet)</span>
+</li>
+<li class="text-hint">
+<span aria-hidden="true">○ </span>A digit<span class="sr-only"> (not met yet)</span>
+</li>
+<li class="text-hint">
+<span aria-hidden="true">○ </span>A symbol<span class="sr-only"> (not met yet)</span>
+</li>
+</ul>
+</div>
+<div class="space-y-1">
+<label for="_R_fcH2_" class="block text-sm text-foreground">Confirm new password</label>
+<input id="_R_fcH2_" type="password" autoComplete="new-password" class="min-h-[44px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm md:min-h-0 text-foreground focus:outline-none focus:ring-2 focus:ring-ring aria-[invalid=true]:border-red-500" value=""/>
+</div>
+<div class="flex items-center gap-3">
+<button type="submit" class="min-h-[44px] rounded-md bg-primary text-primary-foreground hover:bg-primary/90 px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 md:min-h-0">Change password</button>
+</div>
+</form>
+</section>
+<section id="settings-updates" aria-labelledby="settings-updates-heading" class="border border-border bg-card rounded-lg p-5 mb-6">
+<h2 id="settings-updates-heading" tabindex="-1" class="text-sm font-semibold mb-1 focus:outline-none">Updates</h2>
+<p class="text-sm text-foreground">Can&#x27;t read the update status for this server.</p>
+<div class="mt-3 flex flex-wrap items-center gap-3">
+<button type="button" class="min-h-[44px] rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">Check now</button>
+<output class="text-xs text-muted-foreground">
+</output>
+</div>
+</section>
+<section class="border border-border bg-card rounded-lg p-5">
+<h2 class="text-sm font-semibold mb-3">Server Info</h2>
+<div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+<div>
+<p class="text-muted-foreground text-xs">Version</p>
+<p class="font-medium">—</p>
+</div>
+<div>
+<p class="text-muted-foreground text-xs">Public URL</p>
+<p class="font-medium break-all">https://agentpulse.example</p>
+</div>
+<div>
+<p class="text-muted-foreground text-xs">API Endpoint</p>
+<p class="font-mono text-xs break-all">https://agentpulse.example/api/v1/hooks</p>
+</div>
+<div>
+<p class="text-muted-foreground text-xs">WebSocket</p>
+<p class="font-mono text-xs break-all">ws:///app-api/v1/ws</p>
+</div>
+</div>
+</section>
+</div>

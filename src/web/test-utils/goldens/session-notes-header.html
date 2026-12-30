@@ -1,0 +1,104 @@
+<div id="session-header" data-session-header="" tabindex="-1" class="sticky top-0 z-10 bg-background border-b border-border flex-shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+<div class="px-3 md:px-6 py-2 md:py-2.5 flex items-center gap-2 md:gap-3">
+<button type="button" class="self-start mt-1.5 text-muted-foreground hover:text-foreground transition-colors flex-shrink-0" aria-label="Back to dashboard">
+<svg class="w-4 h-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7">
+</path>
+</svg>
+</button>
+<div class="min-w-0 flex items-center gap-2 flex-wrap">
+<span class="inline-flex items-center gap-1.5 flex-wrap">
+<span tabindex="-1" title="Click to rename" class="font-mono font-bold text-sm text-primary bg-primary/10 border border-primary/20 rounded px-2.5 py-1 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-primary cursor-pointer hover:bg-primary/20">swift-falcon</span>
+<span class="sr-only" aria-live="polite">
+</span>
+</span>
+<span class="inline-flex items-center gap-1.5 rounded-md px-2 py-[3px] text-[11px] font-semibold tracking-wide uppercase border bg-emerald-500/12 text-[hsl(var(--working-text))] dark:text-emerald-400 border-current/10 glow-status-active flex-shrink-0">
+<span class="h-1.5 w-1.5 rounded-full animate-pulse-dot bg-emerald-400">
+</span>working</span>
+<span class="hidden md:inline text-xs text-muted-foreground truncate">agentpulse</span>
+<span class="hidden md:inline text-xs text-muted-foreground">1h 30m</span>
+<span title="Reported by the machine that sent this session&#x27;s events (build-box); not verified." class="inline-flex min-w-0 flex-shrink items-center gap-1 text-[11px] text-muted-foreground max-w-[16rem]">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-monitor h-3 w-3 flex-shrink-0" aria-hidden="true">
+<rect width="20" height="14" x="2" y="3" rx="2">
+</rect>
+<line x1="8" x2="16" y1="21" y2="21">
+</line>
+<line x1="12" x2="12" y1="17" y2="21">
+</line>
+</svg>
+<span aria-hidden="true" class="truncate">on build-box</span>
+<span class="sr-only">Reported machine: build-box</span>
+</span>
+<span class="hidden md:inline text-[10px] font-mono text-[hsl(var(--working-text))] dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded px-1.5 py-0.5">main</span>
+</div>
+<div class="ml-auto flex items-center gap-2 flex-shrink-0">
+<div class="hidden md:flex items-center gap-2">
+<div class="flex items-center gap-1">
+<button title="Jump to top" aria-label="Jump to top" class="rounded border border-border p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-to-line h-3.5 w-3.5">
+<path d="M5 3h14">
+</path>
+<path d="m18 13-6-6-6 6">
+</path>
+<path d="M12 7v14">
+</path>
+</svg>
+</button>
+<button title="Jump to bottom" aria-label="Jump to bottom" class="rounded border border-border p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-down-to-line h-3.5 w-3.5">
+<path d="M12 17V3">
+</path>
+<path d="m6 11 6 6 6-6">
+</path>
+<path d="M19 21H5">
+</path>
+</svg>
+</button>
+</div>
+<button type="button" title="Export as Markdown" class="rounded p-1 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors">
+<svg class="w-4 h-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3">
+</path>
+</svg>
+</button>
+<span class="text-xs text-muted-foreground">42 tools</span>
+<span class="inline-flex items-center gap-1 rounded-md px-1.5 py-[2px] text-[10px] font-mono font-semibold tracking-wider uppercase border bg-orange-500/8 text-orange-400/90 border-orange-500/15">
+<span class="w-1.5 h-1.5 rounded-full bg-orange-400/70">
+</span>Claude Code</span>
+</div>
+<div class="md:hidden">
+<div class="relative">
+<button type="button" id="session-more-actions" aria-label="More actions" aria-haspopup="menu" aria-expanded="false" class="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors">
+<svg class="w-4 h-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 5v.01M12 12v.01M12 19v.01">
+</path>
+</svg>
+</button>
+</div>
+</div>
+</div>
+</div>
+<div class="px-3 md:px-6 py-1.5 md:py-2 border-t border-border/70 flex flex-col items-stretch gap-1.5 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-3">
+<nav aria-label="Session sections" class="flex flex-nowrap items-center gap-1.5 overflow-x-auto md:flex-wrap md:gap-2">
+<button type="button" id="workspace-tab-overview" class="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors md:min-h-0 text-muted-foreground hover:text-foreground hover:bg-muted">
+<span>Overview</span>
+</button>
+<button type="button" id="workspace-tab-activity" class="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors md:min-h-0 text-muted-foreground hover:text-foreground hover:bg-muted">
+<span>Activity</span>
+<span class="rounded-full px-1.5 py-0.5 text-[10px] bg-amber-500/10 text-amber-400">Working</span>
+</button>
+<button type="button" id="workspace-tab-changes" class="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors md:min-h-0 text-muted-foreground hover:text-foreground hover:bg-muted">
+<span>Changes</span>
+</button>
+<button type="button" id="workspace-tab-notes" aria-current="page" class="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors md:min-h-0 bg-primary text-primary-foreground">
+<span>Notes</span>
+</button>
+<button type="button" id="workspace-tab-instructions" class="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors md:min-h-0 text-muted-foreground hover:text-foreground hover:bg-muted">
+<span>CLAUDE.md</span>
+</button>
+<button type="button" id="workspace-tab-ai" class="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors md:min-h-0 text-muted-foreground hover:text-foreground hover:bg-muted">
+<span>AI</span>
+</button>
+</nav>
+</div>
+</div>
