@@ -11,6 +11,12 @@ const PinnedRowToggle = lazy(() =>
 	import("./current/OpenSessionsRow.js").then((m) => ({ default: m.PinnedRowToggle })),
 );
 
+const SessionListModeToggle = lazy(() =>
+	import("./current/session-tree/SessionListModeToggle.js").then((m) => ({
+		default: m.SessionListModeToggle,
+	})),
+);
+
 /**
  * The layout switch (UI usability campaign). Loaded on demand (`LayoutSwitchSlot`), so the entry chunk doesn't
  * carry it. Switching stores the choice per viewer, reports it, and offers Undo; it changes no route, draft,
@@ -112,6 +118,7 @@ export function LayoutSwitchPanel() {
 			{variant === "current" && (
 				<Suspense fallback={null}>
 					<PinnedRowToggle />
+					<SessionListModeToggle />
 				</Suspense>
 			)}
 			<LayoutUseCounts />

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react";
+import { Suspense, lazy, useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useMatch } from "react-router-dom";
 import { useDialogFocusTrap } from "../../../hooks/useDialogFocusTrap.js";
@@ -12,9 +12,21 @@ import {
 	useSessionListStore,
 } from "../../../stores/session-list-store.js";
 import { useUserStore } from "../../../stores/user-store.js";
+import { useListModeStore } from "../session-tree/list-mode.js";
 import { SessionListPanel } from "./SessionListPanel.js";
 import { listCollapsedKey, readFlag, writeFlag } from "./nav-prefs.js";
 import { useSessionList } from "./useSessionList.js";
+
+// The project tree is its own chunk: only a viewer who chose "Project tree" downloads it.
+const SessionTreePanel = lazy(() => import("../session-tree/SessionTreePanel.js"));
+
+/** Loads this viewer's choice of arrangement (By status or Project tree); the Settings control and the list share it. */
+function useArrangement() {
+	const viewerId = useUserStore((s) => s.userId);
+	const load = useListModeStore((s) => s.load);
+	useEffect(() => load(viewerId), [load, viewerId]);
+	return useListModeStore((s) => s.arrangement);
+}
 
 /** Opens or folds the list in the way its size calls for: inline folds (and is remembered), the others open and close. */
 export function toggleSessionList(): void {
@@ -59,6 +71,7 @@ function useCollapsedPref() {
 export function SessionListBar() {
 	useMode();
 	useCollapsedPref();
+	const tree = useArrangement() === "tree";
 	const visible = useSessionListStore(listVisible);
 	const search = useDashboardScopeStore((s) => s.search.trim());
 	const statusFilter = useDashboardScopeStore((s) => s.statusFilter);
@@ -91,7 +104,7 @@ export function SessionListBar() {
 			>
 				Sessions
 			</button>
-			{(search || statusFilter) && (
+			{!tree && (search || statusFilter) && (
 				<span className="truncate text-xs text-muted-foreground">
 					Filtered
 					{search ? ` by "${search}"` : ""}
@@ -109,7 +122,8 @@ export function SessionListPane() {
 	const setOpen = useSessionListStore((s) => s.setOpen);
 	const match = useMatch("/sessions/:sessionId");
 	const currentId = match?.params.sessionId ?? null;
-	const { snapshot, controller, search } = useSessionList(visible);
+	const tree = useArrangement() === "tree";
+	const { snapshot, controller, search } = useSessionList(visible && !tree);
 	const statusFilter = useDashboardScopeStore((s) => s.statusFilter);
 	const setSearch = useDashboardScopeStore((s) => s.setSearch);
 	const setStatusFilter = useDashboardScopeStore((s) => s.setStatusFilter);
@@ -118,12 +132,19 @@ export function SessionListPane() {
 	useEffect(() => {
 		controller.setCurrent(
 			currentId,
-			currentId ? async (id) => (await api.getSession(id)).session : null,
+			currentId && !tree ? async (id) => (await api.getSession(id)).session : null,
 		);
-	}, [controller, currentId]);
+	}, [controller, currentId, tree]);
 
 	if (!visible) return null;
-	const panel = (
+	const onPick = () => {
+		if (mode !== "inline") setOpen(false);
+	};
+	const panel = tree ? (
+		<Suspense fallback={null}>
+			<SessionTreePanel headingId={headingId} onPick={onPick} />
+		</Suspense>
+	) : (
 		<SessionListPanel
 			snapshot={snapshot}
 			search={search}
@@ -135,9 +156,7 @@ export function SessionListPane() {
 				setStatusFilter(null);
 			}}
 			onRetry={(name) => controller.refresh([name])}
-			onPick={() => {
-				if (mode !== "inline") setOpen(false);
-			}}
+			onPick={onPick}
 		/>
 	);
 	if (mode === "inline") {

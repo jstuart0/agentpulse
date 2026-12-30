@@ -33,7 +33,7 @@ export const RECONCILE_MS = 60_000;
 export const POLL_MS = 30_000;
 
 /** The list's own rule on top of the shared check: a missing owner echo is refused when an owner scope was asked for. */
-function assertEchoes(
+export function assertEchoes(
 	scope: DashboardScope,
 	viewerUserId: string | null,
 	res: { ownerScope?: unknown; hostFilter?: unknown },

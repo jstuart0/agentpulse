@@ -9,6 +9,29 @@ export const listCollapsedKey = (viewerId: string | null) =>
 export const pinnedRowKey = (viewerId: string | null) =>
 	`${LAYOUT_NAV_KEY_PREFIX}pinned.${viewerPart(viewerId)}`;
 
+export const sessionListModeKey = (viewerId: string | null) =>
+	`${LAYOUT_NAV_KEY_PREFIX}sessionListMode.${viewerPart(viewerId)}`;
+export const sessionTreeExpandedKey = (viewerId: string | null) =>
+	`${LAYOUT_NAV_KEY_PREFIX}sessionTreeExpanded.${viewerPart(viewerId)}`;
+
+/** Reads one stored string; never throws. */
+export function readText(key: string): string | null {
+	try {
+		return browserStorage()?.getItem(key) ?? null;
+	} catch {
+		return null;
+	}
+}
+
+/** Writes one string; a refused write leaves the choice in effect for this page only. */
+export function writeText(key: string, value: string): void {
+	try {
+		browserStorage()?.setItem(key, value);
+	} catch {
+		// storage unavailable
+	}
+}
+
 export function readFlag(key: string): boolean | null {
 	try {
 		const raw = browserStorage()?.getItem(key) ?? null;
