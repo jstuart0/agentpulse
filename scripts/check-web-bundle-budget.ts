@@ -139,8 +139,8 @@ export const BUDGETS: Budget[] = [
 	{ chunk: "AnalysisPage", maxGzip: 18_300, measured: 17_966 },
 	// AGEN-188 phase 0: the layout switch and its boot work are lazy chunks; the entry carries the load snapshot, the
 	// hook that asks for the boot work and two slots (index grew about 540 bytes, under its limit).
-	{ chunk: "LayoutSwitch", maxGzip: 1_400, measured: 1_189 },
-	{ chunk: "layoutBoot", maxGzip: 450, measured: 320 },
+	{ chunk: "LayoutSwitch", maxGzip: 1_308, measured: 1_189 },
+	{ chunk: "layoutBoot", maxGzip: 352, measured: 320 },
 ];
 
 /** Text only the New session dialog may carry: finding it in the entry or dashboard chunk means it went eager. */

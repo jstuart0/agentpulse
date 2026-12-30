@@ -49,6 +49,8 @@ describe("checkBudget", () => {
 			"SessionUsagePanel",
 			"UsageOverview",
 			"AnalysisPage",
+			"LayoutSwitch",
+			"layoutBoot",
 		]);
 		for (const b of BUDGETS) expect(b.maxGzip).toBeGreaterThan(0);
 	});
