@@ -86,6 +86,8 @@
  * 40,770, so its limit moved to 41,100 (measured + about 330). index is 122,041 and was not moved.
  * AGEN-183 review fixes (markers and buttons for edits missing from an open file, focus on what a button
  * brings, spoken notices, the quiet-stretch note) measured SessionChangesTab 7,901. Its limit moved to 8,200.
+ * With the approximate-count, final-line-break, notebook-cell and OpenCode wording: SessionChangesTab 8,116,
+ * SessionDetailPage 40,881, index 122,033. No limit moved; the Changes chunk is under its 8,200.
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
