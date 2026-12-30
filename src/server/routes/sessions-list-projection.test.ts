@@ -115,7 +115,12 @@ describe("GET /sessions?fields= (F128)", () => {
 		expect(body.sessions[0].claudeMdContent).toBe("x".repeat(2000));
 		expect("managed" in body.sessions[0]).toBe(true);
 		const direct = await getSessions({ agentType: "codex_cli", limit: 50, offset: 0 });
-		expect(body).toEqual(JSON.parse(JSON.stringify(direct)));
+		// getSessions() has no viewer here, so it leaves out the per-viewer `watcherOpen` the route adds.
+		const withoutWatcher = body.sessions.map(({ watcherOpen, ...row }) => {
+			expect(watcherOpen).toBe(false);
+			return row;
+		});
+		expect({ ...body, sessions: withoutWatcher }).toEqual(JSON.parse(JSON.stringify(direct)));
 	});
 });
 

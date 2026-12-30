@@ -225,7 +225,7 @@ const SESSION_ROW_KEYS = [
 	"watcherLastUserPromptAt",
 	"watcherState",
 ];
-const LIST_ROW_KEYS = [...SESSION_ROW_KEYS, "machine", "managed"].sort();
+const LIST_ROW_KEYS = [...SESSION_ROW_KEYS, "machine", "managed", "watcherOpen"].sort();
 const EVENT_KEYS = [
 	"category",
 	"content",
@@ -269,7 +269,9 @@ describe("without the shaping parameters nothing changes", () => {
 
 		const detail = await json(`/sessions/${sessionId}`);
 		expect(detail.status).toBe(200);
-		expect(keys(detail.body.session)).toEqual([...SESSION_ROW_KEYS, "managedSession"].sort());
+		expect(keys(detail.body.session)).toEqual(
+			[...SESSION_ROW_KEYS, "managedSession", "watcherOpen"].sort(),
+		);
 		expect(
 			keys(detail.body).filter((k) => k !== "controlActions" && k !== "reportedByKey"),
 		).toEqual(["events", "session"]);
@@ -365,7 +367,12 @@ describe("GET /sessions?view=card", () => {
 		expect(total).toBeGreaterThanOrEqual(6);
 		const row = rows.find((r) => r.sessionId === cardIds[0]);
 		expect(keys(row as object)).toEqual(
-			[...SESSION_CARD_FIELDS, "permissionWait", "failureReason"].sort(),
+			// `waitKind` is present only on a waiting row, and this one is not waiting.
+			[
+				...SESSION_CARD_FIELDS.filter((f) => f !== "waitKind"),
+				"permissionWait",
+				"failureReason",
+			].sort(),
 		);
 		for (const heavy of [
 			"notes",

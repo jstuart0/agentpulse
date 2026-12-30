@@ -624,12 +624,15 @@ async function refreshWatcherReaders(targets: WsClient[]): Promise<void> {
 		const [keyStates, mode, humanRows] = await Promise.all([
 			getApiKeyLiveStates(keyIds),
 			getMode(),
-			humanIds.length === 0
-				? Promise.resolve([])
-				: getDb()
-						.select({ id: users.id, role: users.role })
-						.from(users)
-						.where(inArray(users.id, humanIds)),
+			// An async wrapper: a synchronous throw from the query builder must reject this promise, not
+			// escape while the other two lookups are still running unobserved.
+			(async () =>
+				humanIds.length === 0
+					? []
+					: getDb()
+							.select({ id: users.id, role: users.role })
+							.from(users)
+							.where(inArray(users.id, humanIds)))(),
 		]);
 		const humanRoles = new Map(humanRows.map((row) => [row.id, row.role]));
 		for (const client of plain) {
