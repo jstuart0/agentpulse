@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { lineDiff } from "../../../shared/line-diff.js";
+import { ONLY_FINAL_BREAK, lineDiff, onlyFinalBreakDiffers } from "../../../shared/line-diff.js";
 import type { SessionEvent } from "../../../shared/types.js";
 import { DiffLines, TOO_DIFFERENT } from "./DiffLines.js";
 
@@ -98,14 +98,20 @@ function DiffView({ oldStr, newStr }: { oldStr: string; newStr: string }) {
 		);
 	}
 	const { added, removed, lines, exact } = diff;
+	const finalBreakOnly = onlyFinalBreakDiffers(oldStr, newStr);
 	const shouldCollapse = !expanded && lines.length > MAX_INLINE_LINES;
-	const summary =
-		[
-			added > 0 ? `Added ${added} line${added === 1 ? "" : "s"}` : null,
-			removed > 0 ? `Removed ${removed} line${removed === 1 ? "" : "s"}` : null,
-		]
-			.filter(Boolean)
-			.join(", ") || "No changes";
+	const counted = [
+		added > 0 ? `Added ${added} line${added === 1 ? "" : "s"}` : null,
+		removed > 0 ? `Removed ${removed} line${removed === 1 ? "" : "s"}` : null,
+	]
+		.filter(Boolean)
+		.join(", ");
+	// Past the diff's limits the counts are every old line and every new one, not what changed.
+	const summary = !exact
+		? `about +${added} \u2212${removed}`
+		: finalBreakOnly
+			? ONLY_FINAL_BREAK
+			: counted || "No changes";
 
 	return (
 		<div className="font-mono text-[12px] leading-5">

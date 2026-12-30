@@ -156,7 +156,9 @@ describe("hook posts come back from both file-change reads", () => {
 			const [edit] = index.edits;
 			expect(edit).toMatchObject({ result: "applied", content: "recorded", masked: true });
 			expect(edit?.eventId).toBeGreaterThan(index.prompts[0]?.eventId as number);
-			expect(edit?.files.map((f) => [f.path, f.added, f.removed])).toEqual([["src/a.ts", 1, 1]]);
+			expect(edit?.files.map((f) => [f.path, f.added, f.removed, f.exact])).toEqual([
+				["src/a.ts", 1, 1, true],
+			]);
 
 			const detail = await get<FileChangeDetail>(
 				`/sessions/${sessionId}/file-changes/detail?ids=${edit?.eventId}`,
@@ -198,4 +200,25 @@ describe("hook posts come back from both file-change reads", () => {
 			expect(tab + open).not.toContain(SECRET);
 		});
 	}
+
+	test("a deleted notebook cell is said to be deleted", async () => {
+		const sessionId = `fc-e2e-${crypto.randomUUID()}`;
+		await nativeHooks(
+			"claude_code",
+			"NotebookEdit",
+			{ notebook_path: "n.ipynb", new_source: "", edit_mode: "delete" },
+			{ success: true },
+		)(sessionId);
+		const index = await get<FileChangeIndex>(`/sessions/${sessionId}/file-changes`);
+		expect(index.v).toBe(1);
+		expect(index.edits[0]?.files[0]?.cell).toBe("deleted");
+		const id = index.edits[0]?.eventId as number;
+		const detail = await get<FileChangeDetail>(
+			`/sessions/${sessionId}/file-changes/detail?ids=${id}`,
+		);
+		expect(detail.edits[0]?.files[0]).toMatchObject({ cell: "deleted", blocks: [] });
+		expect(buildSections(fromPage(index))[0]?.files[0]?.counts).toBe(
+			"1 edit · Notebook cell deleted",
+		);
+	});
 });

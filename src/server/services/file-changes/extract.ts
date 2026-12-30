@@ -4,6 +4,7 @@
  * capped, and no JSON value makes it throw.
  */
 import {
+	type CellOp,
 	type ChangeBlock,
 	type ChangeOp,
 	EDIT_TOOL_NAMES,
@@ -122,6 +123,13 @@ function editList(edits: unknown, flags: Flags): ChangeBlock[] {
 	return blocks;
 }
 
+function cellOp(mode: unknown): CellOp {
+	if (mode === "delete") return "deleted";
+	if (mode === "insert") return "added";
+	if ((mode ?? "replace") === "replace") return "replaced";
+	throw new Unreadable();
+}
+
 /** A call that names one file: an edit, a list of edits, a whole write or a notebook cell. */
 function singleFile(tool: string, input: Json, flags: Flags): RecordedFileChange {
 	const rawPath = alias(input, PATH_KEYS);
@@ -138,8 +146,10 @@ function singleFile(tool: string, input: Json, flags: Flags): RecordedFileChange
 	if (forms.filter(Boolean).length > 1) throw new Unreadable();
 
 	if (tool === "notebookedit") {
-		if (source === undefined && own(input, "edit_mode") !== "delete") throw new Unreadable();
-		return file("notebook", source ? textBlocks(source, flags) : []);
+		const cell = cellOp(own(input, "edit_mode"));
+		if (cell === "deleted") return { ...file("notebook", []), cell };
+		if (source === undefined) throw new Unreadable();
+		return { ...file("notebook", source ? textBlocks(source, flags) : []), cell };
 	}
 	if (content !== undefined) {
 		return file(tool === "create" ? "create" : "write", textBlocks(content, flags));

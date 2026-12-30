@@ -355,6 +355,7 @@ function summarize(file: RecordedFileChange, budget: DiffBudget): FileChangeSumm
 		path: file.path,
 		...(file.movedTo === undefined ? {} : { movedTo: file.movedTo }),
 		op: file.op,
+		...(file.cell === undefined ? {} : { cell: file.cell }),
 		added: uncounted ? null : added,
 		removed: uncounted ? null : removed,
 		...(written === undefined ? {} : { writtenLines: written }),

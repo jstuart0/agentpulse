@@ -24,11 +24,16 @@ export type ChangeBlock =
 	| { kind: "text"; text: string }
 	| { kind: "patch"; lines: DiffLine[] };
 
+/** What a notebook edit did to its cell. */
+export type CellOp = "added" | "deleted" | "replaced";
+
 export interface RecordedFileChange {
 	/** Null when the sender didn't keep the path. */
 	path: string | null;
 	movedTo?: string;
 	op: ChangeOp;
+	/** Set when `op` is `notebook`. A deleted cell has no blocks. */
+	cell?: CellOp;
 	blocks: ChangeBlock[];
 }
 
@@ -105,6 +110,7 @@ export interface FileChangeSummary {
 	path: string | null;
 	movedTo?: string;
 	op: ChangeOp;
+	cell?: CellOp;
 	/** Null when the diff budget ran out before this file was counted. */
 	added: number | null;
 	removed: number | null;

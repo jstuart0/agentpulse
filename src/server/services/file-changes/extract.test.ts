@@ -366,3 +366,21 @@ describe("a call that says what it did two ways", () => {
 		expect(got.state).toBe("recorded");
 	});
 });
+
+describe("what happened to a notebook cell", () => {
+	const read = (input: Record<string, unknown>) =>
+		extractFileChanges("NotebookEdit", { notebook_path: "n.ipynb", ...input });
+	const cell = (input: Record<string, unknown>) => {
+		const got = read(input);
+		return got.state === "recorded" ? [got.files[0]?.cell, got.files[0]?.blocks.length] : got.state;
+	};
+
+	test("is carried, and a deletion has no content", () => {
+		expect(cell({ new_source: "x" })).toEqual(["replaced", 1]);
+		expect(cell({ new_source: "x", edit_mode: "replace" })).toEqual(["replaced", 1]);
+		expect(cell({ new_source: "x", edit_mode: "insert" })).toEqual(["added", 1]);
+		expect(cell({ edit_mode: "delete" })).toEqual(["deleted", 0]);
+		expect(cell({ new_source: "old text", edit_mode: "delete" })).toEqual(["deleted", 0]);
+		expect(cell({ new_source: "x", edit_mode: "swap" })).toBe("unreadable");
+	});
+});

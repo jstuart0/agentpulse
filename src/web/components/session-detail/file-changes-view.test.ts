@@ -345,3 +345,80 @@ describe("what Load older found", () => {
 		expect(of([written("/a"), written("/b")])).toBe("2 files · 2 whole files written");
 	});
 });
+
+describe("counts that aren't a line comparison", () => {
+	const of = (files: ReturnType<typeof summary>[]) =>
+		buildSections(fromPage(indexPage([prompt(1)], [edit(2, files)])))[0];
+
+	test("read as about, on the row, in its name and in the prompt's total", () => {
+		const section = of([
+			summary("/a", { added: 5002, removed: 5000, exact: false }),
+			summary("/b", { added: 2, removed: 1 }),
+		]);
+		expect(section?.files[0]?.counts).toBe("1 edit · about +5002 \u22125000");
+		expect(section?.files[0]?.spoken).toBe("1 edit, about 5002 lines added, 5000 removed");
+		expect(section?.files[1]?.counts).toBe("1 edit · +2 \u22121");
+		expect(section?.summary).toBe("2 files · about +5004 \u22125001");
+	});
+});
+
+describe("a notebook cell", () => {
+	const cell = (op: "added" | "deleted" | "replaced", more = {}) =>
+		summary("/n.ipynb", { op: "notebook", cell: op, added: 0, removed: 0, ...more });
+	const of = (files: ReturnType<typeof summary>[]) =>
+		buildSections(fromPage(indexPage([prompt(1)], [edit(2, files)])))[0];
+
+	test("is named by what happened to it", () => {
+		expect(of([cell("added", { writtenLines: 2 })])?.files[0]?.counts).toBe(
+			"1 edit · Notebook cell added · 2 lines written",
+		);
+		expect(of([cell("replaced")])?.files[0]?.counts).toBe("1 edit · Notebook cell replaced");
+	});
+
+	test("a deletion shows no zero diff and adds none to the total", () => {
+		const section = of([cell("deleted")]);
+		expect(section?.files[0]?.counts).toBe("1 edit · Notebook cell deleted");
+		expect(section?.files[0]?.spoken).toBe("1 edit, Notebook cell deleted");
+		expect(section?.summary).toBe("1 file");
+		const drawn = drawFile(
+			{ path: "/n.ipynb", editIds: [2] },
+			new Map<number, EditDetail>([
+				[
+					2,
+					{
+						eventId: 2,
+						cut: false,
+						masked: false,
+						files: [{ path: "/n.ipynb", op: "notebook", cell: "deleted", blocks: [] }],
+					},
+				],
+			]),
+		);
+		expect(drawn[0]?.notes).toEqual(["Notebook cell deleted"]);
+		expect(drawn[0]?.blocks).toEqual([]);
+	});
+});
+
+describe("an edit of the final line break alone", () => {
+	test("is said in the open file, and only then", () => {
+		const note = (before: string, after: string) =>
+			drawFile(
+				{ path: "/repo/a.ts", editIds: [1] },
+				new Map([[1, detailEdit(1, before, after)]]),
+			)[0]?.blocks[0]?.note;
+		expect(note("a", "a\n")).toBe("Only the final line break changed.");
+		expect(note("a\nb\n", "a\nb")).toBe("Only the final line break changed.");
+		expect(note("a", "a")).toBeNull();
+		expect(note("a", "b\n")).toBeNull();
+	});
+});
+
+describe("what an OpenCode session may get wrong", () => {
+	test("says both, for OpenCode only", () => {
+		const notes = (agentType: string) => supportNotes({ agentType, managed: false, fork: false });
+		const note =
+			"An OpenCode edit that was stopped may be listed here, and edits after an image-only prompt appear under the prompt before it.";
+		expect(notes("opencode")).toEqual([COPY.caveat, note]);
+		expect(notes("claude_code")).toEqual([COPY.caveat]);
+	});
+});

@@ -43,4 +43,18 @@ describe("ToolCallBlock diffs", () => {
 		expect(edit(lines("a"), lines("b"))).toContain("Too different to compare line by line");
 		expect(edit("a", "b")).not.toContain("Too different");
 	});
+
+	test("inexact counts read as about", () => {
+		const lines = (prefix: string) =>
+			Array.from({ length: 700 }, (_, i) => `${prefix}${i}`).join("\n");
+		const html = edit(lines("a"), lines("b"));
+		expect(html).toContain("about +700 \u2212700");
+		expect(html).not.toContain("Added 700");
+	});
+
+	test("says when only the final line break changed", () => {
+		const html = edit("a", "a\n");
+		expect(html).toContain("Only the final line break changed.");
+		expect(html).not.toContain("No changes");
+	});
 });

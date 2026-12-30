@@ -172,6 +172,15 @@ function diffMiddle(
 	return { lines: removalsFirst(backtrack(trace, before, after)), exact: true };
 }
 
+/** Said for an edit that only adds or removes the final newline: no line of its diff differs. */
+export const ONLY_FINAL_BREAK = "Only the final line break changed.";
+
+export function onlyFinalBreakDiffers(before: string, after: string): boolean {
+	const [shorter, longer] = before.length < after.length ? [before, after] : [after, before];
+	// Against no text at all, the newline is itself a line.
+	return shorter !== "" && longer === `${shorter}\n`;
+}
+
 export function lineDiff(
 	before: string,
 	after: string,

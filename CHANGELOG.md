@@ -9,7 +9,7 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ### Added (AGEN-183)
 
-- **A Changes tab on each session** shows the file edits made after each prompt: files, line counts and a line diff, newest prompt first. It is read from events already stored, so it covers past sessions and needs no migration. New endpoints `GET /sessions/:id/file-changes` and `/file-changes/detail`, readable by whoever can read the timeline; new capability `fileChanges`.
+- **A Changes tab on each session** shows the file edits made after each prompt: files, line counts and a line diff, newest prompt first. Counts too different to compare line by line read "about", a change to the final line break alone is said, and a notebook edit says whether the cell was added, replaced or deleted. It is read from events already stored, so it covers past sessions and needs no migration. New endpoints `GET /sessions/:id/file-changes` and `/file-changes/detail`, readable by whoever can read the timeline; new capability `fileChanges`.
 - Only edits the agent's hooks reported from its edit tools are shown. Changes from shell commands (a patch run through a shell tool included), formatters, git or by hand aren't recorded. Continued Claude sessions and managed Codex sessions keep no diffs, and the Codex observer reports no edits (AGEN-186). An edit after a prompt with no text that was never sent (always so in OpenCode) is listed under the prompt before it. A failed Copilot edit, or an aborted OpenCode call that ended without an error, may be listed as made.
 - Edit blocks in the timeline now use a real line diff: changing one line of a block counts as one added and one removed.
 

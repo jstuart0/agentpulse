@@ -3,6 +3,7 @@
  * the sections and rows, the expanded file's lines, and every sentence.
  */
 import {
+	type CellOp,
 	type FileChangeDetailEdit,
 	type FileChangeEdit,
 	type FileChangeIndex,
@@ -16,7 +17,9 @@ import {
 	DEFAULT_DIFF_STEPS,
 	type DiffBudget,
 	type DiffLine,
+	ONLY_FINAL_BREAK,
 	lineDiff,
+	onlyFinalBreakDiffers,
 } from "../../../shared/line-diff.js";
 import { visibleText } from "../../lib/visible-text.js";
 import { TOO_DIFFERENT } from "./DiffLines.js";
@@ -30,6 +33,8 @@ export const COPY = {
 	managedCodex:
 		"AgentPulse doesn't keep diffs for managed Codex sessions. Edits from before it was taken over may appear below.",
 	fork: "Edits in this continued session aren't shown here. If tool details are on, the session's owner can see them in the Activity tab's Progress view.",
+	opencode:
+		"An OpenCode edit that was stopped may be listed here, and edits after an image-only prompt appear under the prompt before it.",
 	copilot: "Copilot doesn't always report a failed edit, so one may be listed here.",
 	loading: "Loading changes…",
 	loadFailed: "Couldn't load these changes.",
@@ -69,6 +74,7 @@ export interface SupportSubject {
 /** What isn't recorded: the caveat, plus at most one sentence about this kind of session. */
 export function supportNotes(subject: SupportSubject): string[] {
 	if (subject.fork) return [COPY.fork];
+	if (subject.agentType === "opencode") return [COPY.caveat, COPY.opencode];
 	if (subject.agentType === "copilot_cli") return [COPY.caveat, COPY.copilot];
 	if (subject.agentType !== "codex_cli") return [COPY.caveat];
 	return [COPY.caveat, subject.managed ? COPY.managedCodex : COPY.codex];
@@ -92,6 +98,12 @@ export function olderAnnouncement(found: OlderResult): string {
 }
 
 export const showMoreEditsLabel = (count: number) => `Show ${plural(count, "more edit")}`;
+
+const CELL_WORDS: Record<CellOp, string> = {
+	added: "Notebook cell added",
+	deleted: "Notebook cell deleted",
+	replaced: "Notebook cell replaced",
+};
 
 // ── paths ────────────────────────────────────────────────────────────────────
 
@@ -198,6 +210,9 @@ interface Counts {
 	compared: boolean;
 	uncounted: boolean;
 	deleted: boolean;
+	/** True when some count is "all removed, all added" rather than a comparison. */
+	inexact: boolean;
+	cells: Set<CellOp>;
 }
 
 function countsOf(files: readonly FileChangeSummary[]): Counts {
@@ -208,14 +223,20 @@ function countsOf(files: readonly FileChangeSummary[]): Counts {
 		compared: false,
 		uncounted: false,
 		deleted: false,
+		inexact: false,
+		cells: new Set(),
 	};
 	for (const file of files) {
+		if (file.cell) counts.cells.add(file.cell);
 		if (file.writtenLines !== undefined) {
 			counts.writtenLines = (counts.writtenLines ?? 0) + file.writtenLines;
 		} else if (file.op === "delete") counts.deleted = true;
+		// A cell has no earlier content recorded, so there is nothing to count against.
+		else if (file.op === "notebook") continue;
 		else if (file.added === null || file.removed === null) counts.uncounted = true;
 		else {
 			counts.compared = true;
+			counts.inexact ||= !file.exact;
 			counts.added += file.added;
 			counts.removed += file.removed;
 		}
@@ -223,14 +244,18 @@ function countsOf(files: readonly FileChangeSummary[]): Counts {
 	return counts;
 }
 
+const lineCounts = (counts: Counts) =>
+	`${counts.inexact ? "about " : ""}+${counts.added} \u2212${counts.removed}`;
+
 function countWords(counts: Counts, edits: number): { shown: string; spoken: string } {
 	const shown = [plural(edits, "edit")];
 	const spoken = [plural(edits, "edit")];
 	if (counts.compared) {
-		shown.push(`+${counts.added} \u2212${counts.removed}`);
-		spoken.push(`${plural(counts.added, "line")} added`, `${counts.removed} removed`);
+		shown.push(lineCounts(counts));
+		const about = counts.inexact ? "about " : "";
+		spoken.push(`${about}${plural(counts.added, "line")} added`, `${counts.removed} removed`);
 	}
-	const more: string[] = [];
+	const more: string[] = [...counts.cells].map((cell) => CELL_WORDS[cell]);
 	if (counts.writtenLines !== null) more.push(`${plural(counts.writtenLines, "line")} written`);
 	if (counts.deleted) more.push("file deleted");
 	if (counts.uncounted) more.push("line counts not worked out");
@@ -306,7 +331,7 @@ function summaryOf(group: Group, files: readonly FileRow[]): string | null {
 	if (files.length === 0) return null;
 	const all = countsOf(group.files.flatMap((f) => f.changes.map((c) => c.file)));
 	const parts = [plural(files.length, "file")];
-	if (all.compared) parts.push(`+${all.added} \u2212${all.removed}`);
+	if (all.compared) parts.push(lineCounts(all));
 	const written = group.files.filter((f) =>
 		f.changes.some(
 			(c) => c.file.writtenLines !== undefined && (c.file.op === "write" || c.file.op === "create"),
@@ -462,7 +487,7 @@ export function drawFile(
 		for (const change of detail.files.filter((f) => sameFile(f, row.path))) {
 			if (change.movedTo) edit.notes.push(`Moved to ${visibleText(change.movedTo)}`);
 			if (change.op === "delete") edit.notes.push(COPY.deleted);
-			if (change.op === "notebook") edit.notes.push("Notebook cell");
+			if (change.cell) edit.notes.push(CELL_WORDS[change.cell]);
 			for (const block of change.blocks) {
 				if (block.kind === "patch") edit.blocks.push({ note: null, lines: block.lines });
 				else if (block.kind === "text") {
@@ -476,6 +501,7 @@ export function drawFile(
 					const notes: string[] = [];
 					if (block.everywhere) notes.push(COPY.everywhere);
 					if (!diff.exact) notes.push(TOO_DIFFERENT);
+					else if (onlyFinalBreakDiffers(block.before, block.after)) notes.push(ONLY_FINAL_BREAK);
 					else if (detail.masked && diff.added === 0 && diff.removed === 0) {
 						notes.push(COPY.maskedSame);
 					}
