@@ -316,3 +316,23 @@ describe("states and flags", () => {
 		}
 	});
 });
+
+describe("a call that says what it did two ways", () => {
+	const cases: [string, string, Record<string, unknown>][] = [
+		["edits and old/new strings", "multiedit", { file_path: "a", edits: [{ old_string: "a", new_string: "b" }], old_string: "c", new_string: "d" }],
+		["content and old/new strings", "write", { file_path: "a", content: "x", old_string: "c", new_string: "d" }],
+		["content and edits", "edit", { file_path: "a", content: "x", edits: [{ old_string: "a", new_string: "b" }] }],
+		["old/new strings and file_text", "edit", { path: "a", old_str: "a", new_str: "b", file_text: "x" }],
+		["a notebook source and content", "notebookedit", { notebook_path: "a", new_source: "x", content: "y" }],
+	];
+	for (const [name, tool, input] of cases) {
+		test(`${name} is unreadable, not one of them picked`, () => {
+			expect(extractFileChanges(tool, input)).toEqual({ state: "unreadable" });
+		});
+	}
+
+	test("a null beside the real form is not a second form", () => {
+		const got = extractFileChanges("write", { file_path: "a", content: "x", old_string: null, edits: null });
+		expect(got.state).toBe("recorded");
+	});
+});

@@ -129,23 +129,26 @@ function singleFile(tool: string, input: Json, flags: Flags): RecordedFileChange
 	const path = kept(rawPath, flags) ? rawPath : null;
 	const file = (op: ChangeOp, blocks: ChangeBlock[]) => ({ path, op, blocks });
 
+	const source = alias(input, ["new_source"]);
+	const content = alias(input, CONTENT_KEYS);
+	const edits = own(input, "edits") ?? undefined;
+	const replaces = [...OLD_KEYS, ...NEW_KEYS].some((key) => (own(input, key) ?? null) !== null);
+	// Two accounts of one call: picking either would be a guess.
+	const forms = [source !== undefined, content !== undefined, edits !== undefined, replaces];
+	if (forms.filter(Boolean).length > 1) throw new Unreadable();
+
 	if (tool === "notebookedit") {
-		const source = alias(input, ["new_source"]);
 		if (source === undefined && own(input, "edit_mode") !== "delete") throw new Unreadable();
 		return file("notebook", source ? textBlocks(source, flags) : []);
 	}
-	const content = alias(input, CONTENT_KEYS);
-	const wholeOp: ChangeOp = tool === "create" ? "create" : "write";
-	if (content !== undefined && (tool === "write" || tool === "create")) {
-		return file(wholeOp, textBlocks(content, flags));
+	if (content !== undefined) {
+		return file(tool === "create" ? "create" : "write", textBlocks(content, flags));
 	}
-	const edits = own(input, "edits");
 	if (edits !== undefined) return file("edit", editList(edits, flags));
-	if ([...OLD_KEYS, ...NEW_KEYS].some((key) => Object.hasOwn(input, key))) {
+	if (replaces) {
 		const block = replaceBlock(input, flags);
 		return file("edit", block ? [block] : []);
 	}
-	if (content !== undefined) return file(wholeOp, textBlocks(content, flags));
 	throw new Unreadable();
 }
 
