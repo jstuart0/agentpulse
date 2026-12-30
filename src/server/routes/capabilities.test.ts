@@ -194,6 +194,7 @@ describe("GET /capabilities", () => {
 				sessionCardView: true,
 				detailEventsLimit: true,
 				timelineKeyset: true,
+				fileChanges: true,
 				statsToday: true,
 				sessionUsage: true,
 				askThreadsList: true,

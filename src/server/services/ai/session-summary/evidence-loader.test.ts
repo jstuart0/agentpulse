@@ -580,22 +580,26 @@ describe("what SQL selects", () => {
 			.replace(/strpos\(CAST\(\w+\.raw_payload AS text\), \$\d+\)/g, "")
 			.replace(/CAST\(\w+\.raw_payload AS text\) !~ \$\d+/g, "")
 			.replace(
-				/COALESCE\((?:length\(CAST\(\w+\.raw_payload AS BLOB\)\)|pg_column_size\(\w+\.raw_payload\)), 0\)/g,
+				/COALESCE\((?:octet_length\(\w+\.raw_payload\)|pg_column_size\(\w+\.raw_payload\)), 0\)/g,
 				"",
 			);
 		expect(withoutAllowedRawReads, "raw_payload only inside those extractions").not.toMatch(
 			/raw_payload/,
 		);
-		const stripped = chunk
-			.replace(/json_extract\(\w+\.tool_input, \?\)/g, "")
-			.replace(/json_valid\(\w+\.tool_input\)/g, "")
-			.replace(/\(\w+\.tool_input::json\) -> \$\d+/g, "")
-			.replace(/strpos\(CAST\(\w+\.tool_input AS text\), \$\d+\)/g, "")
-			.replace(/CAST\(\w+\.tool_input AS text\) !~ \$\d+/g, "")
-			.replace(/COALESCE\(\w+\.tool_input, \w+\.tool_input\)/g, "")
-			.replace(/\w+\.tool_input IS NULL/g, "")
-			.replace(/pg_column_size\(\w+\.tool_input\)/g, "")
-			.replace(/length\(CAST\(\w+\.tool_input AS BLOB\)\)/g, "");
+		const stripToolInput = (text: string) =>
+			text
+				.replace(/json_extract\(\w+\.tool_input, \?\)/g, "")
+				.replace(/json_valid\(\w+\.tool_input\)/g, "")
+				.replace(/\(\w+\.tool_input::json\) -> \$\d+/g, "")
+				.replace(/strpos\(CAST\(\w+\.tool_input AS text\), \$\d+\)/g, "")
+				.replace(/CAST\(\w+\.tool_input AS text\) !~ \$\d+/g, "")
+				.replace(/COALESCE\(\w+\.tool_input, \w+\.tool_input\)/g, "")
+				.replace(/\w+\.tool_input IS NULL/g, "")
+				.replace(/pg_column_size\(\w+\.tool_input\)/g, "")
+				.replace(/octet_length\(\w+\.tool_input\)/g, "");
+		const stripped = stripToolInput(chunk);
+		// The guard still sees a column read on its own.
+		expect(stripToolInput(`${chunk} e.tool_input`)).toMatch(/tool_input/);
 		expect(
 			stripped,
 			"tool_input only inside key extractions, the pairing and the byte budget",

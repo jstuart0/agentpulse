@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { AGENT_TYPES } from "../../shared/constants.js";
+import { MAX_DETAIL_IDS } from "../../shared/file-changes.js";
 import {
 	type HostFilterEcho,
 	type HostScope,
@@ -44,6 +45,7 @@ import {
 import { config } from "../config.js";
 import { getDb } from "../db/client.js";
 import { events, sessions, users } from "../db/schema/index.js";
+import { MAX_EVENT_ID } from "../db/sql-helpers.js";
 import { withTransaction } from "../db/with-transaction.js";
 import { hookRateLimit } from "../middleware/hook-rate-limit.js";
 import { logAdminAction } from "../services/audit-log.js";
@@ -84,6 +86,7 @@ import {
 } from "../services/control-actions.js";
 import { compactEvent } from "../services/event-compact.js";
 import { toSessionEventDtos } from "../services/event-dto.js";
+import { readFileChangeDetail, readFileChangeIndex } from "../services/file-changes/reader.js";
 import { notifySessionUpdated } from "../services/notifier.js";
 import { readServiceKeyLists } from "../services/service-key-lists.js";
 import { isServiceKeyRow } from "../services/service-keys.js";
@@ -160,8 +163,24 @@ function parseBoundedInt(
 	return value >= min && value <= max ? value : null;
 }
 
-/** The largest id an events row can have: the id column is a 32-bit integer on Postgres. */
-const MAX_EVENT_ID = 2_147_483_647;
+/** A `beforeId` query value as the id to read below, clamped to the column's range; null when invalid. */
+function parseBeforeId(raw: string): number | null {
+	if (!/^[0-9]{1,15}$/.test(raw) || Number(raw) < 1) return null;
+	return Math.min(Number(raw), MAX_EVENT_ID);
+}
+
+/** 1 to `MAX_DETAIL_IDS` distinct event ids, comma separated; null when the list is anything else. */
+function parseEventIds(raw: string | undefined): number[] | null {
+	const parts = (raw ?? "").split(",");
+	if (parts.length > MAX_DETAIL_IDS) return null;
+	const ids = new Set<number>();
+	for (const part of parts) {
+		const id = /^[0-9]{1,10}$/.test(part) ? Number(part) : 0;
+		if (id < 1 || id > MAX_EVENT_ID || ids.has(id)) return null;
+		ids.add(id);
+	}
+	return [...ids];
+}
 /** Events the detail embeds when `eventsLimit` isn't given, and the most it will. */
 const DEFAULT_DETAIL_EVENTS = 500;
 /** Events a compact detail embeds when `eventsLimit` isn't given. */
@@ -879,6 +898,27 @@ sessionsRouter.get("/sessions/:sessionId", async (c: Context) => {
 	});
 });
 
+// GET /api/v1/sessions/:sessionId/file-changes - What each prompt changed, a page at a time
+sessionsRouter.get("/sessions/:sessionId/file-changes", async (c) => {
+	const raw = c.req.query("beforeId");
+	const beforeId = raw === undefined ? undefined : parseBeforeId(raw);
+	if (beforeId === null) return c.json({ error: "invalid_before_id", value: echoed(raw) }, 400);
+	return orBusy(c, async () => {
+		const index = await readFileChangeIndex(c.req.param("sessionId"), beforeId);
+		return index ? c.json(index) : c.json({ error: "Session not found" }, 404);
+	});
+});
+
+// GET /api/v1/sessions/:sessionId/file-changes/detail?ids=1,2 - The content of named edits
+sessionsRouter.get("/sessions/:sessionId/file-changes/detail", async (c) => {
+	const ids = parseEventIds(c.req.query("ids"));
+	if (!ids) return c.json({ error: "invalid_ids", max: MAX_DETAIL_IDS }, 400);
+	return orBusy(c, async () => {
+		const detail = await readFileChangeDetail(c.req.param("sessionId"), ids);
+		return detail ? c.json(detail) : c.json({ error: "Session not found" }, 404);
+	});
+});
+
 // GET /api/v1/sessions/:sessionId/timeline - Paginated event timeline
 sessionsRouter.get("/sessions/:sessionId/timeline", async (c) => {
 	const sessionId = c.req.param("sessionId");
@@ -904,13 +944,14 @@ sessionsRouter.get("/sessions/:sessionId/timeline", async (c) => {
 	const beforeIdParam = c.req.query("beforeId");
 	let beforeId: number | undefined;
 	if (beforeIdParam !== undefined) {
-		if (!/^[0-9]{1,15}$/.test(beforeIdParam) || Number(beforeIdParam) < 1) {
+		const parsed = parseBeforeId(beforeIdParam);
+		if (parsed === null) {
 			return c.json({ error: "invalid_before_id", value: echoed(beforeIdParam) }, 400);
 		}
 		if (c.req.query("offset") !== undefined) {
 			return c.json({ error: "unsupported_combination", params: ["beforeId", "offset"] }, 400);
 		}
-		beforeId = Math.min(Number(beforeIdParam), MAX_EVENT_ID);
+		beforeId = parsed;
 	}
 	const compact = parseFlagParam(c.req.query("compact"));
 	if (compact === null) {

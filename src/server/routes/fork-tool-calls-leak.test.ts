@@ -212,6 +212,9 @@ describe("a sentinel in a call's input and output", () => {
 				"detail compact": `/api/v1/sessions/${sessionId}?compact=true&eventsLimit=50`,
 				timeline: `/api/v1/sessions/${sessionId}/timeline`,
 				"timeline compact": `/api/v1/sessions/${sessionId}/timeline?compact=true`,
+				"file changes": `/api/v1/sessions/${sessionId}/file-changes`,
+				// The fork's own tool-use id is no event id: any id of this session would do.
+				"file changes detail": `/api/v1/sessions/${sessionId}/file-changes/detail?ids=1,2,3`,
 				list: "/api/v1/sessions",
 				"list card": "/api/v1/sessions?view=card",
 				stats: "/api/v1/sessions/stats",
@@ -229,6 +232,8 @@ describe("a sentinel in a call's input and output", () => {
 				"detail compact",
 				"timeline",
 				"timeline compact",
+				"file changes",
+				"file changes detail",
 				"control actions",
 			]) {
 				expect(reads[name], name).toMatch(/^200 /);

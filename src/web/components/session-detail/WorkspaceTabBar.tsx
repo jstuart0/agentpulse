@@ -28,7 +28,7 @@ export function workspaceTabButtonId(tab: WorkspaceTabId): string {
 	return `workspace-tab-${tab}`;
 }
 
-/** Overview · Summary · Activity · Notes · instructions · Launch · AI; Summary only when the feature is available. */
+/** Overview · Summary · Activity · Changes · Notes · instructions · Launch · AI; Summary only when the feature is available. */
 export function WorkspaceTabBar(props: WorkspaceTabBarProps) {
 	const { active, onSelect } = props;
 	const tab = (
@@ -60,6 +60,7 @@ export function WorkspaceTabBar(props: WorkspaceTabBarProps) {
 					tabBadgeAccessibleName(props.summaryBadge as "Summarizing" | "New" | null),
 				)}
 			{tab("activity", "Activity", props.isWorking ? "Working" : null)}
+			{tab("changes", "Changes")}
 			{tab("notes", "Notes")}
 			{tab("instructions", props.instructionsLabel)}
 			{props.hasLaunch && tab("launch", "Launch")}

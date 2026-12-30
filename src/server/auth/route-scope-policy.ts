@@ -61,6 +61,9 @@ const OBSERVE_READS: ReadonlySet<string> = new Set([
 	"/sessions/:sessionId/usage",
 	"/sessions/:sessionId",
 	"/sessions/:sessionId/timeline",
+	// AGEN-183: the recorded edits of the same rows the timeline returns in full, so the same readers.
+	"/sessions/:sessionId/file-changes",
+	"/sessions/:sessionId/file-changes/detail",
 	"/sessions/:sessionId/events/:eventId/context",
 	"/sessions/:sessionId/claude-md",
 	"/search",
