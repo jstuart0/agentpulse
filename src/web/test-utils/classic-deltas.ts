@@ -136,6 +136,24 @@ export const ALLOWED_CLASSIC_DELTAS: readonly ClassicDelta[] = [
 			),
 	},
 	{
+		id: "L5-connection-text",
+		golden: "shell",
+		reason:
+			"UI usability review L-5: below md the mobile bar says 'Reconnecting' in words beside the dot whenever live updates are not on (the dot alone was colour and a tooltip); the dot keeps its accessible name.",
+		apply: (text) =>
+			text.replace(
+				'<span role="img" aria-label="Reconnecting to live updates" title="Reconnecting to live updates" class="ml-auto w-1.5 h-1.5 rounded-full flex-shrink-0 bg-amber-400 ws-reconnect-pulse">\n</span>\n',
+				[
+					'<span class="ml-auto flex items-center gap-1.5">',
+					'<span aria-hidden="true" class="text-[11px] text-muted-foreground">Reconnecting</span>',
+					'<span role="img" aria-label="Reconnecting to live updates" title="Reconnecting to live updates" class="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-amber-400 ws-reconnect-pulse">',
+					"</span>",
+					"</span>",
+					"",
+				].join("\n"),
+			),
+	},
+	{
 		id: "H4-no-sessions-nav-item",
 		golden: "shell",
 		reason:

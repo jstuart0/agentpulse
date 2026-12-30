@@ -244,7 +244,7 @@ function AnalysisView({ interactive }: { interactive: boolean }) {
 				aria-labelledby={TAB_IDS.worklog.tab}
 				hidden={tab !== "worklog"}
 			>
-				{tab === "worklog" && <WorklogTab />}
+				{tab === "worklog" && <WorklogTab aiActive={interactive} />}
 			</div>
 
 			<div

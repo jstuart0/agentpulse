@@ -8,7 +8,7 @@ import { useUpdateSync } from "../hooks/useUpdateSync.js";
 import { isAiDisabledError } from "../lib/api-errors.js";
 import { type InboxWorkItem, type LabsFlag, api } from "../lib/api.js";
 import { isAnyDialogOpen } from "../lib/dialog-open.js";
-import { WS_DOT_LABELS } from "../lib/display-text.js";
+import { WS_DOT_LABELS, WS_DOT_SHORT } from "../lib/display-text.js";
 import { formatProviderLabel } from "../lib/formatProviderLabel.js";
 import { readInboxViewed, writeInboxViewed } from "../lib/inbox-viewed.js";
 import { drawerItems, navItemCurrent } from "../lib/nav-items.js";
@@ -494,13 +494,21 @@ function MobileWsDot() {
 			: wsState === "reconnecting"
 				? "bg-amber-400 ws-reconnect-pulse"
 				: "bg-red-400/70";
+	const short = WS_DOT_SHORT[wsState];
 	return (
-		<span
-			role="img"
-			aria-label={WS_DOT_LABELS[wsState]}
-			title={WS_DOT_LABELS[wsState]}
-			className={`ml-auto w-1.5 h-1.5 rounded-full flex-shrink-0 ${colorClass}`}
-		/>
+		<span className="ml-auto flex items-center gap-1.5">
+			{short && (
+				<span aria-hidden="true" className="text-[11px] text-muted-foreground">
+					{short}
+				</span>
+			)}
+			<span
+				role="img"
+				aria-label={WS_DOT_LABELS[wsState]}
+				title={WS_DOT_LABELS[wsState]}
+				className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${colorClass}`}
+			/>
+		</span>
 	);
 }
 

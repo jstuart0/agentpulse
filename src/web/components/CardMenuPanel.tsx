@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { CardMenuItem, CardMenuItemId } from "../lib/card-menu.js";
+import { type CardMenuItem, type CardMenuItemId, focusAfterChoice } from "../lib/card-menu.js";
 import { cardMenuPanelId } from "./CardActionMenu.js";
 
 /** The opened row of a phone card's menu. Its own chunk: nobody pays for it until a card's "..." is pressed. */
@@ -40,6 +40,7 @@ export function CardMenuPanel({
 					onClick={(e) => {
 						onChoose(item.id, e);
 						onClose();
+						if (focusAfterChoice(item.id) === "menu_button") returnFocusTo.current?.focus();
 					}}
 					className={`min-h-[44px] rounded-md border px-3 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
 						item.danger

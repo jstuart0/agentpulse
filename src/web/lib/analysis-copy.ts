@@ -206,6 +206,7 @@ export const WORKLOG = {
 	loadingDays: "Loading days…",
 	retry: "Retry",
 	disabledReason: "Turn on the daily work log to generate a day.",
+	aiUnavailableReason: "AI is paused or turned off, so a log can't be generated right now.",
 	beforeStart: "This day is before the log was turned on, so it can't be generated.",
 	dayZone: (zone: string) => `This day was cut at midnight in ${zone}.`,
 	lastAttemptFailed: (reason: string) => `The last attempt didn't finish: ${reason}`,

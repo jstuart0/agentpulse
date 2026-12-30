@@ -8,6 +8,15 @@ export interface CardMenuItem {
 }
 
 /**
+ * Where focus goes once an item is chosen and the row closes. Rename focuses its own input and Delete opens a
+ * confirm row that focuses Cancel, so neither may be overridden; Pin and Archive have nowhere else to put it, and
+ * without this it would fall to the page body.
+ */
+export function focusAfterChoice(id: CardMenuItemId): "menu_button" | "action_owns_focus" {
+	return id === "rename" || id === "delete" ? "action_owns_focus" : "menu_button";
+}
+
+/**
  * What the phone card's "⋯" menu offers, from the same rules the desktop hover buttons follow: Rename, Pin and
  * (for an inactive session) Archive and Delete, each only where the viewer may. Order is fixed.
  */

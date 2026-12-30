@@ -17,9 +17,23 @@ describe("page registry (M5)", () => {
 		for (const key of keys) {
 			const e = PAGE_REGISTRY[key];
 			const cls = currentHeadingClass(key, "text-xl");
-			if (norm(e.heading) === norm(e.tab)) expect({ key, cls }).toEqual({ key, cls: "sr-only" });
+			if (norm(e.heading) === norm(e.tab))
+				expect({ key, cls }).toEqual({ key, cls: "text-xl md:sr-only" });
 			else expect({ key, cls }).toEqual({ key, cls: "text-xl" });
 		}
+	});
+
+	test("a heading that repeats the tab is still drawn below md (the nav is a closed drawer there) and hidden only from md up", () => {
+		let checked = 0;
+		for (const key of keys) {
+			if (headingIsVisible(key)) continue;
+			const tokens = currentHeadingClass(key, "text-xl").split(" ");
+			expect(tokens).not.toContain("sr-only");
+			expect(tokens).toContain("md:sr-only");
+			expect(tokens).toContain("text-xl");
+			checked++;
+		}
+		expect(checked).toBeGreaterThan(0);
 	});
 
 	test("the rule has both outcomes in the registry (a positive control)", () => {

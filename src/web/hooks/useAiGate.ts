@@ -20,6 +20,7 @@ export async function retryAiGate(
 /** The AI gate for a page, from the shared AI status (loaded once for the app) and the viewer's role. */
 export function useAiGate(page: AiPage): { gate: AiGate; retry: (reload: () => void) => void } {
 	const status = useAiStatusStore((s) => s.status);
+	const loadState = useAiStatusStore((s) => s.loadState);
 	const load = useAiStatusStore((s) => s.load);
 	const refresh = useAiStatusStore((s) => s.refresh);
 	const askOn = useLabsStore((s) => s.isEnabled("askAssistant"));
@@ -33,6 +34,7 @@ export function useAiGate(page: AiPage): { gate: AiGate; retry: (reload: () => v
 		canTurnOn: !ui.adminSettingsLocked,
 		labsOn: page === "ask" ? askOn : true,
 		aiPanelVisible,
+		statusFailed: loadState === "error",
 	});
 	return { gate, retry: (reload) => void retryAiGate(refresh, reload) };
 }

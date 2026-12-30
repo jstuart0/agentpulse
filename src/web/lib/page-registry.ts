@@ -22,17 +22,17 @@ export interface PageEntry {
 	tab: string;
 	/** The page's own heading. */
 	heading: string;
-	/** `grid`: wide content (cards, tables). `reading`: text and forms. */
-	width: "grid" | "reading";
+	/** `grid`: cards and tables. `wide`: lists with side detail (what Inbox, Digest and Analysis draw today). `reading`: text and forms. */
+	width: "grid" | "wide" | "reading";
 }
 
 export const PAGE_REGISTRY: Record<PageKey, PageEntry> = {
 	dashboard: { tab: "Dashboard", heading: "Dashboard", width: "grid" },
 	search: { tab: "Search", heading: "Search", width: "reading" },
-	inbox: { tab: "Inbox", heading: "Operator inbox", width: "reading" },
-	digest: { tab: "Digest", heading: "Project digest", width: "reading" },
+	inbox: { tab: "Inbox", heading: "Operator inbox", width: "wide" },
+	digest: { tab: "Digest", heading: "Project digest", width: "wide" },
 	ask: { tab: "Ask", heading: "Ask", width: "grid" },
-	analysis: { tab: "Analysis", heading: "Analysis reports", width: "reading" },
+	analysis: { tab: "Analysis", heading: "Analysis reports", width: "wide" },
 	projects: { tab: "Projects", heading: "Projects", width: "reading" },
 	templates: { tab: "Templates", heading: "Session Templates", width: "grid" },
 	hosts: { tab: "Hosts", heading: "Hosts", width: "grid" },
@@ -48,12 +48,21 @@ export function headingIsVisible(page: PageKey): boolean {
 	return norm(entry.heading) !== norm(entry.tab);
 }
 
-/** The class an h1 gets in the Current layout. */
+/**
+ * The class an h1 gets in the Current layout. Below md the nav is a closed drawer, so the tab name isn't on
+ * screen and the heading is the only title the page has: it is drawn there and hidden from md up, where the
+ * sidebar already shows the tab.
+ */
 export function currentHeadingClass(page: PageKey, visibleClass: string): string {
-	return headingIsVisible(page) ? visibleClass : "sr-only";
+	return headingIsVisible(page) ? visibleClass : `${visibleClass} md:sr-only`;
 }
 
+/**
+ * The width a page's content uses. Reserved for Phase 5's PageShell (which will own the page's width and header
+ * block); until then only AiGatedPage's notice reads it, so its width matches the page it stands in for.
+ */
 export const PAGE_WIDTH_CLASS: Record<PageEntry["width"], string> = {
 	grid: "max-w-6xl",
+	wide: "max-w-5xl",
 	reading: "max-w-3xl",
 };

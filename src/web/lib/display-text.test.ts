@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { WS_DOT_LABELS, formatWhen, plural, toolCountLabel } from "./display-text.js";
+import { WS_DOT_LABELS, WS_DOT_SHORT, formatWhen, plural, toolCountLabel } from "./display-text.js";
 
 describe("plural and toolCountLabel", () => {
 	const cases: Array<[number, string]> = [
@@ -43,5 +43,13 @@ describe("WS_DOT_LABELS", () => {
 		expect(labels).toHaveLength(3);
 		expect(new Set(labels).size).toBe(3);
 		for (const label of labels) expect(label.length).toBeGreaterThan(5);
+	});
+});
+
+describe("WS_DOT_SHORT", () => {
+	test("the mobile bar says something in words whenever live updates are not on, and nothing when they are", () => {
+		expect(WS_DOT_SHORT.connected).toBeNull();
+		expect(WS_DOT_SHORT.reconnecting).toBe("Reconnecting");
+		expect(WS_DOT_SHORT.paused).toBeTruthy();
 	});
 });

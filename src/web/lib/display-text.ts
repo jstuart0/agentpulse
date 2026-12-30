@@ -41,3 +41,10 @@ export const WS_DOT_LABELS: Record<WsConnectionState, string> = {
 	reconnecting: "Reconnecting to live updates",
 	paused: "Live updates paused, refreshing by polling",
 };
+
+/** The words drawn beside the mobile dot when live updates are not on (null: connected, nothing to say). */
+export const WS_DOT_SHORT: Record<WsConnectionState, string | null> = {
+	connected: null,
+	reconnecting: "Reconnecting",
+	paused: "Updates paused",
+};

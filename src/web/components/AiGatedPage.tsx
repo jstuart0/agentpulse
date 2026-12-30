@@ -2,7 +2,10 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useAiGate } from "../hooks/useAiGate.js";
 import { type AiGate, type AiNotice, type AiPage, aiNotice, aiPageView } from "../lib/ai-gate.js";
+import { PAGE_REGISTRY, PAGE_WIDTH_CLASS } from "../lib/page-registry.js";
 import { LabsBadge } from "./LabsBadge.js";
+import { PageHeading } from "./PageHeading.js";
+import { SkeletonCardList } from "./SkeletonCard.js";
 
 const buttonClass =
 	"inline-flex min-h-[44px] items-center rounded border border-border bg-background px-3 py-1 text-xs text-foreground hover:bg-muted md:min-h-0";
@@ -67,21 +70,30 @@ export function AiGatedPage({
 	const { gate, retry } = useAiGate(page);
 	const view = aiPageView(page, gate);
 	const notice = aiNotice(page, gate);
+	const width = PAGE_WIDTH_CLASS[PAGE_REGISTRY[page].width];
 	if (!view.content) {
 		return (
-			<div className="mx-auto max-w-5xl space-y-4 p-4 md:p-6">
+			<div className={`mx-auto ${width} space-y-4 p-4 md:p-6`}>
 				<header className="flex items-center gap-2">
-					<h1 className="text-xl font-semibold">{title}</h1>
+					<PageHeading page={page} className="text-xl font-semibold">
+						{title}
+					</PageHeading>
 					<LabsBadge />
 				</header>
-				{notice && <AiNoticeCard notice={notice} onRetry={() => retry(onRetry)} />}
+				{notice ? (
+					<AiNoticeCard notice={notice} onRetry={() => retry(onRetry)} />
+				) : (
+					<output aria-label="Checking whether AI is on" className="block">
+						<SkeletonCardList count={2} lines={3} />
+					</output>
+				)}
 			</div>
 		);
 	}
 	return (
 		<>
 			{view.banner && notice && (
-				<div className="mx-auto max-w-5xl px-4 pt-4 md:px-6">
+				<div className={`mx-auto ${width} px-4 pt-4 md:px-6`}>
 					<AiNoticeCard notice={notice} onRetry={() => retry(onRetry)} compact />
 				</div>
 			)}

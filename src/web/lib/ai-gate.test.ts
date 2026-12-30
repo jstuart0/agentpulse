@@ -18,6 +18,11 @@ const gateFor = (over: Partial<AiGateInput>) => aiGate({ ...base, ...over });
 describe("aiGate: the state, from the two reads", () => {
 	const cases: Array<{ name: string; over: Partial<AiGateInput>; kind: AiGate["kind"] }> = [
 		{ name: "status not read yet", over: { status: null }, kind: "unknown" },
+		{
+			name: "status read failed and nothing held",
+			over: { status: null, statusFailed: true },
+			kind: "unavailable",
+		},
 		{ name: "AI on", over: {}, kind: "ready" },
 		{
 			name: "not built",
@@ -64,17 +69,24 @@ describe("aiPageView: what each page may still draw", () => {
 	const gates: Array<[string, AiGate]> = [
 		["unknown", { kind: "unknown" }],
 		["ready", { kind: "ready" }],
-		["not_built", { kind: "not_built" }],
+		["not_built", { kind: "not_built", canTurnOn: true }],
+		["unavailable", { kind: "unavailable" }],
 		["off", { kind: "off", canTurnOn: true, settingsPath: SETTINGS_AI_PATH }],
 		["paused", { kind: "paused", canTurnOn: true, settingsPath: SETTINGS_AI_PATH }],
 		["labs_off", { kind: "labs_off", canTurnOn: true }],
 	];
 	// page x gate -> [content, interactive, banner]
 	const expected: Record<string, Record<AiPage, [boolean, boolean, boolean]>> = {
-		unknown: Object.fromEntries(PAGES.map((p) => [p, [true, true, false]])) as never,
+		unknown: Object.fromEntries(PAGES.map((p) => [p, [false, false, false]])) as never,
+		unavailable: Object.fromEntries(PAGES.map((p) => [p, [false, false, false]])) as never,
 		ready: Object.fromEntries(PAGES.map((p) => [p, [true, true, false]])) as never,
 		not_built: Object.fromEntries(PAGES.map((p) => [p, [false, false, false]])) as never,
-		off: Object.fromEntries(PAGES.map((p) => [p, [false, false, false]])) as never,
+		off: {
+			ask: [false, false, false],
+			inbox: [true, false, true],
+			digest: [true, false, true],
+			analysis: [true, false, true],
+		},
 		labs_off: Object.fromEntries(PAGES.map((p) => [p, [false, false, false]])) as never,
 		paused: {
 			ask: [false, false, false],
@@ -101,9 +113,36 @@ describe("aiNotice: the words", () => {
 		}
 	});
 
+	test("a failed status read is a neutral, retryable notice with no raw code", () => {
+		for (const page of PAGES) {
+			const n = aiNotice(page, { kind: "unavailable" });
+			expect(n?.title).toBe("Couldn't check whether AI is on.");
+			expect(n?.retry).toBe(true);
+			expect(JSON.stringify(n)).not.toMatch(/ai_disabled|ai_paused/);
+		}
+	});
+
+	test("not built: someone who can't act is told to ask whoever runs the server, with no variable names", () => {
+		for (const page of PAGES) {
+			const n = aiNotice(page, { kind: "not_built", canTurnOn: false });
+			expect(n?.body).toContain("Ask whoever runs this server to set it up.");
+			expect(n?.body).not.toContain("AGENTPULSE_");
+		}
+	});
+
+	test("off with the AI panel behind Labs: the words say Labs first, then AI", () => {
+		for (const page of PAGES) {
+			const n = aiNotice(page, { kind: "off", canTurnOn: true, settingsPath: SETTINGS_LABS_PATH });
+			expect(n?.body).toContain("Turn on the AI panel in Labs, then turn AI on.");
+			expect(n?.action).toEqual({ label: "Open Labs", to: SETTINGS_LABS_PATH });
+			const open = aiNotice(page, { kind: "off", canTurnOn: true, settingsPath: SETTINGS_AI_PATH });
+			expect(open?.body).toContain("Turn AI on in Settings");
+		}
+	});
+
 	test("not built names both variables the build gate needs, and links the docs, for every page", () => {
 		for (const page of PAGES) {
-			const n = aiNotice(page, { kind: "not_built" });
+			const n = aiNotice(page, { kind: "not_built", canTurnOn: true });
 			expect(n?.title).toBe("AI isn't set up on this server.");
 			expect(n?.body).toContain("AGENTPULSE_AI_ENABLED=true");
 			expect(n?.body).toContain("AGENTPULSE_SECRETS_KEY");
@@ -168,7 +207,8 @@ describe("aiNotice: the words", () => {
 
 	test("no notice carries a raw error code", () => {
 		const kinds: AiGate[] = [
-			{ kind: "not_built" },
+			{ kind: "not_built", canTurnOn: true },
+			{ kind: "unavailable" },
 			{ kind: "off", canTurnOn: true, settingsPath: SETTINGS_AI_PATH },
 			{ kind: "paused", canTurnOn: true, settingsPath: SETTINGS_AI_PATH },
 			{ kind: "labs_off", canTurnOn: true },

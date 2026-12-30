@@ -9,6 +9,7 @@ import { HitlCard } from "../components/inbox/HitlCard.js";
 import { RiskyCard } from "../components/inbox/RiskyCard.js";
 import { StuckCard } from "../components/inbox/StuckCard.js";
 import { WatcherReportCard } from "../components/inbox/WatcherReportCard.js";
+import { AI_ANSWER_UNAVAILABLE } from "../lib/ai-gate.js";
 import { plainErrorMessage } from "../lib/api-errors.js";
 import { type ActionRequestDecision, type Inbox, type InboxWorkItem, api } from "../lib/api.js";
 import { useInboxSignalStore } from "../stores/inbox-signal-store.js";
@@ -53,12 +54,13 @@ export function InboxPage() {
 	const [reads, setReads] = useState(0);
 	return (
 		<AiGatedPage page="inbox" title="Operator inbox" onRetry={() => setReads((n) => n + 1)}>
-			{() => <InboxView key={reads} />}
+			{({ interactive }) => <InboxView key={reads} interactive={interactive} />}
 		</AiGatedPage>
 	);
 }
 
-function InboxView() {
+function InboxView({ interactive }: { interactive: boolean }) {
+	const disabledReason = interactive ? null : AI_ANSWER_UNAVAILABLE;
 	const [inbox, setInbox] = useState<Inbox | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
@@ -112,7 +114,14 @@ function InboxView() {
 	function renderCard(item: InboxWorkItem) {
 		switch (item.kind) {
 			case "hitl":
-				return <HitlCard key={`${item.kind}:${item.id}`} item={item} onDecide={handleHitlDecide} />;
+				return (
+					<HitlCard
+						key={`${item.kind}:${item.id}`}
+						item={item}
+						onDecide={handleHitlDecide}
+						disabledReason={disabledReason}
+					/>
+				);
 			case "stuck":
 				return <StuckCard key={`${item.kind}:${item.id}`} item={item} />;
 			case "risky":
@@ -143,6 +152,7 @@ function InboxView() {
 						key={`${item.kind}:${item.id}`}
 						item={item}
 						onDecide={handleActionDecide}
+						disabledReason={disabledReason}
 					/>
 				);
 		}
