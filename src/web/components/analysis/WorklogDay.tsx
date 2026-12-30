@@ -12,6 +12,7 @@ import {
 	editorCheck,
 	newerLine,
 	showVersions,
+	staysInUseLine,
 	versionName,
 	versionTime,
 } from "../../pages/worklog-edit-state.js";
@@ -178,8 +179,8 @@ export function WorklogDay({
 					</button>
 				)}
 			</div>
-			{view?.choiceToken && (generation.ok || generation.generating) && (
-				<p className="text-[11px] text-muted-foreground">{WORKLOG_EDIT.staysInUse}</p>
+			{view && staysInUseLine(view) && (generation.ok || generation.generating) && (
+				<p className="text-[11px] text-muted-foreground">{staysInUseLine(view)}</p>
 			)}
 			{generation.reason && (
 				<p id="wl-generate-reason" className="text-[11px] text-muted-foreground">

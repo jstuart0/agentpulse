@@ -31,7 +31,9 @@ import * as fx from "../test-utils/worklog-fixture.js";
 
 const { config } = await import("../config.js");
 const { initializeDatabase, getDb, getSqlite } = await import("../db/client.js");
-const { aiAnalysisRuns, analysisWorklogEdits } = await import("../db/schema/index.js");
+const { aiAnalysisRuns, analysisWorklogEdits, analysisWorklogStanding } = await import(
+	"../db/schema/index.js"
+);
 const { app } = await import("../app.js");
 const limits = await import("../services/analysis-request-limit.js");
 const wl = await import("../services/ai/analysis/worklog.js");
@@ -801,5 +803,63 @@ describe("work log versions: limits and input", () => {
 		]) {
 			await expectRefusal(res, 409, "analysis_disabled");
 		}
+	});
+});
+
+describe("work log versions: every write answers with its own token", () => {
+	afterEach(() => edits._setWorklogEditSeamsForTest(null));
+
+	/** Another tab's choice of the generated log, landing after this commit and before the day is reread. */
+	function anotherTabChooses(userId: string, runId: string, seen: { token?: string }) {
+		edits._setWorklogEditSeamsForTest({
+			afterCommit: async () => {
+				edits._setWorklogEditSeamsForTest(null);
+				const [row] = await getDb().select().from(analysisWorklogStanding);
+				const chosen = await edits.chooseWorklogVersion({
+					subject: `user:${userId}`,
+					date: DATE,
+					runId,
+					editId: null,
+					baseToken: row?.token ?? null,
+					viewer: { userId, keyId: null, role: "member", mode: "team" },
+				});
+				seen.token = chosen.token;
+			},
+		});
+	}
+
+	const answer = async (res: Response) =>
+		(await res.json()) as WorklogDayView & { writtenToken: string | null };
+
+	for (const write of ["save", "choose", "delete"] as const) {
+		test(`${write}: not the other tab's, so a later save on it conflicts`, async () => {
+			const t = await team();
+			const { runId } = await log(t.a.id);
+			const first = await saved(t.asA, runId, "one", null);
+			const other: { token?: string } = {};
+			anotherTabChooses(t.a.id, runId, other);
+			const res =
+				write === "save"
+					? await save(t.asA, runId, first.token, "two")
+					: write === "choose"
+						? await choose(t.asA, runId, first.editId, first.token)
+						: await remove(t.asA, first.editId, first.token);
+			const body = await answer(res);
+			expect(other.token).toBeString();
+			expect(body.writtenToken).toBeString();
+			expect(body.writtenToken).not.toBe(other.token);
+			await expectRefusal(
+				await save(t.asA, runId, body.writtenToken, "three"),
+				409,
+				"worklog_version_conflict",
+			);
+		});
+	}
+
+	test("a delete that wrote no token answers null", async () => {
+		const t = await team();
+		const { runId } = await log(t.a.id);
+		const editId = await fx.insertEdit({ runId });
+		expect((await answer(await remove(t.asA, editId, "none"))).writtenToken).toBeNull();
 	});
 });

@@ -184,7 +184,7 @@ Do NOT use `503 / ai_kill_switch_active` — that code was never shipped.
 - `GET /api/v1/ai/worklog/days` and `GET /api/v1/ai/worklog/days/:date` — the days with a log, and one day's version in use (a team admin may add `?subject=user:<id>`, audited)
 - `GET /api/v1/ai/worklog/days/:date/versions/:runId` (`?edit=<id>`) — one generated log or saved edit
 - `POST /api/v1/ai/worklog/days/:date/edits` — `{ runId, baseToken, text }`; saves a version and puts it in use
-- `PUT /api/v1/ai/worklog/days/:date/standing` — `{ runId, editId, baseToken }`; chooses the version in use (`editId: null` is the generated log)
+- `PUT /api/v1/ai/worklog/days/:date/standing` — `{ runId, editId, baseToken }`; chooses the version in use (`editId: null` is the generated log); all three writes answer the day plus `writtenToken`, the token that write left
 - `DELETE /api/v1/ai/worklog/days/:date/edits/:editId?baseToken=<token>|none` — removes one saved edit; only the person whose log it is may write
 - `GET`/`PUT /api/v1/ai/worklog/settings` and `POST /api/v1/ai/worklog/days/:date/generate`
 

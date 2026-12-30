@@ -340,4 +340,5 @@ export const WORKLOG_EDIT = {
 	useNew: "Use the new log",
 	viewIt: "View it",
 	staysInUse: "Your version stays in use. The new log is added to Versions.",
+	chosenStaysInUse: "The version you chose stays in use. The new log is added to Versions.",
 } as const;

@@ -1,18 +1,29 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { act } from "react";
-import type { WorklogDayView, WorklogVersionEntry } from "../../shared/analysis-worklog.js";
+import type {
+	WorklogDayView,
+	WorklogVersionEntry,
+	WorklogVersionView,
+} from "../../shared/analysis-worklog.js";
 import { analysisApi } from "../lib/analysis-api.js";
 import { WORKLOG_EDIT } from "../lib/analysis-copy.js";
 import { ApiError } from "../lib/api.js";
-import { _resetWorklogDraftsForTests, readDraft } from "../lib/worklog-draft.js";
+import { _resetWorklogDraftsForTests, readDraft, writeDraft } from "../lib/worklog-draft.js";
 import {
 	deferred,
+	fireVisibilityChange,
 	flush,
 	installDomStubs,
 	removeDomStubs,
 	renderHook,
+	setDocumentHidden,
 } from "../test-utils/render-hook.js";
-import { type UseWorklogDayOptions, type WorklogDayModel, useWorklogDay } from "./useWorklogDay.js";
+import {
+	type UseWorklogDayOptions,
+	WORKLOG_REREAD_MS,
+	type WorklogDayModel,
+	useWorklogDay,
+} from "./useWorklogDay.js";
 
 const DATE = "2033-03-09";
 const TAG = "anon";
@@ -65,6 +76,12 @@ const edited = (text: string, token: string, runId = "r1"): WorklogDayView =>
 		runId,
 	);
 
+/** A write's answer: the day, and the token the write left. */
+const wrote = (view: WorklogDayView, writtenToken: string | null = view.choiceToken ?? null) => ({
+	...view,
+	writtenToken,
+});
+
 const refused = (status: number, error: string) => () =>
 	Promise.reject(new ApiError(status, error, { error }));
 
@@ -83,12 +100,13 @@ afterEach(async () => {
 const announce = (message: string) => said.push(message);
 const onDaysChanged = () => {};
 
-async function mount() {
+async function mount(over: Partial<UseWorklogDayOptions> = {}) {
 	const hook = renderHook<UseWorklogDayOptions, WorklogDayModel>(useWorklogDay, {
 		date: DATE,
 		tag: TAG,
 		announce,
 		onDaysChanged,
+		...over,
 	});
 	mounted.push(hook);
 	await hook.render(hook.initial);
@@ -115,7 +133,7 @@ describe("saving", () => {
 		const sent: unknown[] = [];
 		analysisApi.saveWorklogEdit = async (_date, body) => {
 			sent.push(body);
-			return edited(body.text, "t1");
+			return wrote(edited(body.text, "t1"));
 		};
 		const m = await editing("mine");
 		await m.run((d) => d.save());
@@ -133,7 +151,7 @@ describe("saving", () => {
 		await m.run((d) => {
 			void d.reload();
 		});
-		analysisApi.saveWorklogEdit = async () => edited("mine", "t1");
+		analysisApi.saveWorklogEdit = async () => wrote(edited("mine", "t1"));
 		await m.run((d) => d.save());
 		late.resolve(generated());
 		await flush();
@@ -148,7 +166,7 @@ describe("saving", () => {
 		await m.run((d) => d.save());
 		expect(m.day().saveError).toBe(WORKLOG_EDIT.saveFailed);
 		expect(m.day().draft?.text).toBe("mine");
-		analysisApi.saveWorklogEdit = async () => edited("mine", "t1");
+		analysisApi.saveWorklogEdit = async () => wrote(edited("mine", "t1"));
 		await m.run((d) => d.save());
 		expect(m.day().draft).toBeNull();
 	});
@@ -174,7 +192,7 @@ describe("saving", () => {
 		const sent: unknown[] = [];
 		analysisApi.saveWorklogEdit = async (_date, body) => {
 			sent.push(body.baseToken);
-			return edited(body.text, "t10");
+			return wrote(edited(body.text, "t10"));
 		};
 		await m.run((d) => d.saveMine());
 		expect(sent).toEqual(["t9"]);
@@ -198,7 +216,7 @@ describe("saving", () => {
 				...(current.versions ?? []),
 				entry(body.runId === "r1" ? "r2" : "r1", null, false),
 			];
-			return current;
+			return wrote(current);
 		};
 		await n.run((d) => d.save());
 		expect(readDraft(TAG, DATE, "r2")?.baseToken).toBe("t1");
@@ -228,7 +246,7 @@ describe("removal", () => {
 		let saves = 0;
 		analysisApi.saveWorklogEdit = async () => {
 			saves++;
-			return gone();
+			return wrote(gone());
 		};
 		await m.run((d) => d.save());
 		expect(saves).toBe(0);
@@ -288,7 +306,7 @@ describe("deleting an edit", () => {
 		const sent: unknown[] = [];
 		analysisApi.deleteWorklogEdit = async (...args) => {
 			sent.push(args);
-			return generated({ choiceToken: "t2" });
+			return wrote(generated({ choiceToken: "t2" }));
 		};
 		const m = await asked();
 		expect(m.day().deleteAsk?.inUse).toBe(true);
@@ -357,7 +375,7 @@ describe("what a write says on screen", () => {
 
 		await step(generated(), () => model().startEdit());
 		await act(async () => model().type("mine"));
-		analysisApi.saveWorklogEdit = async () => edited("mine", "t1");
+		analysisApi.saveWorklogEdit = async () => wrote(edited("mine", "t1"));
 		await step(edited("mine", "t1"), () => model().save());
 		expect(model().confirmation).toBe(WORKLOG_EDIT.saved);
 		expect(said.filter((s) => s === WORKLOG_EDIT.saved)).toHaveLength(1);
@@ -365,16 +383,170 @@ describe("what a write says on screen", () => {
 		expect(model().confirmation).toBeNull();
 
 		const back = generated({ choiceToken: "t2" });
-		analysisApi.deleteWorklogEdit = async () => back;
+		analysisApi.deleteWorklogEdit = async () => wrote(back);
 		await step(back, () => model().confirmDelete());
 		expect(model().confirmation).toBe(WORKLOG_EDIT.deletedInUse);
 
 		const chosen = edited("mine", "t3");
-		analysisApi.chooseWorklogVersion = async () => chosen;
+		analysisApi.chooseWorklogVersion = async () => wrote(chosen);
 		await step(chosen, () => model().choose("r1", "e1"));
 		expect(model().confirmation).toBe(WORKLOG_EDIT.used);
 		// Another tab moved on: the line no longer describes what is shown.
 		await step(generated({ choiceToken: "t4" }), () => model().reload());
 		expect(model().confirmation).toBeNull();
+	});
+});
+
+describe("drafts follow the token the write itself left", () => {
+	/** Unsaved text on r2 and r1, both opened before anyone chose. */
+	async function twoDrafts() {
+		writeDraft(TAG, {
+			date: DATE,
+			runId: "r2",
+			editId: null,
+			baseToken: null,
+			text: "other draft",
+			original: "",
+			removed: false,
+		});
+		return editing("mine");
+	}
+
+	test("a save: another tab's later choice in the answer is never adopted", async () => {
+		const m = await twoDrafts();
+		analysisApi.saveWorklogEdit = async () => wrote(edited("theirs", "t2"), "t1");
+		await m.run((d) => d.save());
+		expect(readDraft(TAG, DATE, "r2")?.baseToken).toBe("t1");
+		expect(m.day().confirmation).toBeNull();
+	});
+
+	test("a choice: the same", async () => {
+		const m = await twoDrafts();
+		analysisApi.chooseWorklogVersion = async () => wrote(edited("theirs", "t2"), "t1");
+		await m.run((d) => d.choose("r1", "e1"));
+		expect(readDraft(TAG, DATE, "r2")?.baseToken).toBe("t1");
+	});
+
+	test("a delete that wrote no token moves nothing", async () => {
+		current = edited("mine", "t1");
+		const m = await mount();
+		writeDraft(TAG, {
+			date: DATE,
+			runId: "r2",
+			editId: null,
+			baseToken: null,
+			text: "other draft",
+			original: "",
+			removed: false,
+		});
+		await m.run((d) => d.askDelete());
+		analysisApi.deleteWorklogEdit = async () => wrote(generated({ choiceToken: "t9" }), null);
+		await m.run((d) => d.confirmDelete());
+		expect(readDraft(TAG, DATE, "r2")?.baseToken).toBeNull();
+	});
+});
+
+describe("an open day is read again", () => {
+	const removedDay = () =>
+		generated({
+			state: "tombstone",
+			markdown: null,
+			draftText: null,
+			canEdit: false,
+			versions: [{ ...entry("r1", null, true), removed: true }],
+		});
+	const regainFocus = async () => {
+		await act(async () => {
+			window.dispatchEvent(new Event("focus"));
+		});
+		await flush();
+	};
+
+	test("on focus: a removed log goes, and an unchanged editor closes", async () => {
+		const m = await mount();
+		await m.run((d) => d.startEdit());
+		current = removedDay();
+		await regainFocus();
+		expect(m.day().view?.state).toBe("tombstone");
+		expect(m.day().shown).toBeNull();
+		expect(m.day().draft).toBeNull();
+	});
+
+	test("on becoming visible: changed text stays, and can't be saved", async () => {
+		const m = await editing("mine");
+		current = removedDay();
+		await act(async () => fireVisibilityChange(false));
+		await flush();
+		expect(m.day().draft).toMatchObject({ text: "mine", removed: true, baseToken: null });
+		let saves = 0;
+		analysisApi.saveWorklogEdit = async () => {
+			saves++;
+			return wrote(edited("mine", "t1"));
+		};
+		await m.run((d) => d.save());
+		expect(saves).toBe(0);
+	});
+
+	test("every so often while visible, and not while hidden", async () => {
+		let reads = 0;
+		analysisApi.getWorklogDay = async () => {
+			reads++;
+			return current;
+		};
+		await mount({ rereadMs: 20 });
+		setDocumentHidden(true);
+		await flush(60);
+		const hiddenReads = reads;
+		await act(async () => fireVisibilityChange(true));
+		expect(reads).toBe(hiddenReads);
+		setDocumentHidden(false);
+		current = removedDay();
+		await flush(80);
+		expect(reads).toBeGreaterThan(hiddenReads);
+		expect(WORKLOG_REREAD_MS).toBe(30_000);
+	});
+
+	test("nothing changed: the view, the draft, focus and the announcer are left alone", async () => {
+		const m = await editing("mine");
+		const before = { view: m.day().view, draft: m.day().draft, focus: m.day().focus };
+		current = generated();
+		said.length = 0;
+		await regainFocus();
+		expect(m.day().view).toBe(before.view);
+		expect(m.day().draft).toBe(before.draft);
+		expect(m.day().focus).toBe(before.focus);
+		expect(said).toEqual([]);
+	});
+
+	test("a failed read changes nothing", async () => {
+		const m = await editing("mine");
+		const view = m.day().view;
+		analysisApi.getWorklogDay = refused(500, "boom");
+		await regainFocus();
+		expect(m.day().view).toBe(view);
+		expect(m.day().loadError).toBeNull();
+		expect(m.day().draft?.text).toBe("mine");
+	});
+
+	test("an opened version is read again, and closes when it is gone", async () => {
+		current = edited("mine", "t1");
+		analysisApi.getWorklogVersion = async () =>
+			({ run: { kind: "run", id: "r1" }, edit: null }) as unknown as WorklogVersionView;
+		const m = await mount();
+		await m.run((d) => d.openVersion(entry("r1", null, false)));
+		expect(m.day().opened).not.toBeNull();
+		analysisApi.getWorklogVersion = refused(409, "worklog_version_gone");
+		await regainFocus();
+		expect(m.day().opened).toBeNull();
+	});
+
+	test("the other version's text in a conflict goes with its log", async () => {
+		const m = await editing("mine");
+		current = edited("theirs", "t9");
+		analysisApi.saveWorklogEdit = refused(409, "worklog_version_conflict");
+		await m.run((d) => d.save());
+		current = { ...removedDay(), choiceToken: "t9" };
+		await regainFocus();
+		expect(m.day().conflict?.otherText ?? null).toBeNull();
 	});
 });

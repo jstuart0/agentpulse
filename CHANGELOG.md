@@ -14,7 +14,7 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ### Added
 
-- **Edit the daily work log (same Labs flag, `analysisReports`).** Edit your own day's log as plain text, keep earlier versions, choose which one is in use, and delete any edit you saved. The last 20 edits of each generated log are kept, up to 64,000 characters each. An edit is removed with the log it came from. **What you type is stored as typed: passwords and keys are not masked**, and in team mode an admin can read saved versions (logged). API keys and MCP can't read or write them. Capability `analysisWorklogEdit`. (AGEN-166)
+- **Edit the daily work log (same Labs flag, `analysisReports`).** Edit your own day's log as plain text, keep earlier versions, choose which one is in use, and delete any edit you saved. The last 20 edits of each generated log are kept, up to 64,000 characters each. An edit is removed with the log it came from. **What you type is stored as typed: passwords and keys are not masked**, and in team mode an admin can read saved versions (logged). API keys and MCP can't read or write them. Capability `analysisWorklogEdit`. (AGEN-166) An open day is read again when you return to the page and every 30 seconds while it's visible, so a log removed elsewhere leaves the screen.
 
 ### Changed
 

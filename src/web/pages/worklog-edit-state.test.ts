@@ -27,6 +27,7 @@ import {
 	removalVerdict,
 	screenVersion,
 	showVersions,
+	staysInUseLine,
 	versionName,
 	versionRow,
 	versionTime,
@@ -345,5 +346,24 @@ describe("overlapping answers", () => {
 		const second = order.begin(DATE);
 		expect(second.claim(DATE)).toBe(true);
 		expect(first.claim(DATE)).toBe(false);
+	});
+});
+
+describe("what stays in use while a new log is written", () => {
+	const view = (edit: unknown) => ({ choiceToken: "t1", edit }) as unknown as WorklogDayView;
+
+	test("an edit is the person's version; the generated log is the one they chose", () => {
+		expect(staysInUseLine(view({ id: "e1" }))).toBe(
+			"Your version stays in use. The new log is added to Versions.",
+		);
+		expect(staysInUseLine(view(null))).toBe(
+			"The version you chose stays in use. The new log is added to Versions.",
+		);
+	});
+
+	test("nothing before anyone has chosen", () => {
+		expect(
+			staysInUseLine({ choiceToken: null, edit: null } as unknown as WorklogDayView),
+		).toBeNull();
 	});
 });

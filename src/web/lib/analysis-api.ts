@@ -14,6 +14,7 @@ import type {
 	WorklogSettings,
 	WorklogSettingsInput,
 	WorklogVersionView,
+	WorklogWriteView,
 } from "../../shared/analysis-worklog.js";
 import { request } from "./api.js";
 
@@ -52,7 +53,7 @@ export const analysisApi = {
 		date: string,
 		body: { runId: string; baseToken: string | null; text: string },
 	) =>
-		request<WorklogDayView>(`/ai/worklog/days/${encodeURIComponent(date)}/edits`, {
+		request<WorklogWriteView>(`/ai/worklog/days/${encodeURIComponent(date)}/edits`, {
 			method: "POST",
 			body: JSON.stringify(body),
 		}),
@@ -60,12 +61,12 @@ export const analysisApi = {
 		date: string,
 		body: { runId: string; editId: string | null; baseToken: string | null },
 	) =>
-		request<WorklogDayView>(`/ai/worklog/days/${encodeURIComponent(date)}/standing`, {
+		request<WorklogWriteView>(`/ai/worklog/days/${encodeURIComponent(date)}/standing`, {
 			method: "PUT",
 			body: JSON.stringify(body),
 		}),
 	deleteWorklogEdit: (date: string, editId: string, baseToken: string | null) =>
-		request<WorklogDayView>(
+		request<WorklogWriteView>(
 			`/ai/worklog/days/${encodeURIComponent(date)}/edits/${encodeURIComponent(
 				editId,
 			)}?baseToken=${encodeURIComponent(baseToken ?? "none")}`,

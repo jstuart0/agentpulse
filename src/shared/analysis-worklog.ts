@@ -131,6 +131,15 @@ export interface WorklogDayView {
 	versions?: WorklogVersionEntry[];
 }
 
+/** The answer to a save, a choice or a deletion. */
+export interface WorklogWriteView extends WorklogDayView {
+	/**
+	 * The choice token the write's own transaction left, which the day's `choiceToken` may already have passed.
+	 * Null for a deletion on a day nobody had chosen on.
+	 */
+	writtenToken: string | null;
+}
+
 export interface WorklogEdit {
 	id: string;
 	/** Numbered per generated log and never reused, so gaps are normal. */

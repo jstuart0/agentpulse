@@ -245,6 +245,12 @@ export function deleteDialogLines(
 	];
 }
 
+/** Said beside Generate once a version has been chosen: a new log won't replace it. */
+export function staysInUseLine(view: WorklogDayView): string | null {
+	if (!view.choiceToken) return null;
+	return view.edit ? WORKLOG_EDIT.staysInUse : WORKLOG_EDIT.chosenStaysInUse;
+}
+
 /**
  * Which answers about one day may be applied: only for the date on screen, and in applied order. Call
  * `markApplied` on a change of date and around every write, so a poll begun earlier can't put the old version back.

@@ -44,6 +44,8 @@ interface Seams {
 	afterChecks?: () => Promise<void>;
 	/** The caller judged the run visible and is about to read an edit's text. */
 	beforeTextRead?: () => Promise<void>;
+	/** A write committed and nothing has been reread. */
+	afterCommit?: () => Promise<void>;
 }
 
 let seams: Seams = {};
@@ -194,6 +196,12 @@ async function swapStanding(
 	return token;
 }
 
+async function committed<T>(write: Promise<T>): Promise<T> {
+	const result = await write;
+	await seams.afterCommit?.();
+	return result;
+}
+
 /** Saves a new version and puts it in use. A throw leaves nothing written. */
 export async function saveWorklogEdit(
 	input: SaveEditInput,
@@ -203,7 +211,7 @@ export async function saveWorklogEdit(
 	}
 	const body = wellFormedText(input.text.replace(/\r\n/g, "\n"));
 	const editId = crypto.randomUUID();
-	return withTransaction(async (tx) => {
+	const write = withTransaction(async (tx) => {
 		await requireReadableRun(tx, input);
 		const token = await swapStanding(tx, { ...input, editId });
 		const [counter] = await tx
@@ -230,11 +238,12 @@ export async function saveWorklogEdit(
 		}
 		return { editId, version, token, prunedEditId: over[0] ?? null };
 	});
+	return committed(write);
 }
 
 /** Puts an existing version in use: one of the run's edits, or its generated log. */
 export async function chooseWorklogVersion(input: ChooseVersionInput): Promise<{ token: string }> {
-	return withTransaction(async (tx) => {
+	const write = withTransaction(async (tx) => {
 		await requireReadableRun(tx, input);
 		if (input.editId !== null) {
 			const [edit] = await tx
@@ -251,6 +260,7 @@ export async function chooseWorklogVersion(input: ChooseVersionInput): Promise<{
 		}
 		return { token: await swapStanding(tx, input) };
 	});
+	return committed(write);
 }
 
 /**
@@ -261,7 +271,7 @@ export async function chooseWorklogVersion(input: ChooseVersionInput): Promise<{
 export async function deleteWorklogEdit(
 	input: DeleteEditInput,
 ): Promise<{ runId: string; version: number; token: string | null; wasInUse: boolean }> {
-	return withTransaction(async (tx) => {
+	const write = withTransaction(async (tx) => {
 		const [found] = await tx
 			.select({ runId: analysisWorklogEdits.runId })
 			.from(analysisWorklogEdits)
@@ -318,6 +328,7 @@ export async function deleteWorklogEdit(
 			wasInUse: standing?.editId === input.editId,
 		};
 	});
+	return committed(write);
 }
 
 /** The chosen version of each date in `[from, to]`, by date. */

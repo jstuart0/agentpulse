@@ -393,7 +393,8 @@ aiWorklogRouter.post("/ai/worklog/days/:date/edits", limitEditBody, async (c) =>
 			chars: text.replace(/\r\n/g, "\n").length,
 			prunedEditId: saved.prunedEditId,
 		});
-		return c.json(await worklogDayView(caller.subject, date, caller.viewer), 201);
+		const view = await worklogDayView(caller.subject, date, caller.viewer);
+		return c.json({ ...view, writtenToken: saved.token }, 201);
 	});
 });
 
@@ -414,7 +415,7 @@ aiWorklogRouter.put("/ai/worklog/days/:date/standing", limitBody, async (c) => {
 		return refuse(c, { error: "invalid_body" });
 	}
 	return contained(c, async () => {
-		await chooseWorklogVersion({
+		const chosen = await chooseWorklogVersion({
 			subject: caller.subject,
 			date,
 			runId,
@@ -423,7 +424,8 @@ aiWorklogRouter.put("/ai/worklog/days/:date/standing", limitBody, async (c) => {
 			viewer: caller.viewer,
 		});
 		logAdminAction("worklog_version_chosen", await getRequestActor(c), { date, runId, editId });
-		return c.json(await worklogDayView(caller.subject, date, caller.viewer));
+		const view = await worklogDayView(caller.subject, date, caller.viewer);
+		return c.json({ ...view, writtenToken: chosen.token });
 	});
 });
 
@@ -451,7 +453,8 @@ aiWorklogRouter.delete("/ai/worklog/days/:date/edits/:editId", async (c) => {
 			version: removed.version,
 			wasInUse: removed.wasInUse,
 		});
-		return c.json(await worklogDayView(caller.subject, date, caller.viewer));
+		const view = await worklogDayView(caller.subject, date, caller.viewer);
+		return c.json({ ...view, writtenToken: removed.token });
 	});
 });
 

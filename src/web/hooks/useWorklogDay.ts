@@ -8,6 +8,7 @@ import type {
 	WorklogDayView,
 	WorklogVersionEntry,
 	WorklogVersionView,
+	WorklogWriteView,
 } from "../../shared/analysis-worklog.js";
 import { analysisApi } from "../lib/analysis-api.js";
 import { WORKLOG, WORKLOG_EDIT } from "../lib/analysis-copy.js";
@@ -37,6 +38,12 @@ import {
 	writeFailureText,
 } from "../pages/worklog-edit-state.js";
 import { WORKLOG_POLL_MS, shouldPollWorklog } from "../pages/worklog-view-state.js";
+
+/** How often an open day is read again while the page is visible: its log can be removed from elsewhere. */
+export const WORKLOG_REREAD_MS = 30_000;
+
+/** Equal answers from the same server: nothing to draw. */
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 export interface SaveConflict {
 	/** The choice token to save over, from the day as it is now. */
@@ -71,11 +78,18 @@ export interface UseWorklogDayOptions {
 	/** Whose drafts these are. */
 	tag: string;
 	announce: (message: string) => void;
-	/** A write or generation landed: the list of days is out of date. */
+	/** A write or generation landed, or the day changed elsewhere: the list of days is out of date. */
 	onDaysChanged: () => void;
+	rereadMs?: number;
 }
 
-export function useWorklogDay({ date, tag, announce, onDaysChanged }: UseWorklogDayOptions) {
+export function useWorklogDay({
+	date,
+	tag,
+	announce,
+	onDaysChanged,
+	rereadMs = WORKLOG_REREAD_MS,
+}: UseWorklogDayOptions) {
 	const [view, setView] = useState<WorklogDayView | null>(null);
 	const [opened, setOpened] = useState<WorklogVersionView | null>(null);
 	const [editingRun, setEditingRun] = useState<string | null>(null);
@@ -122,12 +136,64 @@ export function useWorklogDay({ date, tag, announce, onDaysChanged }: UseWorklog
 
 	/** A write's own answer: it beats every read begun before now. */
 	const apply = useCallback(
-		(next: WorklogDayView) => {
+		({ writtenToken, ...next }: WorklogWriteView) => {
 			order.markApplied();
 			if (alive.current) setView(next);
 		},
 		[order],
 	);
+
+	const viewRef = useRef(view);
+	viewRef.current = view;
+	const openedRef = useRef(opened);
+	openedRef.current = opened;
+
+	/**
+	 * Reads what is open again, unasked. A failure or an equal answer changes nothing, and an equal answer doesn't
+	 * claim its place in the order either, so it can't overtake a request the person is waiting on.
+	 */
+	const reread = useCallback(async () => {
+		if (document.hidden || inFlight.current) return;
+		const ticket = order.begin(date);
+		const open = openedRef.current;
+		const readDay = async () => {
+			try {
+				const res = await analysisApi.getWorklogDay(date);
+				if (!alive.current || same(res, viewRef.current) || !ticket.claim(date)) return;
+				setView(res);
+				setLoadError(null);
+				onDaysChanged();
+			} catch {
+				// The page keeps what it has; the next read tries again.
+			}
+		};
+		const readOpened = async () => {
+			if (open?.run.kind !== "run") return;
+			const replace = (next: WorklogVersionView | null) =>
+				setOpened((current) => (current === open ? next : current));
+			try {
+				const res = await analysisApi.getWorklogVersion(date, open.run.id, open.edit?.id ?? null);
+				if (alive.current && !same(res, open)) replace(res);
+			} catch (err) {
+				const code = refusalCode(err);
+				const gone = code === "worklog_version_gone" || code === "worklog_version_not_found";
+				if (alive.current && gone) replace(null);
+			}
+		};
+		await Promise.all([readDay(), readOpened()]);
+	}, [date, order, onDaysChanged]);
+
+	useEffect(() => {
+		const again = () => void reread();
+		const timer = setInterval(again, rereadMs);
+		window.addEventListener("focus", again);
+		document.addEventListener("visibilitychange", again);
+		return () => {
+			clearInterval(timer);
+			window.removeEventListener("focus", again);
+			document.removeEventListener("visibilitychange", again);
+		};
+	}, [reread, rereadMs]);
 
 	useEffect(() => {
 		alive.current = true;
@@ -188,6 +254,14 @@ export function useWorklogDay({ date, tag, announce, onDaysChanged }: UseWorklog
 		}
 	}, [view, editingRun, tag, date]);
 
+	// A conflict quotes the version in use; once that can't be shown, neither can the quote.
+	useEffect(() => {
+		if (!view || view.state === "log") return;
+		setConflict((c) =>
+			c && c.otherText !== null ? { ...c, otherText: null, showOther: false } : c,
+		);
+	}, [view]);
+
 	// The opened version closes when it is no longer listed, was removed, or became the one in use.
 	useEffect(() => {
 		if (!view?.versions || opened?.run.kind !== "run") return;
@@ -201,8 +275,9 @@ export function useWorklogDay({ date, tag, announce, onDaysChanged }: UseWorklog
 	const drafts = changedDrafts(tag, date);
 	const shown = view ? screenVersion(view, opened) : null;
 
-	const succeeded = (message: string, next: WorklogDayView) =>
-		setWritten({ message, token: next.choiceToken ?? null });
+	/** The token the write left, or the day's when the write left none (a delete) or its answer was lost. */
+	const succeeded = (message: string, next: WorklogDayView, token?: string | null) =>
+		setWritten({ message, token: token ?? next.choiceToken ?? null });
 
 	function closeEditor() {
 		setEditingRun(null);
@@ -284,29 +359,30 @@ export function useWorklogDay({ date, tag, announce, onDaysChanged }: UseWorklog
 		setWritten(null);
 		order.markApplied();
 
-		const done = (next: WorklogDayView) => {
-			const token = next.choiceToken ?? null;
-			settleSavedDraft(tag, date, runId, text, token);
-			// The other drafts follow only when the answer shows our own write, not a later one.
-			if (isOwnSave(next, current)) moveDraftTokens(tag, date, baseToken, token);
-			apply(next);
+		// `written` is the token our own transaction left. Drafts follow only that, never the day's: another tab may
+		// have moved the day on since. A lost answer leaves none, so they stay and conflict.
+		const done = (next: WorklogDayView, written: string | null) => {
+			settleSavedDraft(tag, date, runId, text, written ?? baseToken);
+			if (written !== null) moveDraftTokens(tag, date, baseToken, written);
 			onDaysChanged();
 			announce(WORKLOG_EDIT.saved);
 			if (!alive.current) return;
 			closeEditor();
 			setOpened(null);
-			succeeded(WORKLOG_EDIT.saved, next);
+			succeeded(WORKLOG_EDIT.saved, next, written);
 			moveFocus("heading");
 		};
 
 		try {
-			done(await analysisApi.saveWorklogEdit(date, { runId, baseToken, text }));
+			const res = await analysisApi.saveWorklogEdit(date, { runId, baseToken, text });
+			apply(res);
+			done(res, res.writtenToken);
 		} catch (err) {
 			const code = refusalCode(err);
 			if (code === "worklog_version_conflict") {
 				const now = await load();
 				if (!now) setSaveError(WORKLOG_EDIT.saveFailed);
-				else if (isOwnSave(now, current)) done(now);
+				else if (isOwnSave(now, current)) done(now, null);
 				else if (alive.current) {
 					setConflict({
 						token: now.choiceToken ?? null,
@@ -372,26 +448,25 @@ export function useWorklogDay({ date, tag, announce, onDaysChanged }: UseWorklog
 		setWritten(null);
 		order.markApplied();
 
-		const done = (next: WorklogDayView) => {
-			if (isInUse(next, runId, editId)) {
-				moveDraftTokens(tag, date, baseToken, next.choiceToken ?? null);
-			}
-			apply(next);
+		const done = (next: WorklogDayView, written: string | null) => {
+			if (written !== null) moveDraftTokens(tag, date, baseToken, written);
 			onDaysChanged();
 			announce(WORKLOG_EDIT.used);
 			if (!alive.current) return;
 			setOpened(null);
-			succeeded(WORKLOG_EDIT.used, next);
+			succeeded(WORKLOG_EDIT.used, next, written);
 			moveFocus("heading");
 		};
 
 		try {
-			done(await analysisApi.chooseWorklogVersion(date, { runId, editId, baseToken }));
+			const res = await analysisApi.chooseWorklogVersion(date, { runId, editId, baseToken });
+			apply(res);
+			done(res, res.writtenToken);
 		} catch (err) {
 			const code = refusalCode(err);
 			if (code === "worklog_version_conflict") {
 				const now = await load();
-				if (now && isInUse(now, runId, editId)) done(now);
+				if (now && isInUse(now, runId, editId)) done(now, null);
 				else if (alive.current) {
 					setNotice(WORKLOG_EDIT.changed);
 					announce(WORKLOG_EDIT.changed);
@@ -440,11 +515,13 @@ export function useWorklogDay({ date, tag, announce, onDaysChanged }: UseWorklog
 
 		try {
 			const next = await analysisApi.deleteWorklogEdit(date, ask.editId, ask.baseToken);
-			moveDraftTokens(tag, date, ask.baseToken, next.choiceToken ?? null);
+			if (next.writtenToken !== null) {
+				moveDraftTokens(tag, date, ask.baseToken, next.writtenToken);
+			}
 			apply(next);
 			onDaysChanged();
 			const message = ask.inUse ? WORKLOG_EDIT.deletedInUse : WORKLOG_EDIT.deleted;
-			succeeded(message, next);
+			succeeded(message, next, next.writtenToken);
 			close(message);
 		} catch (err) {
 			const code = refusalCode(err);
