@@ -49,20 +49,98 @@ export function turnSettledNotification(session: StoppedSession): BrowserNotific
 /** This browser's own choice: "Notify on every turn" replaces the settled "your turn" notification. */
 export const NOTIFY_EVERY_TURN_KEY = "agentpulse-notify-every-turn";
 
-export function notifyEveryTurn(): boolean {
+/** This browser's own choice: a "New session" notification for every session that starts. Off until chosen. */
+export const NOTIFY_NEW_SESSION_KEY = "agentpulse-notify-new-session";
+
+function readLocalFlag(key: string): boolean {
 	try {
-		return window.localStorage.getItem(NOTIFY_EVERY_TURN_KEY) === "true";
+		return window.localStorage.getItem(key) === "true";
 	} catch {
 		return false;
 	}
 }
 
-export function setNotifyEveryTurn(on: boolean): void {
+function writeLocalFlag(key: string, on: boolean): void {
 	try {
-		window.localStorage.setItem(NOTIFY_EVERY_TURN_KEY, on ? "true" : "false");
+		window.localStorage.setItem(key, on ? "true" : "false");
 	} catch {
 		// Ignore storage failures: the choice just isn't remembered.
 	}
+}
+
+export const notifyEveryTurn = (): boolean => readLocalFlag(NOTIFY_EVERY_TURN_KEY);
+export const setNotifyEveryTurn = (on: boolean): void => writeLocalFlag(NOTIFY_EVERY_TURN_KEY, on);
+export const notifyNewSession = (): boolean => readLocalFlag(NOTIFY_NEW_SESSION_KEY);
+export const setNotifyNewSession = (on: boolean): void =>
+	writeLocalFlag(NOTIFY_NEW_SESSION_KEY, on);
+
+export type BlockedKind = "permission" | "watcher";
+
+/**
+ * A session that can't go on until the person acts. On by default and independent of "Notify on every turn":
+ * this is the one alert a hidden tab must never lose.
+ */
+export function blockedNotification(
+	kind: BlockedKind,
+	session: StoppedSession,
+	state: { hidden: boolean; inScope: boolean },
+): BrowserNotification | null {
+	if (!state.hidden || !state.inScope) return null;
+	const name = clean(session.displayName ?? "") || session.sessionId.slice(0, SHORT_ID_CHARS);
+	const directory = lastDirectory(session.cwd);
+	const title = kind === "permission" ? `${name} needs your approval` : `${name} needs your reply`;
+	return directory ? { title, body: `In ${directory}` } : { title };
+}
+
+interface WaitShape {
+	sessionId: string;
+	metadata?: Record<string, unknown> | null;
+}
+
+const BLOCKED_TRACKER_LIMIT = 1000;
+
+/**
+ * Remembers which waits were already announced, so one wait gives one notification however many times its
+ * session is redelivered. A wait is the session's outstanding permission ids (and anonymous count) and an
+ * opened watcher request's id; it is forgotten when it clears.
+ */
+export function createBlockedTracker() {
+	const permission = new Map<string, string>();
+	const watcher = new Set<string>();
+	return {
+		/** True when this update opens a wait not announced before. Call it for every update, hidden tab or not. */
+		permissionOpened(session: WaitShape): boolean {
+			const wait = session.metadata?.permissionWait as
+				| { ids?: unknown; anon?: unknown }
+				| null
+				| undefined;
+			const ids = Array.isArray(wait?.ids) ? wait.ids.map(String).sort() : [];
+			const anon = typeof wait?.anon === "number" ? wait.anon : 0;
+			if (ids.length === 0 && anon <= 0) {
+				permission.delete(session.sessionId);
+				return false;
+			}
+			const signature = `${ids.join(",")}|${anon}`;
+			if (permission.get(session.sessionId) === signature) return false;
+			permission.delete(session.sessionId);
+			permission.set(session.sessionId, signature);
+			if (permission.size > BLOCKED_TRACKER_LIMIT) {
+				const oldest = permission.keys().next().value;
+				if (oldest !== undefined) permission.delete(oldest);
+			}
+			return true;
+		},
+		/** True the first time a watcher request id is seen. */
+		watcherOpened(requestId: string): boolean {
+			if (watcher.has(requestId)) return false;
+			watcher.add(requestId);
+			if (watcher.size > BLOCKED_TRACKER_LIMIT) {
+				const oldest = watcher.values().next().value;
+				if (oldest !== undefined) watcher.delete(oldest);
+			}
+			return true;
+		},
+	};
 }
 
 export interface HiddenTabState {

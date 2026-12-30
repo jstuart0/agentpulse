@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useRef } from "react";
+import type { Inbox, Session } from "../../shared/types.js";
+import { request } from "../lib/api.js";
 import { BROWSER_WS_PATH } from "../lib/paths.js";
-import { hiddenTabNotification, notifyEveryTurn } from "../lib/turn-stopped-notification.js";
+import {
+	blockedNotification,
+	createBlockedTracker,
+	hiddenTabNotification,
+	notifyEveryTurn,
+	notifyNewSession,
+} from "../lib/turn-stopped-notification.js";
 import { useConnectionStore } from "../stores/connection-store.js";
 import { useDashboardScopeStore } from "../stores/dashboard-scope-store.js";
 import { useEventStore } from "../stores/event-store.js";
@@ -21,6 +29,11 @@ function sendNotification(title: string, body?: string) {
 		new Notification(title, { body, icon: "/assets/agentpulse-social.jpg" });
 	}
 }
+
+/** Sessions remembered from the live frames, which arrive whether or not the list shows them. */
+const KNOWN_SESSIONS_LIMIT = 500;
+/** An inbox request opened this long before the change that announced it is old news, not a new alert. */
+const FRESH_REQUEST_MS = 60_000;
 
 /** What the dashboard is showing and who is looking, read at the moment a message arrives. */
 function socketContext(): SocketContext {
@@ -61,6 +74,10 @@ export function useWebSocket(enabled = true) {
 
 	// Track previous isWorking state to detect transitions
 	const workingRef = useRef<Map<string, boolean>>(new Map());
+	// The latest frame of each session, kept apart from the filtered list: a session the view leaves out
+	// (another machine, another owner's tab) can still be the viewer's own and still need them.
+	const knownRef = useRef<Map<string, Session>>(new Map());
+	const blockedRef = useRef(createBlockedTracker());
 	// Count of consecutive WS failures with no successful open between
 	// them. After a few in a row we assume the SSO session expired and
 	// ask the app to reload (top-level nav completes the reauth dance).
@@ -68,6 +85,60 @@ export function useWebSocket(enabled = true) {
 	const FAILURE_RELOAD_THRESHOLD = 3;
 	// A paused socket's own slow attempt is under way: it stays "paused" unless it opens.
 	const pausedAttemptRef = useRef(false);
+
+	const remember = useCallback((session: Session) => {
+		const known = knownRef.current;
+		known.delete(session.sessionId);
+		known.set(session.sessionId, session);
+		if (known.size > KNOWN_SESSIONS_LIMIT) {
+			const oldest = known.keys().next().value;
+			if (oldest !== undefined) known.delete(oldest);
+		}
+	}, []);
+
+	/** The session as the list holds it, else as the live frames last showed it. */
+	const lookupSession = useCallback(
+		(sessionId: string): { session: Session; inStore: boolean } | undefined => {
+			const stored = useSessionStore.getState().sessions.find((s) => s.sessionId === sessionId);
+			if (stored) return { session: stored, inStore: true };
+			const known = knownRef.current.get(sessionId);
+			return known ? { session: known, inStore: false } : undefined;
+		},
+		[],
+	);
+
+	/** A watcher request opened: the inbox says which, filtered for this viewer. Only a hidden tab asks. */
+	const announceWatcherRequests = useCallback(
+		async (changedAt: unknown) => {
+			if (!document.hidden) return;
+			const at = typeof changedAt === "string" ? Date.parse(changedAt) : Number.NaN;
+			const inbox = await request<Inbox>("/ai/inbox?kinds=hitl&limit=20", undefined, {
+				background: true,
+			}).catch(() => null);
+			if (!inbox || !document.hidden) return;
+			for (const item of inbox.items) {
+				if (item.kind !== "hitl" || !blockedRef.current.watcherOpened(item.id)) continue;
+				const opened = Date.parse(item.openedAt);
+				if (Number.isFinite(at) && Number.isFinite(opened) && opened < at - FRESH_REQUEST_MS)
+					continue;
+				const found = lookupSession(item.sessionId);
+				const inScope = found
+					? planSessionMessage(found.session, found.inStore, socketContext()).notify
+					: !socketContext().teamMode;
+				const note = blockedNotification(
+					"watcher",
+					{
+						sessionId: item.sessionId,
+						displayName: item.sessionName ?? found?.session.displayName,
+						cwd: found?.session.cwd,
+					},
+					{ hidden: document.hidden, inScope },
+				);
+				if (note) sendNotification(note.title, note.body);
+			}
+		},
+		[lookupSession],
+	);
 
 	const connect = useCallback(() => {
 		const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -99,8 +170,10 @@ export function useWebSocket(enabled = true) {
 						// whether it may also raise a notification (the viewer's own sessions
 						// in team mode, everything in solo).
 						const plan = planSessionMessage(newSession, false, socketContext());
+						remember(newSession);
 						applySessionUpdate(newSession);
-						if (plan.notify) {
+						// Off until this browser opts in: starting a session is not a moment that needs the person.
+						if (plan.notify && notifyNewSession()) {
 							sendNotification(
 								"New session",
 								`${newSession.displayName || "Session"} started in ${newSession.cwd?.split("/").pop() || "unknown"}`,
@@ -126,7 +199,17 @@ export function useWebSocket(enabled = true) {
 						);
 						if (note) sendNotification(note.title, note.body);
 
+						// A wait that opened on this update: tracked for every update, announced only to a hidden tab.
+						if (blockedRef.current.permissionOpened(session)) {
+							const blocked = blockedNotification("permission", session, {
+								hidden: document.hidden,
+								inScope: plan.notify,
+							});
+							if (blocked) sendNotification(blocked.title, blocked.body);
+						}
+
 						workingRef.current.set(session.sessionId, session.isWorking);
+						remember(session);
 						applySessionUpdate(session);
 						break;
 					}
@@ -146,16 +229,18 @@ export function useWebSocket(enabled = true) {
 						}
 						break;
 					case "turn_settled": {
-						const stored = useSessionStore
-							.getState()
-							.sessions.find((existing) => existing.sessionId === msg.data.sessionId);
+						// The list may leave the session out (another machine, another owner's tab); the live
+						// frames still know it, and the same own-session policy decides whether to say anything.
+						const found = lookupSession(msg.data.sessionId);
+						const ctx = socketContext();
+						const session =
+							found?.session ?? (ctx.teamMode ? undefined : { sessionId: msg.data.sessionId });
+						const inScope = found
+							? planSessionMessage(found.session, found.inStore, ctx).notify
+							: !ctx.teamMode;
 						const note = hiddenTabNotification(
 							{ type: "turn_settled" },
-							{
-								hidden: document.hidden,
-								inScope: stored ? planSessionMessage(stored, true, socketContext()).notify : false,
-								stored,
-							},
+							{ hidden: document.hidden, inScope, stored: session },
 							notifyEveryTurn(),
 						);
 						if (note) sendNotification(note.title, note.body);
@@ -163,6 +248,7 @@ export function useWebSocket(enabled = true) {
 					}
 					case "inbox_changed":
 						useInboxSignalStore.getState().bump();
+						void announceWatcherRequests(msg.data?.at);
 						break;
 					case "heartbeat":
 						break;
@@ -207,7 +293,15 @@ export function useWebSocket(enabled = true) {
 		ws.onerror = () => {
 			ws.close();
 		};
-	}, [applySessionUpdate, addLiveEvent, markConnected, setWsState]);
+	}, [
+		applySessionUpdate,
+		addLiveEvent,
+		markConnected,
+		setWsState,
+		remember,
+		lookupSession,
+		announceWatcherRequests,
+	]);
 
 	useEffect(() => {
 		if (!enabled) return;

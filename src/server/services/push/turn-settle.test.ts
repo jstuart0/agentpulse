@@ -18,6 +18,8 @@ import {
 	configureTurnSettle,
 	flushSettle,
 	noteStop,
+	setTurnSettledListener,
+	startTurnSettle,
 } from "./turn-settle.js";
 
 const SETTLE = 30_000;
@@ -440,5 +442,39 @@ describe("bounds, retry and the drop log", () => {
 			{ reason: "overflow", count: 1 },
 			{ reason: "overflow", count: 2 },
 		]);
+	});
+});
+
+describe("the web frame listener (the production handover, not a stand-in sink)", () => {
+	function start(readRow: (sessionId: string, busy: Set<string>) => SettleRowState) {
+		const clock = manualScheduler();
+		const busy = new Set<string>();
+		const heard: string[] = [];
+		setTurnSettledListener((sessionId) => heard.push(sessionId));
+		startTurnSettle({
+			scheduler: clock.scheduler,
+			isIngestBusy: (sessionId) => busy.has(sessionId),
+			readSettleState: async (sessionId) => readRow(sessionId, busy),
+		});
+		return { clock, heard };
+	}
+
+	test("a valid settled turn is announced once", async () => {
+		const { clock, heard } = start(() => validRow());
+		noteStop("s1", stop());
+		await clock.advance(SETTLE);
+		await _turnSettleIdleForTest();
+		expect(heard).toEqual(["s1"]);
+	});
+
+	test("a prompt queued during the row read is not announced (the turn moved on)", async () => {
+		const { clock, heard } = start((sessionId, busy) => {
+			busy.add(sessionId); // the prompt lands while the row is being read
+			return validRow();
+		});
+		noteStop("s1", stop());
+		await clock.advance(SETTLE);
+		await _turnSettleIdleForTest();
+		expect(heard).toEqual([]);
 	});
 });

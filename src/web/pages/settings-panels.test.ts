@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { notifyEveryTurn, setNotifyEveryTurn } from "../lib/turn-stopped-notification.js";
+import {
+	notifyEveryTurn,
+	notifyNewSession,
+	setNotifyEveryTurn,
+	setNotifyNewSession,
+} from "../lib/turn-stopped-notification.js";
 import {
 	NOTIFY_EVERY_TURN_ROW,
+	NOTIFY_NEW_SESSION_ROW,
 	aiSettingsHref,
 	panelAnchorId,
 	panelFromSearch,
@@ -110,6 +116,15 @@ describe("notify on every turn toggle", () => {
 		expect(store.get("agentpulse-notify-every-turn")).toBe("true");
 		setNotifyEveryTurn(false);
 		expect(notifyEveryTurn()).toBe(false);
+	});
+
+	test("notify when a session starts is off until chosen, independent of every-turn", () => {
+		expect(notifyNewSession()).toBe(false);
+		setNotifyNewSession(true);
+		expect(notifyNewSession()).toBe(true);
+		expect(notifyEveryTurn()).toBe(false);
+		expect(store.get("agentpulse-notify-new-session")).toBe("true");
+		expect(NOTIFY_NEW_SESSION_ROW.detail).toContain("This browser only.");
 	});
 
 	test("the row says what it does and that it is this browser's", () => {

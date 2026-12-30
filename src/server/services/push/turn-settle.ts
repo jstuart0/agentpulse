@@ -330,7 +330,8 @@ export function setTurnSettledListener(listener: ((sessionId: string) => void) |
 }
 
 async function dispatchSettled(info: SettledInfo): Promise<DispatchResult> {
-	if (info.attempt === 1) {
+	// Only a candidate that is still current is announced: a prompt queued during the row read has moved the turn on.
+	if (info.attempt === 1 && info.stillValid()) {
 		try {
 			settledListener?.(info.sessionId);
 		} catch {

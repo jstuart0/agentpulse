@@ -22,6 +22,7 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 ### Changed (notification noise)
 
 - **⚠ "Your turn" is sent once, after the agent has settled, at normal level.** `turn_completed` / `NEEDS_YOU_TURN` used to fire on every Stop at time-sensitive level. It now waits about 30 seconds after the agent stops, or up to 10 minutes while its subagents or scheduled work are reported in flight, and is skipped when you've answered, started a new turn, or the session is waiting on a permission or a watcher request. Best effort: an agent that reports no pending work (Codex, OpenCode, managed sessions, an older Claude Code) can get it early. A device that gets the every-turn push for a turn doesn't also get "Your turn" for it. A session ending sends it at once.
+- **The dashboard follows the same rule in a hidden tab.** It says "<name>: your turn" once the turn settles, and "<name> needs your approval" or "<name> needs your reply" when a permission wait or a watcher request opens. "Notify on every turn" (this browser only) swaps the settled notice for a "stopped" one on each turn. "New session" browser notifications are off until you turn on "Notify when a session starts".
 
 ### Added (AGEN-183)
 

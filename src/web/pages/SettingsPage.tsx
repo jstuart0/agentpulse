@@ -30,7 +30,12 @@ import {
 	themeToApply,
 } from "../lib/theme.js";
 import { transcriptSyncNotice } from "../lib/transcript-sync-notice.js";
-import { notifyEveryTurn, setNotifyEveryTurn } from "../lib/turn-stopped-notification.js";
+import {
+	notifyEveryTurn,
+	notifyNewSession,
+	setNotifyEveryTurn,
+	setNotifyNewSession,
+} from "../lib/turn-stopped-notification.js";
 import { useLabsStore } from "../stores/labs-store.js";
 import { useUiPrefsStore } from "../stores/ui-prefs-store.js";
 import { useUpdateStore } from "../stores/update-store.js";
@@ -41,7 +46,7 @@ import {
 	supervisorOnlyInstallCommand,
 	supervisorOnlyInstallUnavailableNote,
 } from "./hosts-view-state.js";
-import { NOTIFY_EVERY_TURN_ROW, panelAnchorId } from "./settings-panels.js";
+import { NOTIFY_EVERY_TURN_ROW, NOTIFY_NEW_SESSION_ROW, panelAnchorId } from "./settings-panels.js";
 import {
 	type FetchStatus,
 	type SettingsSectionId,
@@ -228,7 +233,16 @@ export function SettingsPage() {
 						</button>
 					</div>
 					<ProjectColorsToggle />
-					<NotifyEveryTurnToggle />
+					<BrowserLocalSwitch
+						row={NOTIFY_EVERY_TURN_ROW}
+						read={notifyEveryTurn}
+						write={setNotifyEveryTurn}
+					/>
+					<BrowserLocalSwitch
+						row={NOTIFY_NEW_SESSION_ROW}
+						read={notifyNewSession}
+						write={setNotifyNewSession}
+					/>
 				</section>
 			</>
 		),
@@ -695,21 +709,26 @@ function ProjectColorsToggle() {
 	);
 }
 
-function NotifyEveryTurnToggle() {
-	const [enabled, setEnabled] = useState(notifyEveryTurn());
+function BrowserLocalSwitch(props: {
+	row: { label: string; detail: string };
+	read: () => boolean;
+	write: (on: boolean) => void;
+}) {
+	const { row, read, write } = props;
+	const [enabled, setEnabled] = useState(read());
 	return (
 		<div className="flex items-center justify-between gap-4 border-t border-border pt-4 mt-4">
 			<div>
-				<p className="text-sm text-foreground">{NOTIFY_EVERY_TURN_ROW.label}</p>
-				<p className="text-xs text-muted-foreground">{NOTIFY_EVERY_TURN_ROW.detail}</p>
+				<p className="text-sm text-foreground">{row.label}</p>
+				<p className="text-xs text-muted-foreground">{row.detail}</p>
 			</div>
 			<button
 				type="button"
 				role="switch"
 				aria-checked={enabled}
-				aria-label={NOTIFY_EVERY_TURN_ROW.label}
+				aria-label={row.label}
 				onClick={() => {
-					setNotifyEveryTurn(!enabled);
+					write(!enabled);
 					setEnabled(!enabled);
 				}}
 				className="relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-ring"

@@ -70,6 +70,8 @@ async function finishedAfterWorking(socket: FakeSocket, session: (working: boole
 }
 
 const storage = new Map<string, string>();
+const setNewSession = (on: boolean) =>
+	storage.set("agentpulse-notify-new-session", on ? "true" : "false");
 const setEveryTurn = (on: boolean) =>
 	storage.set("agentpulse-notify-every-turn", on ? "true" : "false");
 
@@ -166,7 +168,8 @@ describe("notifications that must not fire", () => {
 		expect(notifications).toEqual([]);
 	});
 
-	test("someone else's new session doesn't notify; the viewer's own does", async () => {
+	test("someone else's new session doesn't notify; the viewer's own does, once this browser opts in", async () => {
+		setNewSession(true);
 		await deliver(socket, {
 			type: "session_created",
 			data: { session: row("s-hers", ALICE, true) },
@@ -392,6 +395,157 @@ describe("the settled frame and the every-turn opt-in (one notification per turn
 		setDocumentHidden(true);
 		await deliver(socket, settled("s-hers"));
 		await deliver(socket, settled("s-unknown"));
+		expect(notifications).toEqual([]);
+	});
+});
+
+describe("New session notifications are this browser's opt-in", () => {
+	const created = (id: string) => ({
+		type: "session_created",
+		data: { session: row(id, ME, true) },
+	});
+
+	test("by default a new session of the viewer's own, in a hidden or a visible tab, says nothing", async () => {
+		await deliver(socket, created("s-hidden"));
+		setDocumentHidden(false);
+		await deliver(socket, created("s-visible"));
+		expect(notifications).toEqual([]);
+	});
+
+	test("opted in, it says so", async () => {
+		setNewSession(true);
+		await deliver(socket, created("s-new"));
+		expect(notifications.map((n) => n.title)).toEqual(["New session"]);
+	});
+});
+
+describe("a settled turn for a session the list leaves out (own-session policy, not the list)", () => {
+	const settled = (sessionId: string) => ({ type: "turn_settled", data: { sessionId } });
+
+	test("the viewer's own session on another machine than the one on screen still says 'your turn'", async () => {
+		useDashboardScopeStore.setState({ host: "edge-02" });
+		const mine = { ...row("s-mine", ME, false), machine: "build-01" };
+		await deliver(socket, { type: "session_updated", data: { session: mine } });
+		expect(useSessionStore.getState().sessions).toEqual([]);
+		notifications.length = 0;
+		await deliver(socket, settled("s-mine"));
+		expect(notifications.map((n) => n.title)).toEqual(["s-mine: your turn"]);
+	});
+
+	test("someone else's session, and a session no frame has ever shown, say nothing in team mode", async () => {
+		await deliver(socket, {
+			type: "session_updated",
+			data: { session: row("s-hers", ALICE, false) },
+		});
+		await deliver(socket, settled("s-hers"));
+		await deliver(socket, settled("s-never-seen"));
+		expect(notifications).toEqual([]);
+	});
+});
+
+describe("a session that needs the person: a hidden tab hears it, on by default", () => {
+	const waiting = (id: string, owner: string | null, ids: string[], anon = 0) => ({
+		...row(id, owner, true),
+		metadata: { permissionWait: { ids, anon, prevStatus: null } },
+	});
+	const update = (session: unknown) => ({ type: "session_updated", data: { session } });
+	const inboxChanged = { type: "inbox_changed", data: { at: "2026-10-01T00:10:00Z" } };
+	const flush = () =>
+		act(async () => {
+			for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+		});
+	const hitl = (id: string, sessionId: string, openedAt = "2026-10-01T00:09:30Z") => ({
+		kind: "hitl",
+		id,
+		sessionId,
+		sessionName: sessionId,
+		openedAt,
+	});
+	let inboxItems: unknown[] = [];
+	let inboxCalls = 0;
+	const realFetch = globalThis.fetch;
+	beforeEach(() => {
+		inboxItems = [];
+		inboxCalls = 0;
+		globalThis.fetch = (async () => {
+			inboxCalls++;
+			return new Response(
+				JSON.stringify({ items: inboxItems, total: inboxItems.length, byKind: {} }),
+				{
+					status: 200,
+					headers: { "content-type": "application/json" },
+				},
+			);
+		}) as unknown as typeof fetch;
+	});
+	afterEach(() => {
+		globalThis.fetch = realFetch;
+	});
+
+	test("a permission wait opening on the viewer's session notifies a hidden tab, with every-turn off", async () => {
+		await deliver(socket, update(waiting("s-mine", ME, ["t1"])));
+		expect(notifications).toEqual([{ title: "s-mine needs your approval", body: "In proj" }]);
+	});
+
+	test("the same wait redelivered, or a second update of it, gives no second notification; a new wait does", async () => {
+		await deliver(socket, update(waiting("s-mine", ME, ["t1"])));
+		await deliver(socket, update(waiting("s-mine", ME, ["t1"])));
+		await deliver(socket, update(waiting("s-mine", ME, ["t1"], 0)));
+		expect(notifications).toHaveLength(1);
+		await deliver(socket, update(row("s-mine", ME, true)));
+		await deliver(socket, update(waiting("s-mine", ME, ["t2"])));
+		expect(notifications).toHaveLength(2);
+	});
+
+	test("an anonymous wait counts, and every-turn on doesn't change it", async () => {
+		storage.set("agentpulse-notify-every-turn", "true");
+		await deliver(socket, update(waiting("s-mine", ME, [], 1)));
+		expect(notifications.map((n) => n.title)).toEqual(["s-mine needs your approval"]);
+	});
+
+	test("a visible tab says nothing, and a wait that opened while visible isn't announced later", async () => {
+		setDocumentHidden(false);
+		await deliver(socket, update(waiting("s-mine", ME, ["t1"])));
+		setDocumentHidden(true);
+		await deliver(socket, update(waiting("s-mine", ME, ["t1"])));
+		expect(notifications).toEqual([]);
+	});
+
+	test("someone else's wait says nothing in team mode, and everything's in solo", async () => {
+		await deliver(socket, update(waiting("s-hers", ALICE, ["t1"])));
+		expect(notifications).toEqual([]);
+		useUserStore.setState({ mode: "solo", userId: null } as never);
+		await deliver(socket, update(waiting("s-hers-2", ALICE, ["t1"])));
+		expect(notifications.map((n) => n.title)).toEqual(["s-hers-2 needs your approval"]);
+	});
+
+	test("a watcher request opening on the viewer's session notifies a hidden tab, once", async () => {
+		await deliver(socket, update(row("s-mine", ME, false)));
+		inboxItems = [hitl("h1", "s-mine")];
+		await deliver(socket, inboxChanged);
+		await flush();
+		expect(notifications).toEqual([{ title: "s-mine needs your reply", body: "In proj" }]);
+		await deliver(socket, inboxChanged);
+		await flush();
+		expect(notifications).toHaveLength(1);
+		inboxItems = [hitl("h1", "s-mine"), hitl("h2", "s-mine")];
+		await deliver(socket, inboxChanged);
+		await flush();
+		expect(notifications).toHaveLength(2);
+	});
+
+	test("a visible tab doesn't even ask the inbox; an old request and someone else's say nothing", async () => {
+		setDocumentHidden(false);
+		inboxItems = [hitl("h1", "s-mine")];
+		await deliver(socket, inboxChanged);
+		await flush();
+		expect(inboxCalls).toBe(0);
+		setDocumentHidden(true);
+		await deliver(socket, update(row("s-mine", ME, false)));
+		await deliver(socket, update(row("s-hers", ALICE, false)));
+		inboxItems = [hitl("h-old", "s-mine", "2026-09-30T00:00:00Z"), hitl("h-hers", "s-hers")];
+		await deliver(socket, inboxChanged);
+		await flush();
 		expect(notifications).toEqual([]);
 	});
 });
