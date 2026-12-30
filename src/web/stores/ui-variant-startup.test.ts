@@ -15,6 +15,7 @@ interface Outcome {
 	marker: string | null;
 	cohort: string;
 	variant: string;
+	before: string;
 	storage: Record<string, string>;
 }
 
@@ -29,10 +30,11 @@ function startup(initial: Record<string, string>, viewer: string | null): Outcom
 		};
 		await import(${JSON.stringify(join(WEB, "lib/storage-snapshot.ts"))});
 		const { useUiVariantStore } = await import(${JSON.stringify(join(WEB, "stores/ui-variant-store.ts"))});
+		const before = useUiVariantStore.getState().variant;
 		useUiVariantStore.getState().adopt(${JSON.stringify(viewer)});
 		const s = useUiVariantStore.getState();
 		const key = "agentpulse.layoutCohort." + (s.viewer ?? "");
-		console.log(JSON.stringify({ marker: data.get(key) ?? null, cohort: s.cohort, variant: s.variant, storage: Object.fromEntries(data) }));
+		console.log(JSON.stringify({ marker: data.get(key) ?? null, cohort: s.cohort, variant: s.variant, before, storage: Object.fromEntries(data) }));
 	`;
 	const run = Bun.spawnSync([process.execPath, "-e", script], { cwd: WEB });
 	if (run.exitCode !== 0) throw new Error(run.stderr.toString());
@@ -79,6 +81,37 @@ describe("the cohort marker through the real startup order", () => {
 		const out = startup({ "agentpulse.uiVariant.anon": "current" }, null);
 		expect(out.marker).toBe("fresh");
 		expect(out.variant).toBe("current");
+	});
+});
+
+describe("the last-layout hint (no flash of Current for a stored Classic viewer)", () => {
+	test("a stored hint of classic is the state before adopt", () => {
+		const out = startup({ "agentpulse.uiVariant.last": "classic" }, "u1");
+		expect(out.before).toBe("classic");
+	});
+
+	test("no hint: Current before adopt", () => {
+		expect(startup({}, "u1").before).toBe("current");
+		expect(startup({ "agentpulse.uiVariant.last": "banana" }, "u1").before).toBe("current");
+	});
+
+	test("a different viewer's own choice wins after adopt, and the hint follows it", () => {
+		const out = startup(
+			{
+				"agentpulse.uiVariant.last": "classic",
+				"agentpulse.uiVariant.u2": "current",
+				"agentpulse.uiVariant.u1": "classic",
+			},
+			"u2",
+		);
+		expect(out.before).toBe("classic");
+		expect(out.variant).toBe("current");
+		expect(out.storage["agentpulse.uiVariant.last"]).toBe("current");
+	});
+
+	test("the hint alone doesn't make a browser existing", () => {
+		const out = startup({ "agentpulse.uiVariant.last": "classic" }, null);
+		expect(out.marker).toBe("fresh");
 	});
 });
 

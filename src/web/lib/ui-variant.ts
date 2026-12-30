@@ -21,6 +21,12 @@ export type LayoutCohort = "existing" | "fresh";
 export const DEFAULT_UI_VARIANT: UiVariant = "current";
 
 export const VARIANT_KEY_PREFIX = "agentpulse.uiVariant.";
+/**
+ * Viewer-independent hint of the layout last in effect, read synchronously at startup so a viewer who stored
+ * Classic doesn't see Current for the moments before their id is known. `adopt` then corrects it. It sits under the
+ * `uiVariant.` prefix, so it is a rollout key and never makes a browser "existing".
+ */
+export const LAST_VARIANT_HINT_KEY = `${VARIANT_KEY_PREFIX}last`;
 export const COHORT_KEY_PREFIX = "agentpulse.layoutCohort.";
 export const INTRO_SEEN_KEY_PREFIX = "agentpulse.layoutIntroSeen.";
 export const REPORTED_AT_KEY_PREFIX = "agentpulse.layoutReportedAt.";

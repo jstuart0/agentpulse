@@ -8,9 +8,11 @@ import { hadPreexistingPreferences } from "../lib/storage-snapshot.js";
 import {
 	DEFAULT_UI_VARIANT,
 	type KeyValueStorage,
+	LAST_VARIANT_HINT_KEY,
 	type LayoutCohort,
 	type UiVariant,
 	ensureCohortMarker,
+	parseVariant,
 	readCohort,
 	readStoredVariant,
 	resolveUiVariant,
@@ -23,6 +25,24 @@ function storage(): KeyValueStorage | null {
 		return globalThis.localStorage ?? null;
 	} catch {
 		return null;
+	}
+}
+
+function readVariantHint(storage: KeyValueStorage | null): UiVariant | null {
+	try {
+		return parseVariant(storage?.getItem(LAST_VARIANT_HINT_KEY) ?? null);
+	} catch {
+		return null;
+	}
+}
+
+/** Best effort: the hint is only a head start for the next load. */
+function writeVariantHint(storage: KeyValueStorage | null, variant: UiVariant): void {
+	if (!storage) return;
+	try {
+		storage.setItem(LAST_VARIANT_HINT_KEY, variant);
+	} catch {
+		// ignored
 	}
 }
 
@@ -44,7 +64,8 @@ interface UiVariantState {
 
 export const useUiVariantStore = create<UiVariantState>((set, get) => ({
 	viewer: null,
-	variant: DEFAULT_UI_VARIANT,
+	// The last layout in effect on this browser, until `adopt` knows whose choice applies.
+	variant: readVariantHint(storage()) ?? DEFAULT_UI_VARIANT,
 	chosen: false,
 	cohort: "fresh",
 	introPending: false,
@@ -52,12 +73,15 @@ export const useUiVariantStore = create<UiVariantState>((set, get) => ({
 		const viewer = viewerKey(userId);
 		const store = storage();
 		const cohort = ensureCohortMarker(store, viewer, hadPreexistingPreferences === true);
-		set({ viewer, ...resolveUiVariant({ stored: readStoredVariant(store, viewer), cohort }) });
+		const resolved = resolveUiVariant({ stored: readStoredVariant(store, viewer), cohort });
+		writeVariantHint(store, resolved.variant);
+		set({ viewer, ...resolved });
 	},
 	choose: (variant) => {
 		const { viewer, cohort } = get();
 		if (viewer === null) return false;
 		const stored = writeStoredVariant(storage(), viewer, variant);
+		writeVariantHint(storage(), variant);
 		set({ variant, chosen: true, cohort, introPending: false });
 		return stored;
 	},
@@ -65,12 +89,12 @@ export const useUiVariantStore = create<UiVariantState>((set, get) => ({
 		const { viewer } = get();
 		if (viewer === null) return;
 		const store = storage();
-		set(
-			resolveUiVariant({
-				stored: readStoredVariant(store, viewer),
-				cohort: readCohort(store, viewer),
-			}),
-		);
+		const resolved = resolveUiVariant({
+			stored: readStoredVariant(store, viewer),
+			cohort: readCohort(store, viewer),
+		});
+		writeVariantHint(store, resolved.variant);
+		set(resolved);
 	},
 }));
 
@@ -78,7 +102,7 @@ export const useUiVariantStore = create<UiVariantState>((set, get) => ({
 export function resetUiVariantStoreForTests(): void {
 	useUiVariantStore.setState({
 		viewer: null,
-		variant: DEFAULT_UI_VARIANT,
+		variant: readVariantHint(storage()) ?? DEFAULT_UI_VARIANT,
 		chosen: false,
 		cohort: "fresh",
 		introPending: false,
