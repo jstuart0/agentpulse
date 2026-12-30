@@ -2,6 +2,7 @@ import { ChevronRight, PanelLeftClose, X } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useMatch } from "react-router-dom";
 import { api } from "../../../lib/api.js";
+import { projectFilterPath } from "../../../lib/project-filter.js";
 import { formatTimeAgo } from "../../../lib/utils.js";
 import { useDashboardScopeStore } from "../../../stores/dashboard-scope-store.js";
 import { noteOpenedFromList } from "../../../stores/forget-gone-sessions.js";
@@ -31,6 +32,12 @@ interface PanelProps {
 	closeLabel: string;
 }
 
+/** The same row the By status list draws (its gap and heights), so the two arrangements line up. */
+const SESSION_ROW_CLASS =
+	"flex min-h-11 w-full flex-col justify-center gap-0.5 py-1 pl-8 pr-3 text-left text-sm focus:outline-none focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring md:min-h-9";
+
+const OUTSIDE_PROJECT_NOTE = "Sessions outside a project are listed under By status.";
+
 const ROW_CLASS =
 	"flex min-h-11 w-full items-center gap-2 px-3 text-left text-sm focus:outline-none focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring md:min-h-9";
 
@@ -59,7 +66,7 @@ export default function SessionTreePanel({ headingId, onPick, onClose, closeLabe
 						onClick={onClose}
 						aria-label={closeLabel}
 						title={closeLabel}
-						className="flex min-h-11 min-w-11 items-center justify-center rounded text-muted-foreground hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8 md:min-w-8"
+						className={`flex min-h-11 min-w-11 items-center justify-center rounded text-muted-foreground hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${closeLabel === "Hide sessions" ? "xl:min-h-8 xl:min-w-8" : ""}`}
 					>
 						{closeLabel === "Hide sessions" ? (
 							<PanelLeftClose className="h-4 w-4" aria-hidden="true" />
@@ -142,6 +149,7 @@ function Tree(props: {
 	const { projects, snapshot, controller, currentId, onPick } = props;
 	const setSearch = useDashboardScopeStore((s) => s.setSearch);
 	const setStatusFilter = useDashboardScopeStore((s) => s.setStatusFilter);
+	const setTab = useDashboardScopeStore((s) => s.setTab);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const [focusedId, setFocusedId] = useState<string | null>(null);
 	const [held, setHeld] = useState(false);
@@ -174,13 +182,29 @@ function Tree(props: {
 		}
 	}
 
-	const expanded = useMemo(() => new Set(snapshot.expanded), [snapshot.expanded]);
+	const expanded = useMemo(
+		() =>
+			new Set(
+				snapshot.autoOpened ? [...snapshot.expanded, snapshot.autoOpened] : snapshot.expanded,
+			),
+		[snapshot.expanded, snapshot.autoOpened],
+	);
 	const items = useMemo(
 		() => buildItems(projects, expanded, nodes, snapshot.current),
 		[projects, expanded, nodes, snapshot.current],
 	);
 	const stop = tabStopId(items, focusedId, currentId);
-	const nameOf = (projectId: string) => projects.find((p) => p.id === projectId)?.name ?? "";
+	const scrolledTo = useRef<string | null>(null);
+
+	// The page's own row comes into view once per session, as soon as its row exists (as the By status list does).
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `items` changing is what says a row appeared
+	useEffect(() => {
+		if (currentId === null || scrolledTo.current === currentId) return;
+		const el = containerRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
+		if (!el) return;
+		scrolledTo.current = currentId;
+		el.scrollIntoView({ block: "nearest" });
+	}, [currentId, items]);
 
 	function focusItem(id: string) {
 		setFocusedId(id);
@@ -193,9 +217,10 @@ function Tree(props: {
 	function press(item: TreeItem) {
 		if (item.kind === "retry") controller.refreshNode(item.projectId);
 		if (item.kind === "seeAll") {
-			// The dashboard has no project filter: it opens with the project's name in the search box.
+			// The link opens the dashboard on this project (`/?project=<id>`) across every state but archived.
 			setStatusFilter(null);
-			setSearch(nameOf(item.projectId));
+			setSearch("");
+			setTab("all");
 		}
 	}
 
@@ -251,6 +276,7 @@ function Tree(props: {
 					focusItem,
 				})}
 			</ul>
+			<p className="px-3 py-2 text-xs text-muted-foreground">{OUTSIDE_PROJECT_NOTE}</p>
 		</div>
 	);
 }
@@ -334,16 +360,20 @@ function ChildItem({ item, ctx }: { item: TreeItem; ctx: RenderCtx }) {
 					ctx.onPick();
 				}}
 				aria-current={current ? "page" : undefined}
-				className={`${ROW_CLASS} ${indent} flex-col items-stretch justify-center gap-0.5 py-1 hover:bg-accent/50 ${
-					current ? "bg-primary/10" : ""
-				}`}
+				className={`${SESSION_ROW_CLASS} hover:bg-accent/50 ${current ? "bg-primary/10" : ""}`}
 			>
 				<span className="flex items-center justify-between gap-2">
 					<span className="truncate text-sm text-foreground">{item.label}</span>
 					<StatusBadge status={statusOf(session)} />
 				</span>
 				<span className="truncate text-[11px] text-muted-foreground">
-					{[session.machine, formatTimeAgo(session.lastActivityAt)].filter(Boolean).join(" · ")}
+					{[
+						item.outsideRows ? "You are here" : null,
+						session.machine,
+						formatTimeAgo(session.lastActivityAt),
+					]
+						.filter(Boolean)
+						.join(" · ")}
 				</span>
 			</Link>
 		);
@@ -352,7 +382,7 @@ function ChildItem({ item, ctx }: { item: TreeItem; ctx: RenderCtx }) {
 		return (
 			<Link
 				{...common}
-				to="/"
+				to={projectFilterPath(item.projectId)}
 				onClick={() => {
 					ctx.press(item);
 					ctx.onPick();

@@ -87,17 +87,24 @@ describe("the tree's items", () => {
 		expect(exact.some((i) => i.kind === "seeAll")).toBe(false);
 	});
 
-	test("the page's own session is listed in its project even when it is past the rows", () => {
-		const current = inProject("cur", "b");
-		const items = buildItems(
-			projects,
-			new Set(["b"]),
-			{ b: ready([inProject("s1", "b")]) },
-			current,
-		);
-		expect(items.filter((i) => i.kind === "session").map((i) => i.id)).toEqual([
+	test("the page's own session is listed in its project even when it is past the rows, placed by recency and marked", () => {
+		const at = (id: string, t: string) => ({ ...inProject(id, "b"), lastActivityAt: t });
+		const rows = [at("new", "2026-12-30 12:00:00"), at("old", "2026-12-30 08:00:00")];
+		const place = (cur: ReturnType<typeof at>) =>
+			buildItems(projects, new Set(["b"]), { b: ready(rows) }, cur).filter(
+				(i) => i.kind === "session",
+			);
+		expect(place(at("cur", "2026-12-30 10:00:00")).map((i) => i.id)).toEqual([
+			"s:b:new",
 			"s:b:cur",
-			"s:b:s1",
+			"s:b:old",
+		]);
+		const oldest = place(at("cur", "2026-12-29 10:00:00"));
+		expect(oldest.map((i) => i.id)).toEqual(["s:b:new", "s:b:old", "s:b:cur"]);
+		expect(oldest.map((i) => (i.kind === "session" ? i.outsideRows : null))).toEqual([
+			false,
+			false,
+			true,
 		]);
 		const other = buildItems(
 			projects,

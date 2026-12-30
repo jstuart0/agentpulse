@@ -127,7 +127,7 @@ export function SessionListPanel(props: PanelProps) {
 						onClick={onClose}
 						aria-label={closeLabel}
 						title={closeLabel}
-						className="flex min-h-11 min-w-11 items-center justify-center rounded text-muted-foreground hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8 md:min-w-8"
+						className={`flex min-h-11 min-w-11 items-center justify-center rounded text-muted-foreground hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${closeLabel === "Hide sessions" ? "xl:min-h-8 xl:min-w-8" : ""}`}
 					>
 						{closeLabel === "Hide sessions" ? (
 							<PanelLeftClose className="h-4 w-4" aria-hidden="true" />

@@ -1,3 +1,4 @@
+import { parseStoredTimestamp } from "../../../../shared/timestamp.js";
 import type { Session } from "../../../../shared/types.js";
 
 /** One project node's sessions: how many the server returns for a node, and the words around them. */
@@ -34,7 +35,7 @@ interface Placement {
 
 export type TreeItem =
 	| (Placement & { kind: "project"; level: 1; expanded: boolean; groupId: string })
-	| (Placement & { kind: "session"; level: 2; session: Session })
+	| (Placement & { kind: "session"; level: 2; session: Session; outsideRows: boolean })
 	| (Placement & { kind: "note"; level: 2 })
 	| (Placement & { kind: "retry" | "seeAll"; level: 2 });
 
@@ -47,6 +48,20 @@ export function sortProjects(projects: readonly ProjectRef[]): ProjectRef[] {
 		(a, b) =>
 			a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id.localeCompare(b.id),
 	);
+}
+
+/** The page's own session among rows the server sent newest first: where its own activity time puts it (the end when it is older than all of them). */
+function placeByRecency(rows: readonly Session[], current: Session): Session[] {
+	const at = parseStoredTimestamp(current.lastActivityAt);
+	const index =
+		at === null
+			? 0
+			: rows.findIndex((r) => {
+					const t = parseStoredTimestamp(r.lastActivityAt);
+					return t !== null && t < at;
+				});
+	const into = index === -1 ? rows.length : index;
+	return [...rows.slice(0, into), current, ...rows.slice(into)];
 }
 
 function childrenOf(
@@ -65,12 +80,11 @@ function childrenOf(
 			out.push({ ...base(`n:loading:${projectId}`, NOTE_LOADING), kind: "note" });
 		}
 	} else {
-		const shown =
-			current &&
+		const addCurrent =
+			current !== null &&
 			current.projectId === projectId &&
-			!rows.some((r) => r.sessionId === current.sessionId)
-				? [current, ...rows]
-				: rows;
+			!rows.some((r) => r.sessionId === current.sessionId);
+		const shown = addCurrent ? placeByRecency(rows, current) : rows;
 		if (shown.length === 0) {
 			out.push({ ...base(`n:empty:${projectId}`, NOTE_EMPTY), kind: "note" });
 		}
@@ -79,6 +93,7 @@ function childrenOf(
 				...base(`s:${projectId}:${session.sessionId}`, session.displayName ?? session.sessionId),
 				kind: "session",
 				session,
+				outsideRows: addCurrent && session.sessionId === current.sessionId,
 			});
 		}
 		if (node?.total != null && node.total > rows.length) {

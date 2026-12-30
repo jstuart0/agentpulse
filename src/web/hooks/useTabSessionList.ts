@@ -31,15 +31,17 @@ export function useTabSessionList(
 	const owner = scope.owner;
 	const excludeScratch = scope.excludeScratch;
 	const host = scope.host;
+	const projectId = scope.projectId;
 	const spec = useMemo<PagedListSpec | null>(() => {
 		if (!tab) return null;
-		const asked: DashboardScope = { owner, excludeScratch, host };
+		const asked: DashboardScope = { owner, excludeScratch, host, projectId };
 		return {
-			key: requestKey(asked, "tab", tab, search),
+			key: requestKey(asked, "tab", tab, search, projectId),
 			fetch: async (cursor, want) => {
 				const res = await api.getSessions(
 					scopedQuery(asked, {
 						...(tab === "all" ? {} : { tab }),
+						...(projectId ? { projectId } : {}),
 						q: search,
 						limit: want,
 						offset: cursor,
@@ -57,6 +59,6 @@ export function useTabSessionList(
 				};
 			},
 		};
-	}, [tab, search, owner, excludeScratch, host, viewerUserId]);
+	}, [tab, search, owner, excludeScratch, host, projectId, viewerUserId]);
 	return useScopedPagedList(spec, isInteracting);
 }

@@ -45,8 +45,10 @@ export interface TreeSnapshot {
 	projects: ProjectsState;
 	/** Only nodes that have been opened in this generation. */
 	nodes: Readonly<Record<string, NodeState | undefined>>;
-	/** Open nodes, oldest opened first. */
+	/** Nodes the viewer opened, oldest opened first. Only these are remembered. */
 	expanded: readonly string[];
+	/** The page's own project, opened for display only: never in `expanded`, so never written down. */
+	autoOpened: string | null;
 	current: Session | null;
 }
 
@@ -66,7 +68,7 @@ export interface SessionTreeController {
 	setKey(key: string | null, loaders: TreeLoaders | null, expanded?: readonly string[]): void;
 	expand(projectId: string): void;
 	collapse(projectId: string): void;
-	/** The page's own session: its project is opened once per session and its row is always shown there. */
+	/** The page's own session: its project is shown open once per session (not remembered) and its row is always shown there. */
 	setCurrent(id: string | null, load: ((id: string) => Promise<Session>) | null): void;
 	/** Asks the projects and every open node again, without clearing anything. */
 	refresh(): void;
@@ -87,6 +89,7 @@ function emptySnapshot(
 		projects: { status: "loading", value: null, error: null },
 		nodes: {},
 		expanded,
+		autoOpened: null,
 		current: null,
 	};
 }
@@ -124,6 +127,14 @@ export function createSessionTreeController(
 	let nodeOrders = new Map<string, ReturnType<typeof createRequestOrder>>();
 	let pending = new Set<string>();
 	let cancelTimer: (() => void) | null = null;
+
+	/** Every node on screen open: the viewer's own, and the page's project shown open for now. */
+	function openIds(): string[] {
+		const auto = snapshot.autoOpened;
+		return auto !== null && !snapshot.expanded.includes(auto)
+			? [...snapshot.expanded, auto]
+			: [...snapshot.expanded];
+	}
 
 	function withCap(ids: readonly string[]): string[] {
 		return ids.length > MAX_EXPANDED ? ids.slice(ids.length - MAX_EXPANDED) : [...ids];
@@ -163,10 +174,18 @@ export function createSessionTreeController(
 			const known = new Set(value.map((p) => p.id));
 			// An open node whose project is gone isn't an open node any more.
 			const expanded = snapshot.expanded.filter((id) => known.has(id));
+			const autoOpened =
+				snapshot.autoOpened !== null && known.has(snapshot.autoOpened) ? snapshot.autoOpened : null;
 			const nodes = Object.fromEntries(
 				Object.entries(snapshot.nodes).filter(([id]) => known.has(id)),
 			);
-			publish({ ...snapshot, projects: { status: "ready", value, error: null }, expanded, nodes });
+			publish({
+				...snapshot,
+				projects: { status: "ready", value, error: null },
+				expanded,
+				autoOpened,
+				nodes,
+			});
 		} catch (err) {
 			if (generation !== snapshot.generation || !ticket.peek()) return;
 			if (silent && snapshot.projects.value !== null) return;
@@ -227,7 +246,11 @@ export function createSessionTreeController(
 	function openCurrentProject(session: Session) {
 		if (autoOpenedFor === session.sessionId) return;
 		autoOpenedFor = session.sessionId;
-		if (session.projectId) controller.expand(session.projectId);
+		const home = session.projectId;
+		if (!home || snapshot.expanded.includes(home)) return;
+		// Shown open, not remembered: only the viewer's own toggles reach `expanded`.
+		publish({ ...snapshot, autoOpened: home });
+		void loadNode(home, snapshot.nodes[home] !== undefined);
 	}
 
 	function schedule(ids: Iterable<string>) {
@@ -238,7 +261,7 @@ export function createSessionTreeController(
 			const due = pending;
 			pending = new Set();
 			for (const id of due) {
-				if (snapshot.expanded.includes(id)) void loadNode(id, true);
+				if (openIds().includes(id)) void loadNode(id, true);
 			}
 		}, LIVE_REFRESH_MS);
 	}
@@ -278,11 +301,20 @@ export function createSessionTreeController(
 		expand(projectId) {
 			if (snapshot.expanded.includes(projectId)) return;
 			const expanded = withExpanded(snapshot.expanded, projectId, MAX_EXPANDED);
-			publish({ ...snapshot, expanded });
+			// Opening the page's own project by hand makes it the viewer's own choice.
+			publish({
+				...snapshot,
+				expanded,
+				autoOpened: snapshot.autoOpened === projectId ? null : snapshot.autoOpened,
+			});
 			// A node closed earlier shows what it had and reads again quietly; a new one shows loading.
 			void loadNode(projectId, snapshot.nodes[projectId] !== undefined);
 		},
 		collapse(projectId) {
+			if (snapshot.autoOpened === projectId && !snapshot.expanded.includes(projectId)) {
+				publish({ ...snapshot, autoOpened: null });
+				return;
+			}
 			if (!snapshot.expanded.includes(projectId)) return;
 			publish({ ...snapshot, expanded: snapshot.expanded.filter((id) => id !== projectId) });
 		},
@@ -293,13 +325,13 @@ export function createSessionTreeController(
 			currentFetch = load;
 			if (!changed) return;
 			currentToken += 1;
-			publish({ ...snapshot, current: null });
+			publish({ ...snapshot, current: null, autoOpened: null });
 			void loadCurrent(false);
 		},
 		refresh() {
 			if (!loaders) return;
 			void loadProjects(true);
-			for (const id of snapshot.expanded) void loadNode(id, true);
+			for (const id of openIds()) void loadNode(id, true);
 			void loadCurrent(true);
 		},
 		refreshNode(projectId) {
@@ -331,7 +363,7 @@ export function createSessionTreeController(
 			const homeNode = home === null ? undefined : snapshot.nodes[home];
 			const unknownInOpenNode =
 				home !== null &&
-				snapshot.expanded.includes(home) &&
+				openIds().includes(home) &&
 				homeNode?.rows != null &&
 				!homeNode.rows.some((r) => r.sessionId === session.sessionId) &&
 				!belowTheCut(homeNode, session);

@@ -96,6 +96,21 @@ describe("tree markup", () => {
 	});
 });
 
+describe("rows", () => {
+	test("See all opens the dashboard on that project, not a text search", () => {
+		const out = html(["a"], { a: ready([sessionIn("s1", "a")], 30) }, null);
+		expect(out).toMatch(/href="\/\?project=a"[^>]*>See all on the dashboard/);
+		expect(out).not.toContain("search=");
+	});
+
+	test("a session row has the By status list's gap, so the two arrangements share a row height", () => {
+		const out = html(["a"], { a: ready([sessionIn("s1", "a")]) }, null);
+		const link = out.match(/<a [^>]*data-tree-item="s:a:s1"[^>]*>/)?.[0] ?? "";
+		expect(link).toContain("gap-0.5");
+		expect(link).not.toContain("gap-2");
+	});
+});
+
 describe("Settings control", () => {
 	test("a labelled radio group with both arrangements", () => {
 		const out = renderToStaticMarkup(<SessionListModeToggle />);

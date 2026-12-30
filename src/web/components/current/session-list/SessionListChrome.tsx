@@ -29,14 +29,33 @@ function useArrangement() {
 	return useListModeStore((s) => s.arrangement);
 }
 
+/** Where focus goes when the list opens inline: its one tab stop (the tree's, else the page's own row or the first row), else the page. */
+function focusListEntry(): void {
+	const list = document.querySelector<HTMLElement>("[data-session-list]");
+	const target =
+		list?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]') ??
+		list?.querySelector<HTMLElement>('a[aria-current="page"]') ??
+		list?.querySelector<HTMLElement>("ul a[href]") ??
+		list?.querySelector<HTMLElement>("input") ??
+		document.querySelector<HTMLElement>("main");
+	if (target && target.tagName === "MAIN" && !target.hasAttribute("tabindex")) {
+		target.setAttribute("tabindex", "-1");
+	}
+	target?.focus({ preventScroll: true });
+}
+
 /** Opens or folds the list in the way its size calls for: inline folds (and is remembered), the others open and close. */
 export function toggleSessionList(): void {
 	const s = useSessionListStore.getState();
 	// Focus inside the list would be lost with the list: park it on the page first (the toggle if it is drawn, else the heading).
 	const inList = document.activeElement?.closest("[data-session-list]") != null;
+	// Opened inline, the bar's button goes away (the list carries its own): focus moves into the list instead of the page body.
+	const opensInline = s.mode === "inline" && s.inlineCollapsed;
 	if (s.mode === "inline") s.setInlineCollapsed(!s.inlineCollapsed);
 	else s.setOpen(!s.open);
-	if (inList) {
+	if (opensInline) {
+		requestAnimationFrame(() => requestAnimationFrame(focusListEntry));
+	} else if (inList) {
 		requestAnimationFrame(() =>
 			(
 				document.querySelector<HTMLElement>("[data-session-list-trigger]") ??

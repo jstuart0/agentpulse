@@ -148,7 +148,7 @@ export const BUDGETS: Budget[] = [
 	{ chunk: "SetupPage", maxGzip: 10_300, measured: 9_774 },
 	{ chunk: "OpenCodePluginFiles", maxGzip: 24_000, measured: 23_905 },
 	{ chunk: "NewSessionDialog", maxGzip: 10_800, measured: 9_912 },
-	{ chunk: "FirstRunLaunchOffer", maxGzip: 1_050, measured: 1_003 },
+	{ chunk: "FirstRunLaunchOffer", maxGzip: 1_150, measured: 1_074 },
 	// AGEN-164: usage, two lazy chunks; index grew 73 bytes (three api methods), under its limit.
 	{ chunk: "SessionUsagePanel", maxGzip: 1_645, measured: 1_495 },
 	{ chunk: "UsageOverview", maxGzip: 1_330, measured: 1_248 },
@@ -176,11 +176,13 @@ export const BUDGETS: Budget[] = [
 	// AGEN-188 phase 4 (H6): the session list beside session pages is one lazy chunk (the bar, the pane, the
 	// controller, the model and the panel), loaded only for the Current layout on a session page. The entry
 	// carries the list's small store, the live-row and gone-session feeds and two lazy slots in Layout.
-	{ chunk: "SessionListChrome", maxGzip: 6_700, measured: 6_521 },
+	{ chunk: "SessionListChrome", maxGzip: 6_750, measured: 6_657 },
 	// AGEN-188 phase 4b (the project tree): its own lazy chunk (panel, controller, model, loaders), fetched only by a
 	// viewer who picked "Project tree" in Settings, and the Settings control as another. The entry grew 19 bytes (the two
 	// lazy chunks' names in its preload map; the per-viewer keys sit under the existing layoutNav prefix); SessionListChrome grew 345 (the arrangement choice and the lazy boundary) and LayoutSwitch 65.
-	{ chunk: "SessionTreePanel", maxGzip: 6_500, measured: 6_395 },
+	// Phase 4b review fixes: the project filter link, the display-only open node, scroll-into-view, the "You are here" mark and the
+	// outside-a-project note (SessionTreePanel 6,758; SessionListChrome 6,657: the focus-into-the-list step). The entry did not move for them.
+	{ chunk: "SessionTreePanel", maxGzip: 6_900, measured: 6_758 },
 	{ chunk: "SessionListModeToggle", maxGzip: 700, measured: 644 },
 	// AGEN-188 phase 4 (M9): the Settings section index, loaded only for the Current layout on the Settings page.
 	{ chunk: "SettingsIndex", maxGzip: 1_050, measured: 1_000 },

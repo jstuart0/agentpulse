@@ -33,14 +33,21 @@ export function useOperationalSessionList(
 	const owner = scope.owner;
 	const excludeScratch = scope.excludeScratch;
 	const host = scope.host;
+	const projectId = scope.projectId;
 	const spec = useMemo<PagedListSpec | null>(() => {
 		if (!status) return null;
-		const asked: DashboardScope = { owner, excludeScratch, host };
+		const asked: DashboardScope = { owner, excludeScratch, host, projectId };
 		return {
-			key: requestKey(asked, "operational", status, search),
+			key: requestKey(asked, "operational", status, search, projectId),
 			fetch: async (cursor, want) => {
 				const res = await api.getSessions(
-					scopedQuery(asked, { operational: status, q: search, limit: want, offset: cursor }),
+					scopedQuery(asked, {
+						operational: status,
+						q: search,
+						...(projectId ? { projectId } : {}),
+						limit: want,
+						offset: cursor,
+					}),
 				);
 				assertEchoMatches(owner, viewerUserId, res.ownerScope);
 				assertHostEchoMatches(host, res.hostFilter);
@@ -53,6 +60,6 @@ export function useOperationalSessionList(
 				};
 			},
 		};
-	}, [status, search, owner, excludeScratch, host, viewerUserId]);
+	}, [status, search, owner, excludeScratch, host, projectId, viewerUserId]);
 	return useScopedPagedList(spec, isInteracting);
 }

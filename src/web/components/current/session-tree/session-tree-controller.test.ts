@@ -315,21 +315,40 @@ describe("reconcile and gone sessions", () => {
 });
 
 describe("the page's own session", () => {
-	test("its project starts open, once per session: closing it stays closed until another session is opened", async () => {
+	test("its project is shown open once per session, for display only: closing it stays closed until another session is opened, and nothing is remembered", async () => {
 		const m = manual();
 		const c = createSessionTreeController();
 		c.setKey("K", m.loaders);
 		const load = async (id: string) => inP(id, id === "s-one" ? "a" : "b");
+		const remembered = c.getSnapshot().expanded;
 		c.setCurrent("s-one", load);
 		await tick();
-		expect(c.getSnapshot().expanded).toEqual(["a"]);
+		expect(c.getSnapshot().autoOpened).toBe("a");
+		expect(m.nodeAsks.a).toHaveLength(1);
+		// The remembered list is the very array it was: nothing for a writer to save.
+		expect(c.getSnapshot().expanded).toBe(remembered);
 		c.collapse("a");
 		c.refresh();
 		await tick();
-		expect(c.getSnapshot().expanded).toEqual([]);
+		expect(c.getSnapshot().autoOpened).toBeNull();
+		expect(c.getSnapshot().expanded).toBe(remembered);
 		c.setCurrent("s-two", load);
 		await tick();
-		expect(c.getSnapshot().expanded).toEqual(["b"]);
+		expect(c.getSnapshot().autoOpened).toBe("b");
+		expect(c.getSnapshot().expanded).toBe(remembered);
+	});
+
+	test("opening the page's own project by hand is the viewer's own choice and is remembered", async () => {
+		const m = manual();
+		const c = createSessionTreeController();
+		c.setKey("K", m.loaders);
+		c.setCurrent("s-one", async (id) => inP(id, "a"));
+		await tick();
+		c.expand("a");
+		expect(c.getSnapshot().expanded).toEqual(["a"]);
+		expect(c.getSnapshot().autoOpened).toBeNull();
+		c.collapse("a");
+		expect(c.getSnapshot().expanded).toEqual([]);
 	});
 
 	test("a session with no project opens nothing", async () => {
@@ -339,5 +358,6 @@ describe("the page's own session", () => {
 		c.setCurrent("s", async (id) => inP(id, null));
 		await tick();
 		expect(c.getSnapshot().expanded).toEqual([]);
+		expect(c.getSnapshot().autoOpened).toBeNull();
 	});
 });

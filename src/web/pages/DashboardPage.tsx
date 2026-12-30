@@ -22,6 +22,7 @@ import { LazyNewSessionDialog, PendingLaunchReminder } from "../components/LazyN
 import { LazyUsageOverview } from "../components/LazyUsage.js";
 import { OwnerSelect } from "../components/OwnerSelect.js";
 import { PageHeading } from "../components/PageHeading.js";
+import { ProjectFilterChip } from "../components/ProjectFilterChip.js";
 import { PageShell } from "../components/PageShell.js";
 import { ScopeSwitch } from "../components/ScopeSwitch.js";
 import { SelectedSessionActions } from "../components/SelectedSessionActions.js";
@@ -38,6 +39,7 @@ import { useNoteUnknownOwners } from "../hooks/useNoteUnknownOwners.js";
 import { useOperationalSessionList } from "../hooks/useOperationalSessionList.js";
 import { useOwnerGroupStats } from "../hooks/useOwnerGroupStats.js";
 import { useOwnershipUi } from "../hooks/useOwnershipUi.js";
+import { useProjectFilter } from "../hooks/useProjectFilter.js";
 import { useSessions } from "../hooks/useSessions.js";
 import { type ListedTab, useTabSessionList } from "../hooks/useTabSessionList.js";
 import { ApiError, api } from "../lib/api.js";
@@ -159,7 +161,13 @@ export function DashboardPage() {
 		() => (scopeResolved ? { owner, excludeScratch: !showScratch, host } : null),
 		[scopeResolved, owner, showScratch, host],
 	);
-	const scopeForLists = scope ?? { owner: OWNER_ALL, excludeScratch: !showScratch, host };
+	// The project filter (`/?project=<id>`) narrows the session lists only: the stats call has no project filter,
+	// so `scope` (and the status cards and counts built from it) stays every project's.
+	const { projectId, name: projectName, clear: clearProjectFilter } = useProjectFilter();
+	const scopeForLists: DashboardScope = {
+		...(scope ?? { owner: OWNER_ALL, excludeScratch: !showScratch, host }),
+		projectId: projectId ?? undefined,
+	};
 	const viewKindNow: ViewKind = viewKind(ui.showScope, owner);
 	// Phone-width compaction (four cards in a row, a collapsed Live Sessions panel, a
 	// short mark-all label) is for team mode; solo keeps its layout exactly.
@@ -346,12 +354,13 @@ export function DashboardPage() {
 			tab: filter,
 			status: statusFilter,
 			stats,
-			searching: searchTerm.length > 0,
+			searching: searchTerm.length > 0 || projectId !== null,
 		}),
 		countsVersion: stats,
 		refresh: () => countedList?.scheduleRefresh(),
 	});
-	const searchActive = search.trim().length > 0;
+	// A project filter narrows the list below every count, as a search does.
+	const searchActive = search.trim().length > 0 || projectId !== null;
 
 	// A live change (a socket message, an action on a card) re-asks the counts
 	// after a quiet moment, together: the scoped stats, the everyone stats under
@@ -739,7 +748,7 @@ export function DashboardPage() {
 		host,
 		tab: filter,
 		statusFilter: filter === "active" ? statusFilter : null,
-		searchActive: searchTerm.length > 0,
+		searchActive,
 		scopeTotal,
 		tabCount: tabBadge,
 		ownerNarrowed: owner !== OWNER_ALL,
@@ -751,7 +760,7 @@ export function DashboardPage() {
 				ownerName,
 				tab: filter,
 				statusFilter,
-				searchActive: searchTerm.length > 0,
+				searchActive,
 				ownerTotal: scopeTotal,
 				othersActive,
 				tabCount: tabBadge,
@@ -878,6 +887,7 @@ export function DashboardPage() {
 					</button>
 				)}
 			</div>
+			{projectId && <ProjectFilterChip name={projectName} onClear={clearProjectFilter} />}
 			{viewControlsVisible({
 				team: ui.showGroupBy,
 				machineControl,
