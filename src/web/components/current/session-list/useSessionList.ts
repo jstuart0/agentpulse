@@ -3,6 +3,7 @@ import { useDefaultOwnerScope } from "../../../hooks/useDefaultOwnerScope.js";
 import { useHostScope } from "../../../hooks/useHostScope.js";
 import { api } from "../../../lib/api.js";
 import { assertHostEchoMatches } from "../../../lib/host-scope.js";
+import { liveMembership } from "../../../lib/live-membership.js";
 import { requestKey } from "../../../lib/live-request.js";
 import {
 	type DashboardScope,
@@ -104,7 +105,11 @@ export function useSessionList(active: boolean): {
 	// The key is the whole identity; the fetchers are rebuilt from the same inputs, so a stale closure can't outlive it.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `key` stands for scope, viewer and search together.
 	useEffect(() => {
-		controller.setKey(key, key && scope ? buildFetchers(scope, viewerUserId, search) : null);
+		controller.setKey(
+			key,
+			key && scope ? buildFetchers(scope, viewerUserId, search) : null,
+			scope ? { membership: liveMembership(scope, viewerUserId), searching: search !== "" } : {},
+		);
 	}, [controller, key]);
 
 	useEffect(() => {

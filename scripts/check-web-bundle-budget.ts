@@ -176,13 +176,15 @@ export const BUDGETS: Budget[] = [
 	// AGEN-188 phase 4 (H6): the session list beside session pages is one lazy chunk (the bar, the pane, the
 	// controller, the model and the panel), loaded only for the Current layout on a session page. The entry
 	// carries the list's small store, the live-row and gone-session feeds and two lazy slots in Layout.
-	{ chunk: "SessionListChrome", maxGzip: 6_750, measured: 6_657 },
+	// Codex diff-review r2: live rows now outdate reads in flight, leave a list that no longer holds them (owner, machine,
+	// search) and say so on deletion (the two controllers and the shared membership rule): SessionListChrome 7,173, SessionTreePanel 7,033.
+	{ chunk: "SessionListChrome", maxGzip: 7_300, measured: 7_173 },
 	// AGEN-188 phase 4b (the project tree): its own lazy chunk (panel, controller, model, loaders), fetched only by a
 	// viewer who picked "Project tree" in Settings, and the Settings control as another. The entry grew 19 bytes (the two
 	// lazy chunks' names in its preload map; the per-viewer keys sit under the existing layoutNav prefix); SessionListChrome grew 345 (the arrangement choice and the lazy boundary) and LayoutSwitch 65.
 	// Phase 4b review fixes: the project filter link, the display-only open node, scroll-into-view, the "You are here" mark and the
 	// outside-a-project note (SessionTreePanel 6,758; SessionListChrome 6,657: the focus-into-the-list step). The entry did not move for them.
-	{ chunk: "SessionTreePanel", maxGzip: 6_900, measured: 6_758 },
+	{ chunk: "SessionTreePanel", maxGzip: 7_150, measured: 7_033 },
 	{ chunk: "SessionListModeToggle", maxGzip: 700, measured: 644 },
 	// AGEN-188 phase 4 (M9): the Settings section index, loaded only for the Current layout on the Settings page.
 	{ chunk: "SettingsIndex", maxGzip: 1_050, measured: 1_000 },

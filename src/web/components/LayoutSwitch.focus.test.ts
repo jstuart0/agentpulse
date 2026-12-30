@@ -93,4 +93,28 @@ describe("focus after a layout switch", () => {
 		expect(useUiVariantStore.getState().variant).toBe("classic");
 		await hook.unmount();
 	});
+
+	test("storage whose getter throws still toasts, offers Undo and restores focus", async () => {
+		const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+		Object.defineProperty(globalThis, "localStorage", {
+			get() {
+				throw new Error("blocked");
+			},
+			configurable: true,
+		});
+		try {
+			const pressed = new FakeElement();
+			doc.activeElement = pressed;
+			const hook = renderHook(() => useLayoutSwitch(), undefined);
+			await hook.render(undefined);
+			hook.current.value?.apply("classic", true);
+			expect(toasts).toHaveLength(1);
+			expect(toasts[0]?.action?.label).toBe("Undo");
+			expect(pressed.focused).toBe(1);
+			await hook.unmount();
+		} finally {
+			if (original) Object.defineProperty(globalThis, "localStorage", original);
+			else Reflect.deleteProperty(globalThis, "localStorage");
+		}
+	});
 });

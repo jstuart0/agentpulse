@@ -295,3 +295,109 @@ describe("the page's own session", () => {
 		expect(c.getSnapshot().current.value?.sessionId).toBe("two");
 	});
 });
+
+describe("live rows against reads in flight, scope and search", () => {
+	function timers() {
+		let pendingFn: (() => void) | null = null;
+		return {
+			setTimer: (fn: () => void) => {
+				pendingFn = fn;
+				return () => {
+					pendingFn = null;
+				};
+			},
+			fire: () => {
+				const fn = pendingFn;
+				pendingFn = null;
+				fn?.();
+			},
+			armed: () => pendingFn !== null,
+		};
+	}
+
+	async function loaded(
+		rows: Session[],
+		rules?: Parameters<ReturnType<typeof createSessionListController>["setKey"]>[2],
+	) {
+		const m = manualFetchers();
+		const t = timers();
+		const c = createSessionListController({ setTimer: t.setTimer });
+		c.setKey("A", m.fetchers, rules);
+		const first = m.asked[0] as Reads;
+		first.waiting.resolve([]);
+		first.error.resolve([]);
+		first.recent.resolve(rows);
+		first.stats.resolve({ truncated: false });
+		await tick();
+		return { m, t, c };
+	}
+
+	test("a refresh starts, a live update lands, the older answer arrives: it is not applied, and a fresh read is scheduled", async () => {
+		const { m, t, c } = await loaded([row("a", "idle")]);
+		c.refresh(["recent"]);
+		c.applyLive({ ...row("a", "idle"), displayName: "live name" });
+		(m.asked[1] as Reads).recent.resolve([row("a", "idle")]);
+		await tick();
+		expect(c.getSnapshot().recent.value?.[0]?.displayName).toBe("live name");
+		expect(t.armed()).toBe(true);
+		t.fire();
+		expect(m.counts.recent).toBe(3);
+	});
+
+	test("a refresh starts, the row is deleted, the older answer arrives: the row stays gone", async () => {
+		const { m, t, c } = await loaded([row("a", "idle"), row("b", "idle")]);
+		c.refresh(["recent"]);
+		c.forget("a");
+		(m.asked[1] as Reads).recent.resolve([row("a", "idle"), row("b", "idle")]);
+		await tick();
+		expect(c.getSnapshot().recent.value?.map((r) => r.sessionId)).toEqual(["b"]);
+		expect(t.armed()).toBe(true);
+	});
+
+	test("a deletion with nothing in flight still asks again: a bounded read may now have room", async () => {
+		const { m, t, c } = await loaded([row("a", "idle")]);
+		c.forget("a");
+		expect(t.armed()).toBe(true);
+		t.fire();
+		expect(m.counts.recent).toBe(2);
+	});
+
+	test("a row that changed machine or owner leaves a filtered list and the reads are asked again", async () => {
+		const { m, t, c } = await loaded([row("a", "idle"), row("b", "idle")], {
+			membership: (s) => (s.sessionId === "a" ? "out" : "in"),
+		});
+		c.applyLive(row("a", "idle"));
+		expect(c.getSnapshot().recent.value?.map((r) => r.sessionId)).toEqual(["b"]);
+		expect(t.armed()).toBe(true);
+		t.fire();
+		expect(m.counts.recent).toBe(2);
+	});
+
+	test("a row that isn't in scope and isn't shown changes nothing", async () => {
+		const { t, c } = await loaded([row("b", "idle")], { membership: () => "out" });
+		c.applyLive(row("zzz", "waiting"));
+		expect(t.armed()).toBe(false);
+	});
+
+	test("a membership of unknown keeps the row", async () => {
+		const { t, c } = await loaded([row("a", "idle")], { membership: () => "unknown" });
+		c.applyLive({ ...row("a", "idle"), displayName: "x" });
+		expect(c.getSnapshot().recent.value?.map((r) => r.sessionId)).toEqual(["a"]);
+		expect(t.armed()).toBe(false);
+	});
+
+	test("while searching, a renamed known row can't be judged here: it stays and the reads are asked again", async () => {
+		const { m, t, c } = await loaded([row("a", "idle")], { searching: true });
+		c.applyLive({ ...row("a", "idle"), displayName: "something else" });
+		expect(c.getSnapshot().recent.value?.[0]?.displayName).toBe("something else");
+		expect(t.armed()).toBe(true);
+		t.fire();
+		expect(m.counts.recent).toBe(2);
+	});
+
+	test("without a search a rename asks for nothing", async () => {
+		const { t, c } = await loaded([row("a", "idle")], { searching: false });
+		c.applyLive({ ...row("a", "idle"), displayName: "something else" });
+		expect(t.armed()).toBe(false);
+	});
+});

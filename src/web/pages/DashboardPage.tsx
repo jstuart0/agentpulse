@@ -22,8 +22,8 @@ import { LazyNewSessionDialog, PendingLaunchReminder } from "../components/LazyN
 import { LazyUsageOverview } from "../components/LazyUsage.js";
 import { OwnerSelect } from "../components/OwnerSelect.js";
 import { PageHeading } from "../components/PageHeading.js";
-import { ProjectFilterChip } from "../components/ProjectFilterChip.js";
 import { PageShell } from "../components/PageShell.js";
+import { ProjectFilterChip } from "../components/ProjectFilterChip.js";
 import { ScopeSwitch } from "../components/ScopeSwitch.js";
 import { SelectedSessionActions } from "../components/SelectedSessionActions.js";
 import { SessionGrid } from "../components/SessionGrid.js";
@@ -115,6 +115,7 @@ import {
 	markAllProgressText,
 	mergeSearchRows,
 	restoreAllProgressText,
+	rowsInProject,
 	selectMarkAllTargets,
 	statusChipText,
 	summarizeMarkAll,
@@ -589,14 +590,15 @@ export function DashboardPage() {
 	const pageMatches = useMemo(() => {
 		if (filter !== "all" || !searchTerm) return [];
 		const q = searchTerm.toLowerCase();
-		return visibleSessions.filter(
+		// The loaded rows come from the unfiltered scope: a chosen project narrows them as it narrows the server's.
+		return rowsInProject(visibleSessions, projectId).filter(
 			(s) =>
 				isVisibleSession(s) &&
 				[s.displayName, s.cwd, s.currentTask, s.gitBranch].some((field) =>
 					(field || "").toLowerCase().includes(q),
 				),
 		);
-	}, [filter, searchTerm, visibleSessions]);
+	}, [filter, searchTerm, visibleSessions, projectId]);
 	const filtered = listedTab
 		? filter === "all" && searchTerm
 			? mergeSearchRows(tabList.rows, pageMatches)

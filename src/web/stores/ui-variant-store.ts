@@ -12,6 +12,7 @@ import {
 	type LayoutCohort,
 	type UiVariant,
 	ensureCohortMarker,
+	guardedLocalStorage,
 	parseVariant,
 	readCohort,
 	readStoredVariant,
@@ -20,13 +21,7 @@ import {
 	writeStoredVariant,
 } from "../lib/ui-variant.js";
 
-function storage(): KeyValueStorage | null {
-	try {
-		return globalThis.localStorage ?? null;
-	} catch {
-		return null;
-	}
-}
+const storage = guardedLocalStorage;
 
 function readVariantHint(storage: KeyValueStorage | null): UiVariant | null {
 	try {

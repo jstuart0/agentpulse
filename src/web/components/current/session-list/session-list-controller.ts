@@ -1,5 +1,6 @@
 import type { Session } from "../../../../shared/types.js";
 import { plainErrorMessage } from "../../../lib/api-errors.js";
+import type { Membership } from "../../../lib/live-membership.js";
 import { createRequestOrder } from "../../../lib/request-order.js";
 import { groupOf, statusOf } from "./session-list-model.js";
 
@@ -71,18 +72,32 @@ export interface ControllerOptions {
 	setTimer?: (fn: () => void, ms: number) => () => void;
 }
 
+/** What the controller needs to know about the view to keep live rows honest. */
+export interface ListRules {
+	/** Whether a live row belongs in the owner and machine scope; absent means every row does. */
+	membership?: (session: Session) => Membership;
+	/** A search is active: a row whose searched words changed can't be judged here, so it is read again. */
+	searching?: boolean;
+}
+
+/** The words the server's search matches on that a card row carries. */
+const SEARCHED_FIELDS = ["displayName", "cwd", "currentTask", "notes"] as const;
+
 export interface SessionListController {
 	getSnapshot(): ListSnapshot;
 	subscribe(listener: () => void): () => void;
 	/** A new key starts a new generation (even one seen before): rows clear and the four reads go out. The same key is a no-op. */
-	setKey(key: string | null, fetchers: Fetchers | null): void;
+	setKey(key: string | null, fetchers: Fetchers | null, rules?: ListRules): void;
 	/** The page's own session: fetched by id, replaced when the id changes, cleared with null. */
 	setCurrent(id: string | null, load: ((id: string) => Promise<Session>) | null): void;
 	/** Asks the reads again without clearing anything. */
 	refresh(names?: readonly ReadName[]): void;
-	/** A live row (socket): known rows are re-classified in place; an unknown or changed one schedules a debounced re-read. */
+	/**
+	 * A live row (socket): known rows are re-classified in place, or dropped when they left the scope; an unknown or
+	 * changed one schedules a debounced re-read. A read already in flight when the row lands is outdated by it.
+	 */
 	applyLive(session: Session): void;
-	/** Drops a row the server says is gone, from every read. */
+	/** Drops a row the server says is gone, from every read; reads in flight are outdated and asked again. */
 	forget(sessionId: string): void;
 	dispose(): void;
 }
@@ -116,6 +131,25 @@ export function createSessionListController(
 	};
 	let pending = new Set<ReadName>();
 	let cancelTimer: (() => void) | null = null;
+	let rules: ListRules = {};
+	const inFlight: Record<ReadName, number> = {
+		waiting: 0,
+		error: 0,
+		recent: 0,
+		stats: 0,
+		current: 0,
+	};
+
+	/** Reads asked and not yet answered are older than whatever the page just applied by hand: drop them, ask again. */
+	function outdateInFlight(names: Iterable<ReadName>): Set<ReadName> {
+		const again = new Set<ReadName>();
+		for (const name of names) {
+			if (inFlight[name] === 0) continue;
+			orders[name].markApplied();
+			again.add(name);
+		}
+		return again;
+	}
 
 	function publish(next: ListSnapshot) {
 		snapshot = next;
@@ -132,6 +166,7 @@ export function createSessionListController(
 		const generation = snapshot.generation;
 		const ticket = orders[name].begin();
 		if (!silent) setRead(name, IDLE() as never);
+		inFlight[name] += 1;
 		try {
 			const value = await asked[name]();
 			if (generation !== snapshot.generation || !ticket.claim()) return;
@@ -143,6 +178,8 @@ export function createSessionListController(
 			// A quiet refresh that fails keeps what is on screen; the next reconcile tries again.
 			if (silent && had !== null) return;
 			setRead(name, { status: "failed", value: null, error: plainErrorMessage(err) } as never);
+		} finally {
+			inFlight[name] -= 1;
 		}
 	}
 
@@ -153,6 +190,7 @@ export function createSessionListController(
 		const token = currentToken;
 		const generation = snapshot.generation;
 		const ticket = orders.current.begin();
+		inFlight.current += 1;
 		try {
 			const value = await load(id);
 			if (token !== currentToken || generation !== snapshot.generation || !ticket.claim()) return;
@@ -161,6 +199,8 @@ export function createSessionListController(
 			if (token !== currentToken || generation !== snapshot.generation || !ticket.peek()) return;
 			if (silent && snapshot.current.value !== null) return;
 			setRead("current", { status: "failed", value: null, error: plainErrorMessage(err) });
+		} finally {
+			inFlight.current -= 1;
 		}
 	}
 
@@ -181,7 +221,8 @@ export function createSessionListController(
 			listeners.add(listener);
 			return () => listeners.delete(listener);
 		},
-		setKey(key, next) {
+		setKey(key, next, nextRules = {}) {
+			rules = nextRules;
 			if (key === snapshot.key && next === fetchers) return;
 			if (key === snapshot.key) {
 				fetchers = next;
@@ -214,27 +255,52 @@ export function createSessionListController(
 			}
 		},
 		applyLive(session) {
-			const before = [snapshot.waiting.value, snapshot.error.value, snapshot.recent.value]
-				.flatMap((rows) => rows ?? [])
-				.concat(snapshot.current.value ? [snapshot.current.value] : [])
-				.find((row) => row.sessionId === session.sessionId);
+			const matches = (r: Session) => r.sessionId === session.sessionId;
+			const held = LIST_READS.filter(
+				(name): name is "waiting" | "error" | "recent" =>
+					name !== "stats" && (snapshot[name].value ?? []).some(matches),
+			);
+			const heldRow =
+				held.length > 0 ? snapshot[held[0] as "waiting"].value?.find(matches) : undefined;
+			const isCurrent = snapshot.current.value?.sessionId === session.sessionId;
+			const before = heldRow ?? (isCurrent ? snapshot.current.value : null);
+			const left = rules.membership?.(session) === "out";
+			const place = (rows: Session[] | null) =>
+				left ? (rows ? rows.filter((r) => !matches(r)) : rows) : replaceRow(rows, session);
 			const next: ListSnapshot = {
 				...snapshot,
-				waiting: { ...snapshot.waiting, value: replaceRow(snapshot.waiting.value, session) },
-				error: { ...snapshot.error, value: replaceRow(snapshot.error.value, session) },
-				recent: { ...snapshot.recent, value: replaceRow(snapshot.recent.value, session) },
+				waiting: { ...snapshot.waiting, value: place(snapshot.waiting.value) },
+				error: { ...snapshot.error, value: place(snapshot.error.value) },
+				recent: { ...snapshot.recent, value: place(snapshot.recent.value) },
 				current:
-					snapshot.current.value?.sessionId === session.sessionId
+					isCurrent && snapshot.current.value
 						? { ...snapshot.current, value: session }
 						: snapshot.current,
 			};
 			if (before) publish(next);
 			if (!fetchers) return;
+			const touched = outdateInFlight([...held, ...(isCurrent ? (["current"] as const) : [])]);
+			// A row that isn't ours and isn't shown changes nothing here.
+			if (!before && left) return;
 			const now = statusOf(session);
 			const was = before ? statusOf(before) : null;
+			const searchMoved =
+				rules.searching === true &&
+				heldRow !== undefined &&
+				SEARCHED_FIELDS.some((f) => heldRow[f] !== session[f]);
+			const leftView = left && held.length > 0;
 			// The same state in a row we already hold is a refresh of its words, done above.
-			if (before && was === now) return;
-			const touched = new Set<ReadName>(["stats", "recent"]);
+			if (before && was === now && !leftView && !searchMoved) {
+				if (touched.size > 0) schedule(touched);
+				return;
+			}
+			touched.add("stats");
+			touched.add("recent");
+			if (leftView || searchMoved) {
+				// It may no longer belong (or a name it now has may match): every read could change.
+				touched.add("waiting");
+				touched.add("error");
+			}
 			for (const status of [was, now]) {
 				if (status === "waiting" || status === "error") touched.add(status);
 			}
@@ -248,12 +314,23 @@ export function createSessionListController(
 		forget(sessionId) {
 			const drop = (rows: Session[] | null) =>
 				rows ? rows.filter((r) => r.sessionId !== sessionId) : rows;
+			const names = (["waiting", "error", "recent"] as const).filter((name) =>
+				snapshot[name].value?.some((r) => r.sessionId === sessionId),
+			);
 			publish({
 				...snapshot,
 				waiting: { ...snapshot.waiting, value: drop(snapshot.waiting.value) },
 				error: { ...snapshot.error, value: drop(snapshot.error.value) },
 				recent: { ...snapshot.recent, value: drop(snapshot.recent.value) },
 			});
+			if (!fetchers) return;
+			// An answer asked before the deletion may still hold the row; and a bounded read may now have room.
+			const touched = outdateInFlight(["waiting", "error", "recent"]);
+			for (const name of names) touched.add(name);
+			if (touched.size > 0) {
+				touched.add("stats");
+				schedule(touched);
+			}
 		},
 		dispose() {
 			if (cancelTimer) cancelTimer();

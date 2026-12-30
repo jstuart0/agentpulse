@@ -168,4 +168,28 @@ describe("the boot decides introPending", () => {
 		fake.setItem("agentpulse.layoutCohort.u3", "fresh");
 		expect((await boot("u3")).state.introPending).toBe(false);
 	});
+
+	test("a storage getter that throws still registers the storage listener", async () => {
+		const added: string[] = [];
+		Object.defineProperty(globalThis, "window", {
+			value: { addEventListener: (t: string) => added.push(t), removeEventListener: () => {} },
+			configurable: true,
+		});
+		Object.defineProperty(globalThis, "localStorage", {
+			get() {
+				throw new Error("blocked");
+			},
+			configurable: true,
+		});
+		try {
+			const { startLayoutBoot } = await import("./layoutBoot.js");
+			const { resetUiVariantStoreForTests } = await import("../stores/ui-variant-store.js");
+			resetUiVariantStoreForTests();
+			const stop = startLayoutBoot("u9");
+			expect(added).toContain("storage");
+			stop();
+		} finally {
+			Object.defineProperty(globalThis, "localStorage", { value: fake, configurable: true });
+		}
+	});
 });

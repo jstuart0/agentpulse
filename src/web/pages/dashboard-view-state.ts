@@ -99,6 +99,42 @@ export function classifyAckResponse(
 	return "failed";
 }
 
+// ── Auto-acknowledge on the session page ───────────────────────────────────
+
+/** This visit's automatic acknowledge: `failed` is an attempt that threw or wasn't applied, so the manual button comes back. */
+export type AutoAckState = "none" | "ran" | "undone" | "failed";
+
+/** Runs the one automatic acknowledge and says whether it took effect. Never throws. */
+export async function attemptAutoAck(
+	acknowledge: () => Promise<{ acknowledged?: boolean; unacknowledged?: boolean; reason?: string }>,
+): Promise<"ran" | "failed"> {
+	try {
+		return classifyAckResponse(await acknowledge()) === "applied" ? "ran" : "failed";
+	} catch {
+		return "failed";
+	}
+}
+
+/**
+ * Whether the page is about to mark the session seen itself, so the header offers no "Mark as seen". Only while
+ * nothing has happened this visit: a ran, undone or failed attempt all put the manual button back (or on).
+ */
+export function isAutoAckArmed(input: {
+	state: AutoAckState;
+	operationalStatus: OperationalStatus | null;
+	canAcknowledge: boolean;
+	tabVisible: boolean;
+	alreadyTriedThisTurn: boolean;
+}): boolean {
+	return (
+		input.state === "none" &&
+		input.operationalStatus === "waiting" &&
+		input.canAcknowledge &&
+		input.tabVisible &&
+		!input.alreadyTriedThisTurn
+	);
+}
+
 // ── Mark all as seen ────────────────────────────────────────────────────────
 
 /**
@@ -612,6 +648,14 @@ export function deriveAckActionForViewer(
 }
 
 // ── Search over the whole scope ──────────────────────────────────────────────
+
+/** The loaded rows that belong to the chosen project; every row when none is chosen. */
+export function rowsInProject<T extends { projectId?: string | null }>(
+	rows: readonly T[],
+	projectId: string | null,
+): T[] {
+	return projectId === null ? [...rows] : rows.filter((row) => row.projectId === projectId);
+}
 
 /**
  * The rows a text search shows: everything the server matched anywhere in the

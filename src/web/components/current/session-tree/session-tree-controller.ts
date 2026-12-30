@@ -1,6 +1,7 @@
 import { parseStoredTimestamp } from "../../../../shared/timestamp.js";
 import type { Session } from "../../../../shared/types.js";
 import { plainErrorMessage } from "../../../lib/api-errors.js";
+import type { Membership } from "../../../lib/live-membership.js";
 import { createRequestOrder } from "../../../lib/request-order.js";
 import { LIVE_REFRESH_MS } from "../session-list/session-list-controller.js";
 import { MAX_EXPANDED } from "./list-mode.js";
@@ -65,7 +66,12 @@ export interface SessionTreeController {
 	getSnapshot(): TreeSnapshot;
 	subscribe(listener: () => void): () => void;
 	/** A new key starts a new generation (even one seen before). The same key is a no-op. `expanded` replaces the open nodes (a different viewer's choice). */
-	setKey(key: string | null, loaders: TreeLoaders | null, expanded?: readonly string[]): void;
+	setKey(
+		key: string | null,
+		loaders: TreeLoaders | null,
+		expanded?: readonly string[],
+		membership?: (session: Session) => Membership,
+	): void;
 	expand(projectId: string): void;
 	collapse(projectId: string): void;
 	/** The page's own session: its project is shown open once per session (not remembered) and its row is always shown there. */
@@ -126,7 +132,22 @@ export function createSessionTreeController(
 	let currentOrder = createRequestOrder();
 	let nodeOrders = new Map<string, ReturnType<typeof createRequestOrder>>();
 	let pending = new Set<string>();
+	let pendingCurrent = false;
 	let cancelTimer: (() => void) | null = null;
+	let membership: ((session: Session) => Membership) | undefined;
+	const nodeInFlight = new Map<string, number>();
+	let currentInFlight = 0;
+
+	/** Open nodes asked and not yet answered are older than what the page just applied by hand: drop them, ask again. */
+	function outdateNodes(ids: Iterable<string>): Set<string> {
+		const again = new Set<string>();
+		for (const id of ids) {
+			if ((nodeInFlight.get(id) ?? 0) === 0) continue;
+			orderFor(id).markApplied();
+			again.add(id);
+		}
+		return again;
+	}
 
 	/** Every node on screen open: the viewer's own, and the page's project shown open for now. */
 	function openIds(): string[] {
@@ -204,6 +225,7 @@ export function createSessionTreeController(
 		const had = snapshot.nodes[projectId];
 		if (!silent || !had)
 			setNode(projectId, had?.rows ? { ...had, status: "loading" } : LOADING_NODE);
+		nodeInFlight.set(projectId, (nodeInFlight.get(projectId) ?? 0) + 1);
 		try {
 			const read = await asked.node(projectId);
 			if (generation !== snapshot.generation || !ticket.claim()) return;
@@ -222,6 +244,8 @@ export function createSessionTreeController(
 				total: null,
 				error: plainErrorMessage(err),
 			});
+		} finally {
+			nodeInFlight.set(projectId, (nodeInFlight.get(projectId) ?? 1) - 1);
 		}
 	}
 
@@ -232,6 +256,7 @@ export function createSessionTreeController(
 		const token = currentToken;
 		const generation = snapshot.generation;
 		const ticket = currentOrder.begin();
+		currentInFlight += 1;
 		try {
 			const value = await load(id);
 			if (token !== currentToken || generation !== snapshot.generation || !ticket.claim()) return;
@@ -240,6 +265,8 @@ export function createSessionTreeController(
 		} catch {
 			// The page's own row is a courtesy: a failure shows nothing, the next reconcile tries again.
 			void silent;
+		} finally {
+			currentInFlight -= 1;
 		}
 	}
 
@@ -263,6 +290,10 @@ export function createSessionTreeController(
 			for (const id of due) {
 				if (openIds().includes(id)) void loadNode(id, true);
 			}
+			if (pendingCurrent) {
+				pendingCurrent = false;
+				void loadCurrent(true);
+			}
 		}, LIVE_REFRESH_MS);
 	}
 
@@ -272,7 +303,8 @@ export function createSessionTreeController(
 			listeners.add(listener);
 			return () => listeners.delete(listener);
 		},
-		setKey(key, next, expanded) {
+		setKey(key, next, expanded, nextMembership) {
+			membership = nextMembership;
 			if (key === snapshot.key && next === loaders) return;
 			if (key === snapshot.key) {
 				loaders = next;
@@ -281,6 +313,7 @@ export function createSessionTreeController(
 			if (cancelTimer) cancelTimer();
 			cancelTimer = null;
 			pending = new Set();
+			pendingCurrent = false;
 			nodeOrders = new Map();
 			projectsOrder = createRequestOrder();
 			currentOrder = createRequestOrder();
@@ -340,28 +373,38 @@ export function createSessionTreeController(
 		applyLive(session) {
 			let known = false;
 			const moved = new Set<string>();
+			const replaced = new Set<string>();
+			const left = membership?.(session) === "out";
 			const nodes: Record<string, NodeState | undefined> = { ...snapshot.nodes };
 			for (const [id, node] of Object.entries(snapshot.nodes)) {
 				if (!node?.rows?.some((r) => r.sessionId === session.sessionId)) continue;
 				known = true;
-				if ((session.projectId ?? null) === id) {
+				if (!left && (session.projectId ?? null) === id) {
+					replaced.add(id);
 					nodes[id] = {
 						...node,
 						rows: node.rows.map((r) => (r.sessionId === session.sessionId ? session : r)),
 					};
 				} else {
-					// It left this project: drop it here, read both ends again.
+					// It left this project or the scope: drop it here, read both ends again.
 					nodes[id] = { ...node, rows: node.rows.filter((r) => r.sessionId !== session.sessionId) };
 					moved.add(id);
 				}
 			}
-			const current =
-				snapshot.current?.sessionId === session.sessionId ? session : snapshot.current;
+			const isCurrent = snapshot.current?.sessionId === session.sessionId;
+			const current = isCurrent ? session : snapshot.current;
 			if (known || current !== snapshot.current) publish({ ...snapshot, nodes, current });
 			if (!loaders) return;
+			const again = outdateNodes([...replaced, ...moved]);
+			if (isCurrent && currentInFlight > 0) {
+				currentOrder.markApplied();
+				pendingCurrent = true;
+			}
+			for (const id of again) moved.add(id);
 			const home = session.projectId ?? null;
 			const homeNode = home === null ? undefined : snapshot.nodes[home];
 			const unknownInOpenNode =
+				!left &&
 				home !== null &&
 				openIds().includes(home) &&
 				homeNode?.rows != null &&
@@ -369,13 +412,17 @@ export function createSessionTreeController(
 				!belowTheCut(homeNode, session);
 			if (unknownInOpenNode) moved.add(home as string);
 			if (moved.size > 0) {
-				if (home !== null) moved.add(home);
+				if (home !== null && !left) moved.add(home);
 				schedule(moved);
+			} else if (pendingCurrent) {
+				schedule([]);
 			}
 		},
 		forget(sessionId) {
+			const held: string[] = [];
 			const nodes: Record<string, NodeState | undefined> = {};
 			for (const [id, node] of Object.entries(snapshot.nodes)) {
+				if (node?.rows?.some((r) => r.sessionId === sessionId)) held.push(id);
 				nodes[id] = node?.rows
 					? { ...node, rows: node.rows.filter((r) => r.sessionId !== sessionId) }
 					: node;
@@ -385,6 +432,12 @@ export function createSessionTreeController(
 				nodes,
 				current: snapshot.current?.sessionId === sessionId ? null : snapshot.current,
 			});
+			if (!loaders) return;
+			// An answer asked before the deletion may still hold the row; a node that lost one may have another to show.
+			const touched = outdateNodes(Object.keys(snapshot.nodes));
+			for (const id of held) touched.add(id);
+			if (currentInFlight > 0) currentOrder.markApplied();
+			if (touched.size > 0) schedule(touched);
 		},
 		dispose() {
 			if (cancelTimer) cancelTimer();

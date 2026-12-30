@@ -58,6 +58,15 @@ export interface KeyValueStorage {
 	setItem(key: string, value: string): void;
 }
 
+/** The browser's storage, or null when it is blocked: some browsers throw from the `localStorage` getter itself. */
+export function guardedLocalStorage(): KeyValueStorage | null {
+	try {
+		return globalThis.localStorage ?? null;
+	} catch {
+		return null;
+	}
+}
+
 /** `anon` for no signed-in viewer, else the encoded id (the dot too, so no viewer's keys can match another's). */
 export function viewerKey(userId: string | null): string {
 	return userId === null ? "anon" : encodeURIComponent(userId).replaceAll(".", "%2E");

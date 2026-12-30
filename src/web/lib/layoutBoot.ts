@@ -6,7 +6,7 @@
 import { useUiVariantStore } from "../stores/ui-variant-store.js";
 import { reportLayoutOnLoad } from "./layout-report.js";
 import { readIntroSeen, shouldShowLayoutIntro } from "./layoutIntro.js";
-import { DEFAULT_UI_VARIANT, variantKey } from "./ui-variant.js";
+import { DEFAULT_UI_VARIANT, guardedLocalStorage, variantKey } from "./ui-variant.js";
 
 /** Returns what to undo when the viewer changes or the app unmounts. */
 export function startLayoutBoot(userId: string | null): () => void {
@@ -14,7 +14,7 @@ export function startLayoutBoot(userId: string | null): () => void {
 	store.adopt(userId);
 	const { viewer, variant, chosen, cohort } = useUiVariantStore.getState();
 	if (viewer === null) return () => {};
-	const storage = globalThis.localStorage ?? null;
+	const storage = guardedLocalStorage();
 	reportLayoutOnLoad(storage, viewer, variant);
 	useUiVariantStore.setState({
 		introPending: shouldShowLayoutIntro({

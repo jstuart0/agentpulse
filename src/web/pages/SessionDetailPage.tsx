@@ -95,10 +95,13 @@ import { useUserStore } from "../stores/user-store.js";
 import { useUsersStore } from "../stores/users-store.js";
 import {
 	AUTO_ACK_DWELL_MS,
+	type AutoAckState,
 	UNDO_WINDOW_MS,
 	ackToastText,
+	attemptAutoAck,
 	classifyAckResponse,
 	deriveAckActionForViewer,
+	isAutoAckArmed,
 	shouldAutoAcknowledge,
 } from "./dashboard-view-state.js";
 
@@ -426,7 +429,7 @@ export function SessionDetailPage() {
 	const ackedTurnKeyRef = useRef<string | null>(null);
 	// This visit's auto-acknowledge (M8): "ran" hides the Current header's "Mark as seen"; an Undo ("undone")
 	// shows it again and keeps auto-acknowledge from running again until the person leaves the session.
-	const [autoAck, setAutoAck] = useState<"none" | "ran" | "undone">("none");
+	const [autoAck, setAutoAck] = useState<AutoAckState>("none");
 	const autoAckUndoneRef = useRef(false);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new session is a new visit
 	useEffect(() => {
@@ -514,27 +517,25 @@ export function SessionDetailPage() {
 
 		function fire() {
 			ackedTurnKeyRef.current = ackKey;
-			api
-				.acknowledgeSession(sessionId as string)
-				.then((result) => {
-					if (classifyAckResponse(result) !== "applied") return;
-					const now = new Date().toISOString();
-					const current = sessionRef.current;
-					if (!current || current.sessionId !== sessionId) return;
-					const stamped = { ...current, lastUserAcknowledgedAt: now };
-					setSession(stamped);
-					workspace.markApplied();
-					applySessionUpdate(stamped);
-					setAutoAck("ran");
-					setLiveAnnouncement("Marked as seen");
-					toast.success("Marked as seen", {
-						action: { label: "Undo", onClick: () => void undoAutoAck() },
-						duration: UNDO_WINDOW_MS,
-					});
-				})
-				.catch(() => {
-					if (ackedTurnKeyRef.current === ackKey) ackedTurnKeyRef.current = null;
+			void attemptAutoAck(() => api.acknowledgeSession(sessionId as string)).then((outcome) => {
+				const current = sessionRef.current;
+				if (!current || current.sessionId !== sessionId) return;
+				if (outcome === "failed") {
+					// State, not only the ref: the header must draw again with its own "Mark as seen".
+					setAutoAck("failed");
+					return;
+				}
+				const stamped = { ...current, lastUserAcknowledgedAt: new Date().toISOString() };
+				setSession(stamped);
+				workspace.markApplied();
+				applySessionUpdate(stamped);
+				setAutoAck("ran");
+				setLiveAnnouncement("Marked as seen");
+				toast.success("Marked as seen", {
+					action: { label: "Undo", onClick: () => void undoAutoAck() },
+					duration: UNDO_WINDOW_MS,
 				});
+			});
 		}
 
 		function evaluate() {
@@ -847,12 +848,13 @@ export function SessionDetailPage() {
 			: null,
 	});
 	// While the dwell timer runs the page marks the session seen itself, so the header doesn't offer the button.
-	const autoAckArmed =
-		autoAck === "none" &&
-		opStatus === "waiting" &&
-		canAck &&
-		document.visibilityState === "visible" &&
-		ackedTurnKeyRef.current !== `${sessionId}:${turnKey ?? "none"}`;
+	const autoAckArmed = isAutoAckArmed({
+		state: autoAck,
+		operationalStatus: opStatus,
+		canAcknowledge: canAck,
+		tabVisible: document.visibilityState === "visible",
+		alreadyTriedThisTurn: ackedTurnKeyRef.current === `${sessionId}:${turnKey ?? "none"}`,
+	});
 	const ackActionHandlers: Record<(typeof ackDerivation)["kind"] & string, () => void> = {
 		mark_seen: () => handleMarkSeen(ackDerivation.forOwnerName),
 		dismiss_error: () => handleDismissError(ackDerivation.forOwnerName),

@@ -10,6 +10,7 @@ import {
 	UNDO_WINDOW_MS,
 	ackActionLabel,
 	ackToastText,
+	attemptAutoAck,
 	chunk,
 	classifyAckResponse,
 	collectMarkAllPages,
@@ -19,6 +20,7 @@ import {
 	deriveListView,
 	groupByProjectKey,
 	groupSessionsStable,
+	isAutoAckArmed,
 	markAllButtonLabel,
 	markAllProgressText,
 	mergeSearchRows,
@@ -26,6 +28,7 @@ import {
 	reconcileHeldOrder,
 	restoreAllProgressText,
 	rollbackAckState,
+	rowsInProject,
 	selectMarkAllTargets,
 	shouldAutoAcknowledge,
 	shouldRaiseDismissToast,
@@ -837,5 +840,71 @@ describe("codex approval note", () => {
 
 	test("it is still no button: acknowledging can't clear it", () => {
 		expect(deriveAckAction(waiting(["approval:a1"]), true).kind).toBeNull();
+	});
+});
+
+describe("rowsInProject", () => {
+	const rows = [
+		{ sessionId: "a", projectId: "p1" },
+		{ sessionId: "b", projectId: "p2" },
+		{ sessionId: "c", projectId: null },
+	];
+
+	test("no project chosen: every loaded row", () => {
+		expect(rowsInProject(rows, null).map((r) => r.sessionId)).toEqual(["a", "b", "c"]);
+	});
+
+	test("a project chosen: only its rows, so page matches can't add another project's sessions to the server's answer", () => {
+		expect(rowsInProject(rows, "p1").map((r) => r.sessionId)).toEqual(["a"]);
+		expect(rowsInProject(rows, "nope")).toEqual([]);
+	});
+
+	test("the dashboard narrows its page matches with it before merging", async () => {
+		const source = await Bun.file(new URL("./DashboardPage.tsx", import.meta.url)).text();
+		expect(source).toContain("rowsInProject(visibleSessions, projectId)");
+	});
+});
+
+describe("the automatic acknowledge failing", () => {
+	const armedInput = {
+		state: "none" as const,
+		operationalStatus: "waiting" as const,
+		canAcknowledge: true,
+		tabVisible: true,
+		alreadyTriedThisTurn: false,
+	};
+
+	test("a request that throws is a failed attempt, not an exception", async () => {
+		expect(
+			await attemptAutoAck(async () => {
+				throw new Error("offline");
+			}),
+		).toBe("failed");
+	});
+
+	test("a response that didn't apply is a failed attempt", async () => {
+		expect(await attemptAutoAck(async () => ({ acknowledged: false, reason: "not_owner" }))).toBe(
+			"failed",
+		);
+		expect(await attemptAutoAck(async () => ({ acknowledged: false }))).toBe("failed");
+	});
+
+	test("an applied response is ran", async () => {
+		expect(await attemptAutoAck(async () => ({ acknowledged: true }))).toBe("ran");
+	});
+
+	test("armed before the attempt; once it failed (state, even with the turn marked tried) it is not, so the header shows Mark as seen", () => {
+		expect(isAutoAckArmed(armedInput)).toBe(true);
+		expect(isAutoAckArmed({ ...armedInput, alreadyTriedThisTurn: true })).toBe(false);
+		expect(isAutoAckArmed({ ...armedInput, state: "failed" })).toBe(false);
+		expect(isAutoAckArmed({ ...armedInput, state: "failed", alreadyTriedThisTurn: true })).toBe(
+			false,
+		);
+	});
+
+	test("the page records the failure in state, not only in a ref", async () => {
+		const source = await Bun.file(new URL("./SessionDetailPage.tsx", import.meta.url)).text();
+		expect(source).toContain("attemptAutoAck(");
+		expect(source).toContain('setAutoAck("failed")');
 	});
 });

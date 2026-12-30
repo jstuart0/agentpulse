@@ -361,3 +361,84 @@ describe("the page's own session", () => {
 		expect(c.getSnapshot().autoOpened).toBeNull();
 	});
 });
+
+describe("live rows against reads in flight and scope", () => {
+	async function open(rows: Session[], membership?: (s: Session) => "in" | "out" | "unknown") {
+		const m = manual();
+		const timer = manualTimer();
+		const c = createSessionTreeController({ setTimer: timer.setTimer });
+		c.setKey("K", m.loaders, undefined, membership);
+		c.expand("a");
+		m.nodeAsks.a?.[0]?.resolve({ rows, total: rows.length });
+		await tick();
+		return { c, m, timer };
+	}
+
+	test("a refresh starts, a live update lands, the older answer arrives: it is not applied, and the node is read again", async () => {
+		const { c, m, timer } = await open([inP("s1", "a")]);
+		c.refreshNode("a");
+		c.applyLive({ ...inP("s1", "a"), displayName: "live name" } as Session);
+		m.nodeAsks.a?.[1]?.resolve({ rows: [inP("s1", "a")], total: 1 });
+		await tick();
+		expect(c.getSnapshot().nodes.a?.rows?.[0]?.displayName).toBe("live name");
+		expect(timer.armed()).toBe(true);
+		timer.fire();
+		expect(m.nodeAsks.a?.length).toBe(3);
+	});
+
+	test("a refresh starts, the row is deleted, the older answer arrives: the row stays gone", async () => {
+		const { c, m, timer } = await open([inP("s1", "a"), inP("s2", "a")]);
+		c.refreshNode("a");
+		c.forget("s1");
+		m.nodeAsks.a?.[1]?.resolve({ rows: [inP("s1", "a"), inP("s2", "a")], total: 2 });
+		await tick();
+		expect(rowsOf(c, "a")).toEqual(["s2"]);
+		expect(timer.armed()).toBe(true);
+	});
+
+	test("a deletion with nothing in flight reads the node again", async () => {
+		const { c, m, timer } = await open([inP("s1", "a")]);
+		c.forget("s1");
+		expect(timer.armed()).toBe(true);
+		timer.fire();
+		expect(m.nodeAsks.a?.length).toBe(2);
+	});
+
+	test("the page's own session: an older answer can't overwrite a live row", async () => {
+		const m = manual();
+		const timer = manualTimer();
+		const c = createSessionTreeController({ setTimer: timer.setTimer });
+		const reads: Deferred<Session>[] = [];
+		c.setKey("K", m.loaders);
+		c.setCurrent("s1", () => {
+			const d = deferred<Session>();
+			reads.push(d);
+			return d.promise;
+		});
+		reads[0]?.resolve(inP("s1", null));
+		await tick();
+		c.refresh();
+		c.applyLive({ ...inP("s1", null), displayName: "live" } as Session);
+		reads[1]?.resolve(inP("s1", null));
+		await tick();
+		expect(c.getSnapshot().current?.displayName).toBe("live");
+		timer.fire();
+		expect(reads.length).toBe(3);
+	});
+
+	test("a row that left the owner or machine scope is dropped from its node and the node is read again", async () => {
+		const { c, m, timer } = await open([inP("s1", "a"), inP("s2", "a")], (s) =>
+			s.sessionId === "s1" ? "out" : "in",
+		);
+		c.applyLive(inP("s1", "a"));
+		expect(rowsOf(c, "a")).toEqual(["s2"]);
+		timer.fire();
+		expect(m.nodeAsks.a?.length).toBe(2);
+	});
+
+	test("an out-of-scope row that isn't shown reads nothing", async () => {
+		const { c, timer } = await open([inP("s1", "a")], () => "out");
+		c.applyLive(inP("new", "a"));
+		expect(timer.armed()).toBe(false);
+	});
+});

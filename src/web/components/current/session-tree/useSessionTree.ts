@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useDefaultOwnerScope } from "../../../hooks/useDefaultOwnerScope.js";
 import { useHostScope } from "../../../hooks/useHostScope.js";
 import { api, request } from "../../../lib/api.js";
+import { liveMembership } from "../../../lib/live-membership.js";
 import { requestKey } from "../../../lib/live-request.js";
 import type { DashboardScope } from "../../../lib/owner-scope.js";
 import { scopedQuery } from "../../../lib/scoped-query.js";
@@ -72,6 +73,7 @@ export function useSessionTree(active: boolean): {
 			key,
 			key && scope ? buildTreeLoaders(scope, viewerUserId) : null,
 			readExpanded(viewerUserId),
+			scope ? liveMembership(scope, viewerUserId) : undefined,
 		);
 	}, [controller, key]);
 

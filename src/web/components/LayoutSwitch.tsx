@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { useViewerIsAdmin } from "../hooks/useOwnershipUi.js";
 import { request } from "../lib/api.js";
 import { reportLayoutSwitch } from "../lib/layout-report.js";
-import type { UiVariant } from "../lib/ui-variant.js";
+import { type UiVariant, guardedLocalStorage } from "../lib/ui-variant.js";
 import { useUiVariantStore } from "../stores/ui-variant-store.js";
 
 // Current-only setting, loaded with the Current layout's own row chunk.
@@ -70,7 +70,7 @@ export function useLayoutSwitch() {
 			if (next === previous) return;
 			const stored = choose(next);
 			const viewer = useUiVariantStore.getState().viewer;
-			if (viewer !== null) reportLayoutSwitch(globalThis.localStorage ?? null, viewer, next);
+			if (viewer !== null) reportLayoutSwitch(guardedLocalStorage(), viewer, next);
 			toast(
 				stored
 					? `Switched to the ${VARIANT_LABEL[next]}.`
