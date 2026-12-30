@@ -4,7 +4,6 @@ import { detailEdit, edit, indexPage, prompt, summary } from "../../test-utils/f
 import {
 	COPY,
 	type EditDetail,
-	addedPromptsAnnouncement,
 	appendOlder,
 	applyRefresh,
 	buildSections,
@@ -12,6 +11,7 @@ import {
 	fileRowName,
 	fileStatus,
 	fromPage,
+	olderAnnouncement,
 	promptText,
 	rekeyOpen,
 	sameList,
@@ -59,7 +59,7 @@ describe("sections", () => {
 				),
 			),
 		);
-		expect(section?.summary).toBe("2 files · +5 \u22121 · 1 file written whole");
+		expect(section?.summary).toBe("2 files · +5 \u22121 · 1 whole file written");
 		const [a, written] = section?.files ?? [];
 		expect(fileRowName(a as never, "/repo")).toBe("src/a.ts, 2 edits, 5 lines added, 1 removed");
 		expect(written?.counts).toBe("1 edit · 12 lines written");
@@ -74,7 +74,7 @@ describe("sections", () => {
 				),
 			),
 		);
-		expect(section?.summary).toBe("1 file · 1 file written whole");
+		expect(section?.summary).toBe("1 file · 1 whole file written");
 		const [uncounted] = buildSections(
 			fromPage(indexPage([prompt(1)], [edit(2, [summary("u", { added: null, removed: null })])])),
 		);
@@ -176,8 +176,8 @@ describe("words", () => {
 	test("prompt headings and small counts", () => {
 		expect(promptText(prompt(1, null))).toBe("Prompt with no text");
 		expect(promptText({ ...prompt(1, "a\nb\u202e"), excerptCut: true })).toBe("a b[U+202E]…");
-		expect(addedPromptsAnnouncement(1)).toBe("Added 1 prompt.");
-		expect(addedPromptsAnnouncement(2)).toBe("Added 2 prompts.");
+		expect(olderAnnouncement({ prompts: 1, edits: 1, more: false })).toBe("Added 1 prompt.");
+		expect(olderAnnouncement({ prompts: 2, edits: 3, more: true })).toBe("Added 2 prompts.");
 		expect(showMoreEditsLabel(1)).toBe("Show 1 more edit");
 	});
 
@@ -319,5 +319,29 @@ describe("edits missing from the middle of an open file", () => {
 			fileStatus(editIds, { details: held(ids), pending: new Set(), failed: new Set() });
 		expect(status([1, 50]).more).toBe(10);
 		expect(status([1, 60]).more).toBe(0);
+	});
+});
+
+describe("what Load older found", () => {
+	test("nothing, with more to read, says to keep looking", () => {
+		expect(olderAnnouncement({ prompts: 0, edits: 0, more: true })).toBe(
+			"No edits in that stretch. Load older to keep looking.",
+		);
+	});
+
+	test("edits for a prompt already listed are counted as edits", () => {
+		expect(olderAnnouncement({ prompts: 0, edits: 2, more: true })).toBe("Added 2 edits.");
+		expect(olderAnnouncement({ prompts: 0, edits: 0, more: false })).toBe(
+			"No more prompts with edits found.",
+		);
+	});
+
+	test("a file written whole is counted in those words", () => {
+		const written = (path: string) =>
+			summary(path, { op: "write", added: 0, removed: 0, writtenLines: 4 });
+		const of = (files: ReturnType<typeof written>[]) =>
+			buildSections(fromPage(indexPage([prompt(1)], [edit(2, files)])))[0]?.summary;
+		expect(of([written("/a")])).toBe("1 file · 1 whole file written");
+		expect(of([written("/a"), written("/b")])).toBe("2 files · 2 whole files written");
 	});
 });

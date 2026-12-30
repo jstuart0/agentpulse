@@ -42,6 +42,9 @@ describe("DiffLines", () => {
 		const html = render([add(`${"x".repeat(MAX_LINE_CHARS)}TAIL`)]);
 		expect(html).toContain("line cut for display");
 		expect(html).not.toContain("TAIL");
+		expect(html).toContain(
+			'<span class="block text-muted-foreground italic">(line cut for display)',
+		);
 		const paired = render([add(`${"x".repeat(MAX_LINE_CHARS - 1)}\u{1F600}`)]);
 		expect(paired).not.toContain("U+D83D");
 	});

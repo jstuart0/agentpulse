@@ -295,7 +295,7 @@ describe("useFileChanges: reading", () => {
 		await act(async () => {
 			added = await h.value().actions.loadOlder();
 		});
-		expect(added as number | null).toBe(1);
+		expect(added).toEqual({ prompts: 1, edits: 1, more: false });
 		expect(asked[1]?.beforeId).toBe(10);
 		expect(h.editIds()).toEqual([2, 11]);
 	});

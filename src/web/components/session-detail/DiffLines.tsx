@@ -67,7 +67,9 @@ export function DiffLines({ lines, limit }: { lines: readonly DiffLine[]; limit:
 						<span className="whitespace-pre-wrap break-all">
 							{spoken && <span className="sr-only">{spoken} </span>}
 							{visibleText(shown)}
-							{cut && <span className="italic"> (line cut for display)</span>}
+							{cut && (
+								<span className="block text-muted-foreground italic">(line cut for display)</span>
+							)}
 						</span>
 					</div>
 				);

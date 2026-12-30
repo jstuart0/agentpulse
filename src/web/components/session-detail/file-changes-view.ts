@@ -29,16 +29,17 @@ export const COPY = {
 	codex: "Codex edits appear only when Codex's own hooks report them.",
 	managedCodex:
 		"AgentPulse doesn't keep diffs for managed Codex sessions. Edits from before it was taken over may appear below.",
-	fork: "This continued session's edits aren't kept here. If tool details are on, its owner can open them from Activity, in Progress.",
+	fork: "Edits in this continued session aren't shown here. If tool details are on, the session's owner can see them in the Activity tab's Progress view.",
 	copilot: "Copilot doesn't always report a failed edit, so one may be listed here.",
 	loading: "Loading changes…",
 	loadFailed: "Couldn't load these changes.",
 	tryAgain: "Try again",
-	retry: "Retry",
 	refreshFailed: "Couldn't refresh. Showing earlier results.",
 	showNew: "Show new changes",
 	newAvailable: "New changes available.",
 	loadOlder: "Load older",
+	loadingOlder: "Loading older…",
+	quietStretch: "No edits in that stretch. Load older to keep looking.",
 	olderFailed: "Couldn't load older changes.",
 	noneLatest: "No recorded edits in the latest activity.",
 	noneAtAll: "No recorded edits in this session.",
@@ -73,8 +74,21 @@ export function supportNotes(subject: SupportSubject): string[] {
 	return [COPY.caveat, subject.managed ? COPY.managedCodex : COPY.codex];
 }
 
-export function addedPromptsAnnouncement(count: number): string {
-	return count === 0 ? "No more prompts with edits found." : `Added ${plural(count, "prompt")}.`;
+/** What one "Load older" brought, and whether there is still more to read. */
+export interface OlderResult {
+	prompts: number;
+	edits: number;
+	more: boolean;
+}
+
+export const foundNothingYet = (found: OlderResult) =>
+	found.prompts === 0 && found.edits === 0 && found.more;
+
+export function olderAnnouncement(found: OlderResult): string {
+	if (foundNothingYet(found)) return COPY.quietStretch;
+	if (found.prompts > 0) return `Added ${plural(found.prompts, "prompt")}.`;
+	if (found.edits > 0) return `Added ${plural(found.edits, "edit")}.`;
+	return "No more prompts with edits found.";
 }
 
 export const showMoreEditsLabel = (count: number) => `Show ${plural(count, "more edit")}`;
@@ -167,7 +181,7 @@ export interface PromptSection {
 	key: string;
 	/** Null for edits from before the first loaded prompt. */
 	prompt: FileChangePrompt | null;
-	/** `3 files · +24 −6 · 1 file written whole`, or null with no file to show. */
+	/** `3 files · +24 −6 · 1 whole file written`, or null with no file to show. */
 	summary: string | null;
 	noneConfirmed: boolean;
 	bucketLines: string[];
@@ -298,7 +312,7 @@ function summaryOf(group: Group, files: readonly FileRow[]): string | null {
 			(c) => c.file.writtenLines !== undefined && (c.file.op === "write" || c.file.op === "create"),
 		),
 	).length;
-	if (written) parts.push(`${plural(written, "file")} written whole`);
+	if (written) parts.push(`${plural(written, "whole file")} written`);
 	if (all.uncounted) parts.push("some lines not counted");
 	return parts.join(" · ");
 }

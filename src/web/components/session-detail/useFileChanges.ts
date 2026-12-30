@@ -15,6 +15,7 @@ import {
 	type ChangeList,
 	EDIT_BATCH,
 	type EditDetail,
+	type OlderResult,
 	appendOlder,
 	applyRefresh,
 	buildSections,
@@ -257,8 +258,8 @@ export function createFileChangesController(deps: ControllerDeps) {
 			update({ held: false });
 			setList(applyRefresh(state.list, page));
 		},
-		/** Resolves to the number of prompts added, or null when nothing was applied. */
-		async loadOlder(): Promise<number | null> {
+		/** Resolves to what the page added, or null when nothing was applied. */
+		async loadOlder(): Promise<OlderResult | null> {
 			const before = state.list?.nextBeforeId;
 			if (before === null || before === undefined || state.older === "loading") return null;
 			update({ older: "loading" });
@@ -268,9 +269,13 @@ export function createFileChangesController(deps: ControllerDeps) {
 				update({ older: "idle" });
 				// A refresh replaced the list meanwhile: this page no longer joins onto it.
 				if (!state.list || state.list.nextBeforeId !== before) return null;
-				const had = promptCount(state.list);
+				const had = { prompts: promptCount(state.list), edits: state.list.edits.length };
 				setList(appendOlder(state.list, page));
-				return promptCount(state.list) - had;
+				return {
+					prompts: promptCount(state.list) - had.prompts,
+					edits: state.list.edits.length - had.edits,
+					more: state.list.nextBeforeId !== null,
+				};
 			} catch {
 				update({ older: "failed" });
 				return null;

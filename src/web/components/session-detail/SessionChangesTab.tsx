@@ -10,14 +10,15 @@ import {
 	MORE_LINES_STEP,
 	type PromptSection,
 	type SupportSubject,
-	addedPromptsAnnouncement,
 	buildSections,
 	displayPath,
 	drawFile,
 	editsPastLoaded,
 	fileRowName,
 	fileStatus,
+	foundNothingYet,
 	lineCountOf,
+	olderAnnouncement,
 	promptText,
 	showMoreEditsLabel,
 	supportNotes,
@@ -87,6 +88,7 @@ export function ChangesView(props: ChangesViewProps) {
 	const firstHeading = useRef<HTMLHeadingElement>(null);
 	const askedOlder = useRef(false);
 	const [shownNew, setShownNew] = useState(0);
+	const [quiet, setQuiet] = useState(false);
 
 	// The button that was pressed goes away with the last page: focus moves to what replaced it.
 	useEffect(() => {
@@ -106,8 +108,11 @@ export function ChangesView(props: ChangesViewProps) {
 		if (state.older === "loading") return;
 		askedOlder.current = true;
 		announce("");
-		const added = await actions.loadOlder();
-		if (added !== null) announce(addedPromptsAnnouncement(added));
+		setQuiet(false);
+		const found = await actions.loadOlder();
+		if (found === null) return;
+		setQuiet(foundNothingYet(found));
+		announce(olderAnnouncement(found));
 	}
 
 	useRefreshAnnouncements(state.held, state.refreshFailed, announce);
@@ -128,7 +133,7 @@ export function ChangesView(props: ChangesViewProps) {
 					<div role="alert" className="mt-4 flex flex-wrap items-center gap-2">
 						<p className="text-sm text-foreground">{COPY.loadFailed}</p>
 						<button type="button" onClick={actions.retry} className={BUTTON}>
-							{COPY.retry}
+							{COPY.tryAgain}
 						</button>
 					</div>
 				) : (
@@ -148,9 +153,19 @@ export function ChangesView(props: ChangesViewProps) {
 						</div>
 						<div className="mt-4 flex flex-wrap items-center gap-2">
 							{(sections.length === 0 || !hasOlder) && (
-								<p ref={endNote} tabIndex={-1} className="w-full text-sm text-muted-foreground">
+								<p
+									ref={endNote}
+									tabIndex={-1}
+									className={cn(
+										"w-full text-muted-foreground",
+										sections.length > 0 ? "text-xs" : "text-sm",
+									)}
+								>
 									{sections.length > 0 ? COPY.end : hasOlder ? COPY.noneLatest : COPY.noneAtAll}
 								</p>
+							)}
+							{quiet && hasOlder && (
+								<p className="w-full text-sm text-foreground">{COPY.quietStretch}</p>
 							)}
 							{hasOlder && (
 								<button
@@ -159,7 +174,7 @@ export function ChangesView(props: ChangesViewProps) {
 									aria-disabled={state.older === "loading"}
 									className={cn(BUTTON, state.older === "loading" && "opacity-60")}
 								>
-									{COPY.loadOlder}
+									{state.older === "loading" ? COPY.loadingOlder : COPY.loadOlder}
 								</button>
 							)}
 							{state.older === "failed" && (
@@ -286,17 +301,19 @@ function File({
 				aria-controls={panel}
 				aria-label={fileRowName(row, cwd)}
 				onClick={() => actions.toggle(row.key)}
-				className="flex min-h-[44px] w-full items-start gap-2 px-2 py-2 text-left hover:bg-accent/50 md:min-h-0"
+				className="flex min-h-[44px] w-full flex-col justify-center px-2 py-2 text-left hover:bg-accent/50 md:min-h-0"
 			>
-				<span aria-hidden="true" className="w-3 shrink-0 text-xs text-muted-foreground">
-					{open ? "▾" : "▸"}
-				</span>
-				<span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3">
-					<span className="min-w-0 break-all font-mono text-xs text-foreground">
-						{displayPath(row.path, cwd)}
-						{row.movedTo && ` → ${displayPath(row.movedTo, cwd)}`}
+				<span className="flex w-full items-start gap-2">
+					<span aria-hidden="true" className="w-3 shrink-0 text-xs text-muted-foreground">
+						{open ? "▾" : "▸"}
 					</span>
-					<span className="text-xs text-muted-foreground">{row.counts}</span>
+					<span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3">
+						<span className="min-w-0 break-all font-mono text-xs text-foreground">
+							{displayPath(row.path, cwd)}
+							{row.movedTo && ` → ${displayPath(row.movedTo, cwd)}`}
+						</span>
+						<span className="text-xs text-muted-foreground">{row.counts}</span>
+					</span>
 				</span>
 			</button>
 			<div id={panel} hidden={!open} className="border-t border-border px-2 py-2">

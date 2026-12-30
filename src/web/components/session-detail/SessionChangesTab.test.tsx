@@ -36,7 +36,7 @@ describe("ChangesView", () => {
 		expect(loading).toContain(escaped(COPY.caveat));
 		const failed = render({ phase: "error", list: null });
 		expect(failed).toContain(escaped(COPY.loadFailed));
-		expect(failed).toContain(">Retry</button>");
+		expect(failed).toContain(">Try again</button>");
 		expect(failed).toContain(escaped(COPY.caveat));
 	});
 
@@ -84,6 +84,19 @@ describe("ChangesView", () => {
 		const after = html.slice(html.indexOf(escaped(COPY.end)));
 		expect(after).toContain(">Show new changes</button>");
 		expect(after).toContain(escaped(COPY.refreshFailed));
+	});
+
+	test("Load older says so while it loads; the end of the record is a quiet line", () => {
+		const list9 = { prompts: [], edits: [edit(9)], nextBeforeId: 9 };
+		expect(render({ list: list9, older: "loading" })).toContain(">Loading older…</button>");
+		expect(render()).toMatch(/<p[^>]*class="w-full text-muted-foreground text-xs"[^>]*>That/);
+		expect(COPY.fork).toBe(
+			"Edits in this continued session aren't shown here. If tool details are on, the session's owner can see them in the Activity tab's Progress view.",
+		);
+	});
+
+	test("a file row is centred in its touch height", () => {
+		expect(render()).toMatch(/<button[^>]*flex-col justify-center[^>]*>/);
 	});
 
 	test("a fork shows its explanation and nothing else", () => {
