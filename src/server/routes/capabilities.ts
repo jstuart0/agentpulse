@@ -116,6 +116,12 @@ export const CAPABILITY_FEATURES: readonly CapabilityFeature[] = [
 		value: true,
 	},
 	{
+		// GET /sessions/:id/file-changes and /file-changes/detail: what each prompt changed (AGEN-183)
+		name: "fileChanges",
+		proof: { kind: "route", method: "GET", path: "/sessions/:sessionId/file-changes" },
+		value: true,
+	},
+	{
 		// GET /sessions/:id/usage, GET /sessions/usage and the `usage` field on session rows (AGEN-164)
 		name: "sessionUsage",
 		proof: { kind: "route", method: "GET", path: "/sessions/:sessionId/usage" },

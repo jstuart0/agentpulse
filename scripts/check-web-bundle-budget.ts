@@ -81,6 +81,17 @@
  * confirmation of a write and the editor's conflict and removed states brought it to 17,489; reading an open day
  * again (on focus and every 30 s) and the write tokens brought it to 17,966.
  * The dialog must not be in index: `DIALOG_MARKERS` below are strings only the dialog chunk may carry.
+ * AGEN-183 phase 1 (a real line diff in the tool block: the Myers diff, the shared diff renderer and the hidden
+ * character markers) measured SessionDetailPage 40,107 (+1,353 on a base build of 38,754). The limit moved to
+ * 40,400 (measured + about 300).
+ * AGEN-183 phase 4 (the Changes tab: its own lazy chunk, SessionChangesTab, measured 7,004) added to the
+ * session page only the lazy boundary and its panel branch, the newest-edit check with the shared file-change
+ * module it reads, the tab button's scroll into view and the "Too different" note: SessionDetailPage measured
+ * 40,770, so its limit moved to 41,100 (measured + about 330). index is 122,041 and was not moved.
+ * AGEN-183 review fixes (markers and buttons for edits missing from an open file, focus on what a button
+ * brings, spoken notices, the quiet-stretch note) measured SessionChangesTab 7,901. Its limit moved to 8,200.
+ * With the approximate-count, final-line-break, notebook-cell and OpenCode wording: SessionChangesTab 8,116,
+ * SessionDetailPage 40,881, index 122,033. No limit moved; the Changes chunk is under its 8,200.
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -104,8 +115,9 @@ export interface Finding {
 }
 
 export const BUDGETS: Budget[] = [
-	{ chunk: "SessionDetailPage", maxGzip: 38_800, measured: 38_477 },
+	{ chunk: "SessionDetailPage", maxGzip: 41_100, measured: 40_770 },
 	{ chunk: "SessionSummaryTab", maxGzip: 12_500, measured: 11_582 },
+	{ chunk: "SessionChangesTab", maxGzip: 8_200, measured: 7_901 },
 	{ chunk: "CodexApprovalCard", maxGzip: 15_300, measured: 15_022 },
 	{ chunk: "SessionTakeoverCard", maxGzip: 8_200, measured: 7_904 },
 	// AGEN-164: +200 over the quick-launch limit (27,200). It pays for the usage overview and the card chip lazy

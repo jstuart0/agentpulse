@@ -82,6 +82,12 @@ on:
       - "src/server/auth/session-cookie*"
       - "src/server/services/local-auth-service*"
       - "src/server/services/pairing-service.ts"
+      # AGEN-183: what each prompt changed
+      - "src/server/services/file-changes/**"
+      - "src/server/routes/session-file-changes*"
+      - "src/server/routes/sessions.ts"
+      - "src/shared/file-changes.ts"
+      - "src/shared/line-diff.ts"
       - ".github/workflows/codex-approvals-postgres.yml"
 
 concurrency:
@@ -174,6 +180,10 @@ jobs:
           src/server/services/transcript-sync-path.test.ts
           src/server/db/transcript-cursors-migration.test.ts
           src/server/services/local-auth-session-secure.test.ts
+          src/server/services/file-changes/reader.test.ts
+          src/server/services/file-changes/reader.plans.test.ts
+          src/server/routes/session-file-changes.test.ts
+          src/server/routes/session-file-changes-e2e.test.tsx
 
       - name: Claude turn guard and Stop (Postgres backend; a skipped test fails the job)
         env:

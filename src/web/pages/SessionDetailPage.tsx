@@ -38,6 +38,7 @@ import {
 	showProviderSyncError,
 	showProviderSyncState,
 } from "../components/session-detail/host-control-view.js";
+import { newestEditEventId } from "../components/session-detail/newest-edit.js";
 import {
 	type ContinuedArrival,
 	bottomSlot,
@@ -105,6 +106,13 @@ const SessionUsagePanel = lazy(() =>
 const SessionSummaryTab = lazy(() =>
 	import("../components/session-detail/SessionSummaryTab.js").then((m) => ({
 		default: m.SessionSummaryTab,
+	})),
+);
+
+// The Changes tab: its diffs and requests load only when it opens.
+const SessionChangesTab = lazy(() =>
+	import("../components/session-detail/SessionChangesTab.js").then((m) => ({
+		default: m.SessionChangesTab,
 	})),
 );
 
@@ -1033,6 +1041,25 @@ export function SessionDetailPage() {
 							allEvents={allEvents}
 						/>
 					</>
+				) : workspaceTab === "changes" ? (
+					<Suspense
+						fallback={
+							<div aria-busy="true" className="p-6 text-sm text-muted-foreground">
+								Loading changes…
+							</div>
+						}
+					>
+						<SessionChangesTab
+							sessionId={session.sessionId}
+							cwd={session.cwd ?? null}
+							agentType={session.agentType}
+							managed={Boolean(session.managedSession)}
+							fork={forkInfo(session) !== null}
+							newestEditId={newestEditEventId(allEvents)}
+							reloadToken={events}
+							announce={setLiveAnnouncement}
+						/>
+					</Suspense>
 				) : workspaceTab === "notes" ? (
 					<NotesPanel
 						sessionId={session.sessionId}
@@ -1059,16 +1086,21 @@ export function SessionDetailPage() {
 							fork={forkInfo(session) !== null}
 						/>
 					</Suspense>
-				) : session.managedSession?.launchRequestId ? (
-					<EmbeddedLaunchPanel
-						launchId={session.managedSession.launchRequestId}
-						takenOver={takenOver}
-						agentType={session.agentType}
-					/>
+				) : workspaceTab === "launch" ? (
+					session.managedSession?.launchRequestId ? (
+						<EmbeddedLaunchPanel
+							launchId={session.managedSession.launchRequestId}
+							takenOver={takenOver}
+							agentType={session.agentType}
+						/>
+					) : (
+						<div className="p-6 text-sm text-muted-foreground">
+							No linked launch for this session.
+						</div>
+					)
 				) : (
-					<div className="p-6 text-sm text-muted-foreground">
-						No linked launch for this session.
-					</div>
+					// Every tab has its branch above: a new one fails typecheck instead of showing Launch.
+					(workspaceTab satisfies never)
 				)}
 			</div>
 			{stopConfirm.open && (

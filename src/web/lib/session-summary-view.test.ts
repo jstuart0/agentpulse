@@ -307,6 +307,7 @@ describe("tabs", () => {
 			"overview",
 			"summary",
 			"activity",
+			"changes",
 			"notes",
 			"instructions",
 			"launch",
@@ -316,6 +317,7 @@ describe("tabs", () => {
 			expect(visibleWorkspaceTabs(a)).toEqual([
 				"overview",
 				"activity",
+				"changes",
 				"notes",
 				"instructions",
 				"launch",

@@ -1,4 +1,5 @@
 import { ArrowDownToLine, ArrowUpToLine } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { cn } from "../../lib/utils.js";
 
 export function ScrollJumpControls({
@@ -103,15 +104,21 @@ export function WorkspaceTabButton({
 	id?: string;
 	onClick: () => void;
 }) {
+	const button = useRef<HTMLButtonElement>(null);
+	// On a narrow screen the strip scrolls sideways: the tab showing is brought into view.
+	useEffect(() => {
+		if (active) button.current?.scrollIntoView({ inline: "nearest", block: "nearest" });
+	}, [active]);
 	return (
 		<button
+			ref={button}
 			type="button"
 			id={id}
 			aria-label={badge && badgeName ? `${label}, ${badgeName}` : undefined}
 			aria-current={active ? "page" : undefined}
 			onClick={onClick}
 			className={cn(
-				"inline-flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors",
+				"inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors md:min-h-0",
 				active
 					? "bg-primary text-primary-foreground"
 					: "text-muted-foreground hover:text-foreground hover:bg-muted",

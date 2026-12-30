@@ -153,6 +153,8 @@ Do NOT use `503 / ai_kill_switch_active` — that code was never shipped.
 - `GET /api/v1/sessions` — List sessions
 - `GET /api/v1/sessions/stats` — Dashboard KPI stats
 - `GET /api/v1/sessions/:id` — Session detail with timeline
+- `GET /api/v1/sessions/:id/file-changes?beforeId=` — What each prompt changed, a page at a time; edits from the agent's edit tools only (not shell commands, git or by hand; not continued Claude or managed Codex sessions)
+- `GET /api/v1/sessions/:id/file-changes/detail?ids=` — The content of up to 20 of those edits
 - `PUT /api/v1/sessions/:id/notes` — Save notes
 - `PUT /api/v1/sessions/:id/rename` — Rename
 - `PUT /api/v1/sessions/:id/native-name` — Pull-only sync of Claude Code's native session name (statusline)

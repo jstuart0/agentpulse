@@ -12,6 +12,12 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 - Migration `0028_analysis_worklog_edits`, both dialects, applied at boot: new tables `analysis_worklog_edits` and `analysis_worklog_standing`, and the column `ai_analysis_runs.last_edit_version`. Only the server needs upgrading.
 - Rolling back below it requires deleting the rows of both new tables first, which destroys every saved edit. See [Upgrading to migration 0028](deploy/k8s/README.md#upgrading-to-migration-0028-sqlite-and-postgres-work-log-editing).
 
+### Added (AGEN-183)
+
+- **A Changes tab on each session** shows the file edits made after each prompt: files, line counts and a line diff, newest prompt first. Counts too different to compare line by line read "about", a change to the final line break alone is said, and a notebook edit says whether the cell was added, replaced or deleted. It is read from events already stored, so it covers past sessions and needs no migration. New endpoints `GET /sessions/:id/file-changes` and `/file-changes/detail`, readable by whoever can read the timeline; new capability `fileChanges`.
+- Only edits the agent's hooks reported from its edit tools are shown. Changes from shell commands (a patch run through a shell tool included), formatters, git or by hand aren't recorded. Continued Claude sessions and managed Codex sessions keep no diffs, and the Codex observer reports no edits (AGEN-186). An edit after a prompt with no text that was never sent (always so in OpenCode) is listed under the prompt before it. A failed Copilot edit, or an aborted OpenCode call that ended without an error, may be listed as made.
+- Edit blocks in the timeline now use a real line diff: changing one line of a block counts as one added and one removed.
+
 ### Added
 
 - **Edit the daily work log (same Labs flag, `analysisReports`).** Edit your own day's log as plain text, keep earlier versions, choose which one is in use, and delete any edit you saved. The last 20 edits of each generated log are kept, up to 64,000 characters each. An edit is removed with the log it came from. **What you type is stored as typed: passwords and keys are not masked**, and in team mode an admin can read saved versions (logged). API keys and MCP can't read or write them. Capability `analysisWorklogEdit`. (AGEN-166) An open day is read again when you return to the page and every 30 seconds while it's visible, so a log removed elsewhere leaves the screen.
