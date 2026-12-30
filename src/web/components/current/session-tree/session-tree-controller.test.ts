@@ -26,7 +26,9 @@ function manual() {
 		},
 		node: (id) => {
 			const d = deferred<NodeRead>();
-			(nodeAsks[id] ??= []).push(d);
+			const asks = nodeAsks[id] ?? [];
+			nodeAsks[id] = asks;
+			asks.push(d);
 			return d.promise;
 		},
 	};

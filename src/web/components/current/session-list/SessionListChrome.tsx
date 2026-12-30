@@ -184,17 +184,16 @@ export function SessionListPane() {
 		if (mode !== "inline") setOpen(false);
 	};
 	const skip = (
-		<a
-			href="#page"
-			onClick={(e) => {
-				e.preventDefault();
+		<button
+			type="button"
+			onClick={() => {
 				onPick();
 				requestAnimationFrame(focusPage);
 			}}
 			className="sr-only focus:not-sr-only focus:block focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:text-primary"
 		>
 			Skip to page
-		</a>
+		</button>
 	);
 	const closeLabel = mode === "inline" ? "Hide sessions" : "Close sessions";
 	const panel = tree ? (

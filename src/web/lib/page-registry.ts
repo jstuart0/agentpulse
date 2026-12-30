@@ -58,8 +58,8 @@ export function currentHeadingClass(page: PageKey, visibleClass: string): string
 }
 
 /**
- * The width a page's content uses. Reserved for Phase 5's PageShell (which will own the page's width and header
- * block); until then only AiGatedPage's notice reads it, so its width matches the page it stands in for.
+ * The width a page's content uses. PageShell owns the page's width and header block and reads it from here;
+ * AiGatedPage's notice reads it too, so its width matches the page it stands in for.
  */
 export const PAGE_WIDTH_CLASS: Record<PageEntry["width"], string> = {
 	grid: "max-w-6xl",
