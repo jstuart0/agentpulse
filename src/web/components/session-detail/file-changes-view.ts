@@ -30,6 +30,7 @@ export const COPY = {
 	managedCodex:
 		"AgentPulse doesn't keep diffs for managed Codex sessions. Edits from before it was taken over may appear below.",
 	fork: "This continued session's edits aren't kept here. If tool details are on, its owner can open them from Activity, in Progress.",
+	copilot: "Copilot doesn't always report a failed edit, so one may be listed here.",
 	loading: "Loading changes…",
 	loadFailed: "Couldn't load these changes.",
 	tryAgain: "Try again",
@@ -66,6 +67,7 @@ export interface SupportSubject {
 /** What isn't recorded: the caveat, plus at most one sentence about this kind of session. */
 export function supportNotes(subject: SupportSubject): string[] {
 	if (subject.fork) return [COPY.fork];
+	if (subject.agentType === "copilot_cli") return [COPY.caveat, COPY.copilot];
 	if (subject.agentType !== "codex_cli") return [COPY.caveat];
 	return [COPY.caveat, subject.managed ? COPY.managedCodex : COPY.codex];
 }

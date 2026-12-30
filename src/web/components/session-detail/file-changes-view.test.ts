@@ -277,3 +277,14 @@ describe("the expanded file", () => {
 		});
 	});
 });
+
+describe("what a Copilot session may get wrong", () => {
+	test("says a failed edit may be listed, for Copilot only", () => {
+		const notes = (agentType: string) => supportNotes({ agentType, managed: false, fork: false });
+		const note = "Copilot doesn't always report a failed edit, so one may be listed here.";
+		expect(notes("copilot_cli")).toEqual([COPY.caveat, note]);
+		for (const agentType of ["claude_code", "codex_cli", "opencode"]) {
+			expect(notes(agentType)).not.toContain(note);
+		}
+	});
+});
