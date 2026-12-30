@@ -37,7 +37,14 @@ const BASELINE_SKEW_MS = 1000;
 
 /** Inbox reads for watcher requests are at most this often per tab. */
 export const INBOX_READ_MIN_GAP_MS = 2000;
+/** A failed inbox read is tried once more after this. */
+export const INBOX_RETRY_MS = 5000;
 let inboxReadGapMs = INBOX_READ_MIN_GAP_MS;
+let inboxRetryMs = INBOX_RETRY_MS;
+/** Test seam: a shorter retry delay. */
+export function _setInboxRetryForTest(ms: number): void {
+	inboxRetryMs = ms;
+}
 /** Test seam: a shorter gap so a burst can be shown to coalesce without waiting seconds. */
 export function _setInboxReadGapForTest(ms: number): void {
 	inboxReadGapMs = ms;
@@ -96,8 +103,20 @@ export function useWebSocket(enabled = true) {
 		lastReadAt: number;
 		/** When the tab went hidden, until the read that follows has recorded what was already open. */
 		baselineAt: number | null;
+		hiddenPeriod: boolean;
+		retryUsed: boolean;
+		retryTimer: ReturnType<typeof setTimeout> | undefined;
 		timer: ReturnType<typeof setTimeout> | undefined;
-	}>({ inFlight: false, trailing: false, lastReadAt: 0, baselineAt: null, timer: undefined });
+	}>({
+		inFlight: false,
+		trailing: false,
+		lastReadAt: 0,
+		baselineAt: null,
+		hiddenPeriod: false,
+		retryUsed: false,
+		retryTimer: undefined,
+		timer: undefined,
+	});
 	// Count of consecutive WS failures with no successful open between
 	// them. After a few in a row we assume the SSO session expired and
 	// ask the app to reload (top-level nav completes the reauth dance).
@@ -127,38 +146,71 @@ export function useWebSocket(enabled = true) {
 		[],
 	);
 
+	/** A settled turn for a session neither the list nor the frames know: one authorized read of it. */
+	const readSession = useCallback(async (sessionId: string): Promise<Session | null> => {
+		try {
+			const detail = await request<{ session: Session }>(
+				`/sessions/${encodeURIComponent(sessionId)}`,
+				undefined,
+				{ background: true },
+			);
+			return detail.session ?? null;
+		} catch {
+			return null;
+		}
+	}, []);
+
 	/**
 	 * One inbox read: every watcher request the server returns is already authorized for this viewer, so each
 	 * one never seen before is announced from its own fields (it need not be in the list or the frame cache).
 	 * A baseline read only records the ids, so a request that opened while the tab was visible isn't announced
 	 * when the tab hides.
 	 */
-	const readWatcherRequests = useCallback(async (baselineAt: number | null) => {
-		const inbox = await request<Inbox>("/ai/inbox?kinds=hitl&limit=20", undefined, {
-			background: true,
-		}).catch(() => null);
-		if (!inbox) return;
-		const items = inbox.items.filter((item) => item.kind === "hitl");
-		const fresh = new Set(blockedRef.current.unseenWatcherIds(items.map((item) => item.id)));
-		if (!document.hidden) return;
-		// A baseline read only records what was open before the tab hid (with a second of clock skew leaning
-		// toward announcing); a request opened at or after that moment, even during this read, is announced.
-		const cutoff = baselineAt === null ? null : baselineAt - BASELINE_SKEW_MS;
-		for (const item of items) {
-			if (!fresh.has(item.id)) continue;
-			if (cutoff !== null && !(Date.parse(item.openedAt) >= cutoff)) continue;
-			const note = blockedNotification(
-				"watcher",
-				{
-					sessionId: item.sessionId,
-					displayName: item.sessionName,
-					cwd: knownRef.current.get(item.sessionId)?.cwd,
-				},
-				{ hidden: true, inScope: true },
-			);
-			if (note) sendNotification(note.title, note.body);
-		}
-	}, []);
+	const readWatcherRequests = useCallback(
+		async (baselineAt: number | null): Promise<boolean> => {
+			const inbox = await request<Inbox>("/ai/inbox?kinds=hitl&limit=20", undefined, {
+				background: true,
+			}).catch(() => null);
+			if (!inbox) return false;
+			const items = inbox.items.filter((item) => item.kind === "hitl");
+			const fresh = new Set(blockedRef.current.unseenWatcherIds(items.map((item) => item.id)));
+			if (!document.hidden) return true;
+			// A baseline read only records what was open before the tab hid (with a second of clock skew leaning
+			// toward announcing); a request opened at or after that moment, even during this read, is announced.
+			const cutoff = baselineAt === null ? null : baselineAt - BASELINE_SKEW_MS;
+			for (const item of items) {
+				if (!fresh.has(item.id)) continue;
+				if (cutoff !== null && !(Date.parse(item.openedAt) >= cutoff)) continue;
+				// The inbox may show more than the viewer's own sessions (an admin reads everyone's): the same
+				// own-session policy as every other alert decides. A session nothing knows is read once; a
+				// failed read says nothing.
+				const ctx = socketContext();
+				let found = lookupSession(item.sessionId);
+				if (!found && ctx.teamMode) {
+					const read = await readSession(item.sessionId);
+					if (read) {
+						remember(read);
+						found = { session: read, inStore: false };
+					}
+				}
+				const inScope = ctx.teamMode
+					? found !== undefined && planSessionMessage(found.session, found.inStore, ctx).notify
+					: true;
+				const note = blockedNotification(
+					"watcher",
+					{
+						sessionId: item.sessionId,
+						displayName: item.sessionName,
+						cwd: found?.session.cwd,
+					},
+					{ hidden: document.hidden, inScope },
+				);
+				if (note) sendNotification(note.title, note.body);
+			}
+			return true;
+		},
+		[lookupSession, readSession, remember],
+	);
 
 	/**
 	 * Asks for an inbox read, at most one in flight plus one trailing, and no more than one per
@@ -185,8 +237,22 @@ export function useWebSocket(enabled = true) {
 		gate.lastReadAt = Date.now();
 		const baselineAt = gate.baselineAt;
 		gate.baselineAt = null;
-		void readWatcherRequests(baselineAt).finally(() => {
+		void readWatcherRequests(baselineAt).then((ok) => {
 			gate.inFlight = false;
+			if (ok) {
+				gate.retryUsed = false;
+			} else {
+				// A failed baseline keeps the hide time, so the read that finally works still applies the cutoff.
+				if (baselineAt !== null && gate.baselineAt === null) gate.baselineAt = baselineAt;
+				// One bounded retry, then wait for the next change or visibility event.
+				if (!gate.retryUsed) {
+					gate.retryUsed = true;
+					gate.retryTimer = setTimeout(() => {
+						gate.retryTimer = undefined;
+						requestInboxRead();
+					}, inboxRetryMs);
+				}
+			}
 			if (gate.trailing) {
 				gate.trailing = false;
 				requestInboxRead();
@@ -196,24 +262,18 @@ export function useWebSocket(enabled = true) {
 
 	/** The tab went hidden (or loaded hidden): the next read records what is already open instead of announcing it. */
 	const baselineWatcherRequests = useCallback(() => {
-		if (!document.hidden) return;
-		inboxReadRef.current.baselineAt = Date.now();
+		const gate = inboxReadRef.current;
+		if (!document.hidden) {
+			gate.hiddenPeriod = false;
+			return;
+		}
+		// A socket reopening while the tab stays hidden keeps the hide time and the seen set: it only catches up.
+		if (!gate.hiddenPeriod) {
+			gate.hiddenPeriod = true;
+			gate.baselineAt = Date.now();
+		}
 		requestInboxRead();
 	}, [requestInboxRead]);
-
-	/** A settled turn for a session neither the list nor the frames know: one authorized read of it. */
-	const readSession = useCallback(async (sessionId: string): Promise<Session | null> => {
-		try {
-			const detail = await request<{ session: Session }>(
-				`/sessions/${encodeURIComponent(sessionId)}`,
-				undefined,
-				{ background: true },
-			);
-			return detail.session ?? null;
-		} catch {
-			return null;
-		}
-	}, []);
 
 	/**
 	 * "Your turn" for a hidden tab. The list may leave the session out, so the live frames are asked, and then
@@ -405,6 +465,8 @@ export function useWebSocket(enabled = true) {
 		return () => {
 			document.removeEventListener("visibilitychange", onVisibility);
 			clearTimeout(inboxReadRef.current.timer);
+			clearTimeout(inboxReadRef.current.retryTimer);
+			inboxReadRef.current.retryTimer = undefined;
 			inboxReadRef.current.timer = undefined;
 			if (wsRef.current) {
 				// Closing on purpose (sign-out, a gate that closed): no reconnect.

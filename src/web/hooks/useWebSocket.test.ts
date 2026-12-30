@@ -1,4 +1,13 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	setSystemTime,
+	test,
+} from "bun:test";
 import { act } from "react";
 import { useConnectionStore } from "../stores/connection-store.js";
 import { useDashboardScopeStore } from "../stores/dashboard-scope-store.js";
@@ -13,7 +22,13 @@ import {
 	renderHook,
 	setDocumentHidden,
 } from "../test-utils/render-hook.js";
-import { INBOX_READ_MIN_GAP_MS, _setInboxReadGapForTest, useWebSocket } from "./useWebSocket.js";
+import {
+	INBOX_READ_MIN_GAP_MS,
+	INBOX_RETRY_MS,
+	_setInboxReadGapForTest,
+	_setInboxRetryForTest,
+	useWebSocket,
+} from "./useWebSocket.js";
 
 const ME = "me-id";
 const ALICE = "alice-id";
@@ -444,6 +459,16 @@ function installServerStub() {
 				status,
 				headers: { "content-type": "application/json" },
 			});
+		if (String(url).includes("/auth/me")) {
+			return json({
+				authenticated: true,
+				user: { name: "me", source: "local", id: ME, role: "user", userId: ME },
+				signOutUrl: null,
+				disableAuth: false,
+				allowSignup: false,
+				mode: "team",
+			});
+		}
 		if (String(url).includes("/ai/inbox")) {
 			server.inboxCalls++;
 			if (server.inboxFails) return json({ error: "boom" }, 500);
@@ -530,10 +555,13 @@ describe("a session that needs the person: a hidden tab hears it, on by default"
 	beforeEach(() => {
 		installServerStub();
 		_setInboxReadGapForTest(0);
+		_setInboxRetryForTest(10);
+		for (const id of ["s-unseen", "s-1", "s-2"]) server.sessions.set(id, row(id, ME, false));
 	});
 	afterEach(() => {
 		globalThis.fetch = realFetch;
 		_setInboxReadGapForTest(INBOX_READ_MIN_GAP_MS);
+		_setInboxRetryForTest(INBOX_RETRY_MS);
 	});
 
 	test("a permission wait opening on the viewer's session notifies a hidden tab, with every-turn off", async () => {
@@ -586,7 +614,7 @@ describe("a session that needs the person: a hidden tab hears it, on by default"
 		expect(notifications.map((n) => n.title)).toEqual(["s-hers-2 needs your approval"]);
 	});
 
-	test("a watcher request is announced from the inbox item itself, with no session in the list or the frames", async () => {
+	test("a watcher request is announced from the inbox item, with one authorized read of a session nothing knows", async () => {
 		await act(async () => fireVisibilityChange(true)); // baseline: nothing open yet
 		await flush();
 		notifications.length = 0;
@@ -594,7 +622,7 @@ describe("a session that needs the person: a hidden tab hears it, on by default"
 		await deliver(socket, inboxChanged);
 		await flush();
 		expect(notifications.map((n) => n.title)).toEqual(["name-s-unseen needs your reply"]);
-		expect(server.sessionCalls).toEqual([]);
+		expect(server.sessionCalls).toEqual(["s-unseen"]);
 	});
 
 	test("the same request is announced once, a second request is announced too", async () => {
@@ -636,6 +664,97 @@ describe("a session that needs the person: a hidden tab hears it, on by default"
 		await act(async () => fireVisibilityChange(true));
 		await flush();
 		expect(notifications.map((n) => n.title)).toEqual(["name-s-2 needs your reply"]);
+	});
+
+	test("watcher alerts follow the own-session policy: another person's or an unreadable session is silent in team mode, solo alerts all", async () => {
+		server.sessions.set("s-hers", row("s-hers", ALICE, false));
+		await act(async () => fireVisibilityChange(true));
+		await flush();
+		server.inbox = [hitl("h-hers", "s-hers"), hitl("h-gone", "s-gone"), hitl("h-mine", "s-1")];
+		await deliver(socket, inboxChanged);
+		await flush();
+		expect(notifications.map((n) => n.title)).toEqual(["name-s-1 needs your reply"]);
+		useUserStore.setState({ mode: "solo", userId: null } as never);
+		server.inbox = [hitl("h-solo", "s-hers-solo")];
+		await deliver(socket, inboxChanged);
+		await flush();
+		expect(notifications.map((n) => n.title)).toEqual([
+			"name-s-1 needs your reply",
+			"name-s-hers-solo needs your reply",
+		]);
+	});
+
+	test("a failed baseline keeps the hide time: the read that finally works still skips what was open before", async () => {
+		setDocumentHidden(false);
+		server.inbox = [
+			{ ...hitl("h-old", "s-1"), openedAt: new Date(Date.now() - 3_600_000).toISOString() },
+		];
+		server.inboxFails = true;
+		_setInboxRetryForTest(60_000); // no retry inside this test: a later change does the reading
+		await act(async () => fireVisibilityChange(true));
+		await flush();
+		expect(server.inboxCalls).toBe(1);
+		server.inboxFails = false;
+		server.inbox = [
+			...server.inbox,
+			{ ...hitl("h-after", "s-2"), openedAt: new Date(Date.now() + 50).toISOString() },
+		];
+		await deliver(socket, inboxChanged);
+		await flush();
+		expect(notifications.map((n) => n.title)).toEqual(["name-s-2 needs your reply"]);
+	});
+
+	test("a socket reopening while hidden keeps the hide time and seen set: a request opened meanwhile is announced", async () => {
+		setDocumentHidden(false);
+		server.inbox = [
+			{ ...hitl("h-old", "s-1"), openedAt: new Date(Date.now() - 3_600_000).toISOString() },
+		];
+		await act(async () => fireVisibilityChange(true));
+		await flush();
+		expect(notifications).toEqual([]);
+		// The socket drops; a request opens while it is down; the socket reopens.
+		server.inbox = [
+			...server.inbox,
+			{ ...hitl("h-away", "s-2"), openedAt: new Date(Date.now() + 50).toISOString() },
+		];
+		setSystemTime(new Date(Date.now() + 10_000)); // the tab has been hidden a while when the socket comes back
+		try {
+			await act(async () => {
+				socket.onopen?.();
+			});
+			await flush();
+		} finally {
+			setSystemTime();
+		}
+		expect(notifications.map((n) => n.title)).toEqual(["name-s-2 needs your reply"]);
+	});
+
+	test("a failed read is retried once after the delay, and no more", async () => {
+		await act(async () => fireVisibilityChange(true));
+		await flush();
+		const before = server.inboxCalls;
+		server.inboxFails = true;
+		await deliver(socket, inboxChanged);
+		await flush();
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 80));
+		});
+		expect(server.inboxCalls - before).toBe(2); // the read and its one retry
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 80));
+		});
+		expect(server.inboxCalls - before).toBe(2);
+		// A read that works gives the retry back.
+		server.inboxFails = false;
+		await deliver(socket, inboxChanged);
+		await flush();
+		server.inboxFails = true;
+		await deliver(socket, inboxChanged);
+		await flush();
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 80));
+		});
+		expect(server.inboxCalls - before).toBe(5);
 	});
 
 	test("a visible tab, or a tab without notification permission, reads nothing", async () => {
