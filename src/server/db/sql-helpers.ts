@@ -345,3 +345,34 @@ export function textTail(col: AnyColumn | SQLWrapper, n: number): SQL {
 	}
 	return sql`substr(${col as SQL}, ${-n})`;
 }
+
+// ── literals and sizes ────────────────────────────────────────────────────────
+
+/** Literal SQL list of constants the caller owns (never user input); checked on every call. */
+export function literalList(values: readonly string[]): SQL {
+	for (const v of values) {
+		if (!/^[A-Za-z_]+$/.test(v)) throw new Error(`literalList: unsafe constant ${v}`);
+	}
+	return sql.raw(values.map((v) => `'${v}'`).join(", "));
+}
+
+/** A constant of the caller's own as a SQL integer literal, so a plan sees the real LIMIT. */
+export function literalInt(value: number): SQL {
+	if (!Number.isSafeInteger(value) || value < 0) throw new Error(`literalInt: ${value}`);
+	return sql.raw(String(value));
+}
+
+/**
+ * The join keyword for "a list of chosen ids, then their rows". SQLite plans a plain JOIN from either
+ * side; it chose to walk every event through `idx_events_created_at_id` and probe the ids. CROSS JOIN
+ * fixes the order (ids first, then the primary key). Postgres plans the join well on its own, and CROSS
+ * JOIN is not a hint there, so it keeps the plain keyword.
+ */
+export const JOIN = sql.raw(config.dialect === "sqlite" ? "CROSS JOIN" : "JOIN");
+
+/** The stored size of a column in bytes, without copying it on SQLite or detoasting it on Postgres. */
+export function storedBytes(col: SQL): SQL {
+	return config.dialect === "postgres"
+		? sql`COALESCE(pg_column_size(${col}), 0)`
+		: sql`COALESCE(octet_length(${col}), 0)`;
+}

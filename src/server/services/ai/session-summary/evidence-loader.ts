@@ -35,7 +35,16 @@
 import { type SQL, sql } from "drizzle-orm";
 import { config } from "../../../config.js";
 import { getDb } from "../../../db/client.js";
-import { executeRows, jsonExtractText, jsonReadable, textTail } from "../../../db/sql-helpers.js";
+import {
+	JOIN,
+	executeRows,
+	jsonExtractText,
+	jsonReadable,
+	literalInt,
+	literalList,
+	storedBytes,
+	textTail,
+} from "../../../db/sql-helpers.js";
 import { OwnTurnBusyError, runInOwnTurn } from "../../../util/own-turn.js";
 import type { EvidenceRow, ScanSummary } from "./ledger.js";
 import {
@@ -62,33 +71,13 @@ import {
 	TOOL_INPUT_FIELD_SQL_CAP,
 } from "./limits.js";
 
+export { literalInt };
+
 // ── statement pieces ─────────────────────────────────────────────────────────
 
 /** Event ids are 32-bit on Postgres; the bounds read uses this as its upper `id BETWEEN` edge. */
 const ID_RANGE_MIN = 1;
 const ID_RANGE_MAX = 2_147_483_647;
-
-/** Literal SQL list of constants this file owns (never user input); checked at load. */
-function literalList(values: readonly string[]): SQL {
-	for (const v of values) {
-		if (!/^[A-Za-z_]+$/.test(v)) throw new Error(`literalList: unsafe constant ${v}`);
-	}
-	return sql.raw(values.map((v) => `'${v}'`).join(", "));
-}
-
-/**
- * SQLite plans a plain JOIN from either side; it chose to walk every event
- * through `idx_events_created_at_id` and probe the ids. CROSS JOIN fixes the
- * order (ids first, then the primary key). Postgres plans the join well on its
- * own, and CROSS JOIN is not a hint there, so it keeps the plain keyword.
- */
-const JOIN = sql.raw(config.dialect === "sqlite" ? "CROSS JOIN" : "JOIN");
-
-/** A constant of this file's own as a SQL integer literal, so a plan sees the real LIMIT. */
-export function literalInt(value: number): SQL {
-	if (!Number.isSafeInteger(value) || value < 0) throw new Error(`literalInt: ${value}`);
-	return sql.raw(String(value));
-}
 
 /** The categories that are narrative (spine) evidence. Exported with `classExpression` for phase 5's too-little-activity probe. */
 export const SPINE_CATEGORIES = [
@@ -247,13 +236,6 @@ function errorTextOf(alias: string): SQL {
 	const raw = sql.raw(`${alias}.raw_payload`);
 	const readable = config.dialect === "postgres" ? postgresReadable(raw) : jsonReadable(raw);
 	return sql`CASE WHEN ${readable} THEN COALESCE(${rawKey(alias, "error")}, ${rawKey(alias, "error_message")}) END`;
-}
-
-/** The stored size of a column in bytes, without detoasting it on Postgres. */
-function storedBytes(col: SQL): SQL {
-	return config.dialect === "postgres"
-		? sql`COALESCE(pg_column_size(${col}), 0)`
-		: sql`COALESCE(length(CAST(${col} AS BLOB)), 0)`;
 }
 
 /** The size of a row's `tool_input` in bytes. */
