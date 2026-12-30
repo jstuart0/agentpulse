@@ -914,10 +914,14 @@ export async function listLinks(runId: string) {
 }
 
 /** The owners of these sessions (a missing session is absent from the map). */
-async function ownersOf(ids: readonly string[]): Promise<Map<string, string | null>> {
+export async function ownersOf(
+	ids: readonly string[],
+	// biome-ignore lint/suspicious/noExplicitAny: a database or a transaction handle
+	db: any = getDb(),
+): Promise<Map<string, string | null>> {
 	const out = new Map<string, string | null>();
 	for (let i = 0; i < ids.length; i += 500) {
-		const rows = await getDb()
+		const rows = await db
 			.select({ sessionId: sessions.sessionId, ownerUserId: sessions.ownerUserId })
 			.from(sessions)
 			.where(inArray(sessions.sessionId, ids.slice(i, i + 500)));
@@ -935,6 +939,21 @@ function mayReadAll(viewer: RunViewer, ids: readonly string[], owners: Map<strin
 	return ids.every(
 		(id) => owners.has(id) && canReadSession(actor, { ownerUserId: owners.get(id) ?? null }),
 	);
+}
+
+/**
+ * The one rule for whether a finished run's content may be shown to a viewer: purged, hidden (a linked session
+ * lost consent, or the viewer's current role can't read one), or shown. Ownership (`ownsRun`) is a separate,
+ * earlier question: a run that isn't the viewer's is absent, not hidden.
+ */
+export function runVisibility(
+	run: { purgedAt: unknown; hidden: boolean; sessionIds: readonly string[] },
+	viewer: RunViewer,
+	owners: Map<string, string | null>,
+): "run" | "hidden" | "purged" {
+	if (run.purgedAt !== null) return "purged";
+	if (run.hidden || !mayReadAll(viewer, run.sessionIds, owners)) return "hidden";
+	return "run";
 }
 
 function tombstone(row: RunRow, viewer: RunViewer, state: "hidden" | "purged") {
@@ -960,11 +979,16 @@ export async function buildRunView(
 	hidden: boolean,
 ): Promise<AnalysisRunResponse | null> {
 	if (!ownsRun(viewer, row)) return null;
-	if (row.purgedAt !== null) return tombstone(row, viewer, "purged");
-	if (hidden) return tombstone(row, viewer, "hidden");
 	const scope = (row.scopeSessions ?? []) as AnalysisScopeSession[];
 	const ids = scope.map((s) => s.sessionId);
-	if (!mayReadAll(viewer, ids, await ownersOf(ids))) return tombstone(row, viewer, "hidden");
+	const owners =
+		row.purgedAt === null && !hidden ? await ownersOf(ids) : new Map<string, string | null>();
+	const visibility = runVisibility(
+		{ purgedAt: row.purgedAt, hidden, sessionIds: ids },
+		viewer,
+		owners,
+	);
+	if (visibility !== "run") return tombstone(row, viewer, visibility);
 	return {
 		kind: "run",
 		id: row.id,
@@ -1084,17 +1108,22 @@ export async function listRunsForViewer(
 		const mine = mineOf(viewer, owner);
 		const hidden = r.hidden === true || r.hidden === 1 || r.hidden === "1" || r.hidden === "t";
 		const named = sessionsOfRun.get(base.id) ?? [];
-		if (r.purged_at !== null) {
+		const visibility = runVisibility(
+			{ purgedAt: r.purged_at, hidden, sessionIds: named },
+			viewer,
+			owners,
+		);
+		if (visibility !== "run") {
 			return {
 				kind: "tombstone",
 				...base,
 				mine,
-				state: "purged",
-				purgedReason: (r.purged_reason as AnalysisPurgeReason | null) ?? null,
+				state: visibility,
+				purgedReason:
+					visibility === "purged"
+						? ((r.purged_reason as AnalysisPurgeReason | null) ?? null)
+						: null,
 			};
-		}
-		if (hidden || !mayReadAll(viewer, named, owners)) {
-			return { kind: "tombstone", ...base, mine, state: "hidden", purgedReason: null };
 		}
 		return {
 			kind: "run",
