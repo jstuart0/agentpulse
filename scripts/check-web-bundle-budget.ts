@@ -76,6 +76,8 @@
  * DashboardPage 30,318 against 123,800 and 27,200; lazy loading, a sign-out that reaches the dialog's memory by a
  * window event instead of an import, and preload lists that name the dialog's chunk only for the dialog's own import
  * brought them to index 123,784 (base 123,757) and DashboardPage 27,175 (base 26,306) without moving either limit.
+ * AGEN-166 (editing the work log: the editor, the version list, the day's flows and their copy, and the shared
+ * clipboard fallback) gave AnalysisPage a budget: 10,038 before, 16,985 with it.
  * The dialog must not be in index: `DIALOG_MARKERS` below are strings only the dialog chunk may carry.
  */
 import { readFileSync, readdirSync } from "node:fs";
@@ -116,6 +118,7 @@ export const BUDGETS: Budget[] = [
 	// AGEN-164: usage, two lazy chunks; index grew 73 bytes (three api methods), under its limit.
 	{ chunk: "SessionUsagePanel", maxGzip: 1_645, measured: 1_495 },
 	{ chunk: "UsageOverview", maxGzip: 1_330, measured: 1_248 },
+	{ chunk: "AnalysisPage", maxGzip: 17_200, measured: 16_985 },
 ];
 
 /** Text only the New session dialog may carry: finding it in the entry or dashboard chunk means it went eager. */

@@ -13,6 +13,7 @@ import type {
 	WorklogDaysResponse,
 	WorklogSettings,
 	WorklogSettingsInput,
+	WorklogVersionView,
 } from "../../shared/analysis-worklog.js";
 import { request } from "./api.js";
 
@@ -41,6 +42,35 @@ export const analysisApi = {
 	getWorklogDays: () => request<WorklogDaysResponse>("/ai/worklog/days"),
 	getWorklogDay: (date: string) =>
 		request<WorklogDayView>(`/ai/worklog/days/${encodeURIComponent(date)}`),
+	getWorklogVersion: (date: string, runId: string, editId: string | null) =>
+		request<WorklogVersionView>(
+			`/ai/worklog/days/${encodeURIComponent(date)}/versions/${encodeURIComponent(runId)}${
+				editId === null ? "" : `?edit=${encodeURIComponent(editId)}`
+			}`,
+		),
+	saveWorklogEdit: (
+		date: string,
+		body: { runId: string; baseToken: string | null; text: string },
+	) =>
+		request<WorklogDayView>(`/ai/worklog/days/${encodeURIComponent(date)}/edits`, {
+			method: "POST",
+			body: JSON.stringify(body),
+		}),
+	chooseWorklogVersion: (
+		date: string,
+		body: { runId: string; editId: string | null; baseToken: string | null },
+	) =>
+		request<WorklogDayView>(`/ai/worklog/days/${encodeURIComponent(date)}/standing`, {
+			method: "PUT",
+			body: JSON.stringify(body),
+		}),
+	deleteWorklogEdit: (date: string, editId: string, baseToken: string | null) =>
+		request<WorklogDayView>(
+			`/ai/worklog/days/${encodeURIComponent(date)}/edits/${encodeURIComponent(
+				editId,
+			)}?baseToken=${encodeURIComponent(baseToken ?? "none")}`,
+			{ method: "DELETE" },
+		),
 	generateWorklogDay: (date: string) =>
 		request<{ id: string; status: "queued" } | { noSessions: true }>(
 			`/ai/worklog/days/${encodeURIComponent(date)}/generate`,

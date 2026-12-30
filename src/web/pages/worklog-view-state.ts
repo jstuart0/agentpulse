@@ -73,6 +73,25 @@ export function daysWithYesterday(
 	return [none, ...days].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
 }
 
+/** A day holding unsaved text stays reachable even when the server no longer lists it. */
+export function daysWithDrafts(
+	days: readonly WorklogDayEntry[],
+	draftDates: readonly string[],
+): WorklogDayEntry[] {
+	const missing = draftDates.filter((date) => !days.some((d) => d.date === date));
+	if (missing.length === 0) return [...days];
+	const added = missing.map(
+		(date): WorklogDayEntry => ({
+			date,
+			state: "none",
+			runId: null,
+			status: null,
+			errorCode: null,
+		}),
+	);
+	return [...days, ...added].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+}
+
 /** Offered for the person's own yesterday while the log is on and the day has attempts left. */
 export function generateState(
 	date: string,
