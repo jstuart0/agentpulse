@@ -149,6 +149,48 @@ describe("work log routes", () => {
 		expect((await wl.getWorklogSettings(wl.worklogSubject(t.a.id))).enabled).toBe(false);
 	});
 
+	test("a date that doesn't exist is 400 invalid_date on every route that takes one", async () => {
+		const t = await team();
+		const headers = await browser(t.a.id);
+		const refused: string[] = [];
+		const expected: string[] = [];
+		const check = async (label: string, res: Response) => {
+			expected.push(`${label} 400 invalid_date`);
+			const error = res.status === 500 ? "" : await errorOf(res);
+			refused.push(`${label} ${res.status} ${error}`);
+		};
+		for (const bad of ["2026-99-99", "2026-02-30", "2026-00-10", "garbage"]) {
+			const day = `/days/${bad}`;
+			await check(`to=${bad}`, await get(`/days?to=${bad}`, headers));
+			await check(`from=${bad}`, await get(`/days?from=${bad}`, headers));
+			await check(`from,to=${bad}`, await get(`/days?from=${bad}&to=${bad}`, headers));
+			await check(`day ${bad}`, await get(day, headers));
+			await check(`version ${bad}`, await get(`${day}/versions/run-1`, headers));
+			await check(`generate ${bad}`, await send("POST", `${day}/generate`, headers));
+			await check(
+				`save ${bad}`,
+				await send("POST", `${day}/edits`, headers, {
+					runId: "run-1",
+					baseToken: null,
+					text: "x",
+				}),
+			);
+			await check(
+				`choose ${bad}`,
+				await send("PUT", `${day}/standing`, headers, {
+					runId: "run-1",
+					editId: null,
+					baseToken: null,
+				}),
+			);
+			await check(
+				`delete ${bad}`,
+				await send("DELETE", `${day}/edits/edit-1?baseToken=none`, headers),
+			);
+		}
+		expect(refused).toEqual(expected);
+	});
+
 	test("settings are strict about their body and the zone", async () => {
 		const t = await team();
 		const headers = await browser(t.a.id);

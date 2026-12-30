@@ -82,7 +82,9 @@ export function serverTimezone(): string {
 const DATE_SHAPE = /^\d{4}-\d{2}-\d{2}$/;
 export function isDateString(value: string): boolean {
 	if (!DATE_SHAPE.test(value)) return false;
-	return new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+	const parsed = new Date(`${value}T00:00:00Z`);
+	// An impossible month or day is an Invalid Date, which `toISOString` throws on.
+	return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
 // ── settings and zone history ───────────────────────────────────────────────

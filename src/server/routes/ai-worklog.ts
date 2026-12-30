@@ -252,6 +252,8 @@ aiWorklogRouter.get("/ai/worklog/days", async (c) => {
 	if (target instanceof Response) return target;
 	const today = new Date().toISOString().slice(0, 10);
 	const to = c.req.query("to") ?? today;
+	// Judged here because the default `from` is computed from it.
+	if (!isDateString(to)) return refuse(c, { error: "invalid_date" });
 	const from =
 		c.req.query("from") ??
 		new Date(Date.parse(`${to}T00:00:00Z`) - (DEFAULT_LIST_DAYS - 1) * 86_400_000)
