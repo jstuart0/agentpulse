@@ -119,9 +119,9 @@ const version = (headers: Headers, runId: string, query = "") =>
 
 /** Saves through the route and returns the new edit's id and the day's token. */
 async function saved(headers: Headers, runId: string, text: string, baseToken?: string | null) {
-	const token =
+	const base =
 		baseToken === undefined ? ((await readDay(headers)).choiceToken ?? null) : baseToken;
-	const res = await save(headers, runId, token, text);
+	const res = await save(headers, runId, base, text);
 	expect(res.status).toBe(201);
 	const view = (await res.json()) as WorklogDayView;
 	return { editId: view.edit?.id as string, token: view.choiceToken as string, view };
