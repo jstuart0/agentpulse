@@ -1,0 +1,164 @@
+/**
+ * AGEN-183: hook posts as each agent sends them, through ingest, redaction and storage, and back out of
+ * both file-change reads. Real database, either dialect.
+ */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Hono } from "hono";
+import "../db/__test_db.js";
+import type { FileChangeDetail, FileChangeIndex } from "../../shared/file-changes.js";
+
+const { config } = await import("../config.js");
+const { initializeDatabase } = await import("../db/client.js");
+const { ingest, getInFlightCount } = await import("./ingest.js");
+const { sessionsRouter } = await import("./sessions.js");
+const { _resetBucketsForTest } = await import("../middleware/hook-rate-limit.js");
+const { _resetEventDedupForTest } = await import("../services/event-dedup.js");
+
+const app = new Hono().route("/api/v1", ingest).route("/api/v1", sessionsRouter);
+const originalDisableAuth = config.disableAuth;
+
+beforeAll(async () => {
+	await initializeDatabase();
+	(config as Record<string, unknown>).disableAuth = true;
+	_resetBucketsForTest();
+	_resetEventDedupForTest();
+});
+afterAll(() => {
+	(config as Record<string, unknown>).disableAuth = originalDisableAuth;
+});
+
+async function post(agent: string, body: unknown, query = "") {
+	const res = await app.request(`/api/v1/hooks${query}`, {
+		method: "POST",
+		headers: {
+			"Content-Type": "application/json",
+			"X-Agent-Type": agent,
+			"X-AgentPulse-Delivery-Id": crypto.randomUUID(),
+		},
+		body: JSON.stringify(body),
+	});
+	expect(res.status).toBe(200);
+	for (let i = 0; getInFlightCount() > 0; i++) {
+		expect(i).toBeLessThan(500);
+		await Bun.sleep(5);
+	}
+}
+
+async function get<T>(path: string): Promise<T> {
+	const res = await app.request(`/api/v1${path}`);
+	expect(res.status).toBe(200);
+	return (await res.json()) as T;
+}
+
+const SECRET = `sk-ant-${"api03-"}${"A".repeat(40)}`;
+const BEFORE = "const key = '';\n";
+const AFTER = `const key = '${SECRET}';\n`;
+const PATCH = `*** Begin Patch\n*** Update File: src/a.ts\n@@\n-${BEFORE}+${AFTER}*** End Patch`;
+
+const nativeHooks = (agent: string, tool: string, input: unknown, response: unknown) => {
+	return async (sessionId: string) => {
+		const base = { session_id: sessionId, cwd: "/repo" };
+		await post(agent, { ...base, hook_event_name: "UserPromptSubmit", prompt: "add the key" });
+		for (const hook_event_name of ["PreToolUse", "PostToolUse"]) {
+			await post(agent, {
+				...base,
+				hook_event_name,
+				tool_name: tool,
+				tool_input: input,
+				tool_use_id: "call-1",
+				...(hook_event_name === "PostToolUse" ? { tool_response: response } : {}),
+			});
+		}
+	};
+};
+
+const openCode = (line: 1 | 2, promptEvent: string, afterEvent: string) => {
+	return async (sessionId: string) => {
+		const envelope = (hook_event_name: string, data: unknown) => ({
+			session_id: sessionId,
+			hook_event_name,
+			opencode: { line, protocol: 1, version: line === 1 ? "1.19.5" : "2.2.6" },
+			cwd: "/repo",
+			data,
+		});
+		await post("opencode", envelope(promptEvent, { text: "add the key" }));
+		await post(
+			"opencode",
+			envelope(afterEvent, {
+				tool: "edit",
+				tool_use_id: "call-1",
+				input: { filePath: "src/a.ts", oldString: BEFORE, newString: AFTER },
+				status: "completed",
+				output: "Edit applied successfully.",
+			}),
+		);
+	};
+};
+
+const AGENTS: [string, (sessionId: string) => Promise<void>][] = [
+	[
+		"Claude Code",
+		nativeHooks(
+			"claude_code",
+			"Edit",
+			{ file_path: "src/a.ts", old_string: BEFORE, new_string: AFTER },
+			{ success: true },
+		),
+	],
+	[
+		"Codex",
+		nativeHooks(
+			"codex_cli",
+			"apply_patch",
+			{ command: PATCH },
+			"Success. Updated the following files:\nM src/a.ts",
+		),
+	],
+	[
+		"Copilot",
+		async (sessionId) => {
+			const base = { sessionId, cwd: "/repo" };
+			await post("copilot_cli", { ...base, prompt: "add the key" }, "?event=userPromptSubmitted");
+			await post(
+				"copilot_cli",
+				{
+					...base,
+					toolName: "edit",
+					toolArgs: { path: "src/a.ts", old_str: BEFORE, new_str: AFTER },
+					toolResponse: "ok",
+				},
+				"?event=postToolUse",
+			);
+		},
+	],
+	["OpenCode 1", openCode(1, "chat.message", "tool.execute.after")],
+	["OpenCode 2", openCode(2, "session.inbox.enqueued", "tool.after")],
+];
+
+describe("hook posts come back from both file-change reads", () => {
+	for (const [name, send] of AGENTS) {
+		test(name, async () => {
+			const sessionId = `fc-e2e-${crypto.randomUUID()}`;
+			await send(sessionId);
+
+			const index = await get<FileChangeIndex>(`/sessions/${sessionId}/file-changes`);
+			expect(index.nextBeforeId).toBeNull();
+			expect(index.prompts.map((p) => p.excerpt)).toEqual(["add the key"]);
+			expect(index.edits).toHaveLength(1);
+			const [edit] = index.edits;
+			expect(edit).toMatchObject({ result: "applied", content: "recorded", masked: true });
+			expect(edit?.eventId).toBeGreaterThan(index.prompts[0]?.eventId as number);
+			expect(edit?.files.map((f) => [f.path, f.added, f.removed])).toEqual([["src/a.ts", 1, 1]]);
+
+			const detail = await get<FileChangeDetail>(
+				`/sessions/${sessionId}/file-changes/detail?ids=${edit?.eventId}`,
+			);
+			expect(detail.notFound).toEqual([]);
+			expect(detail.edits.map((e) => e.eventId)).toEqual([edit?.eventId as number]);
+			const text = JSON.stringify(detail);
+			expect(text).toContain("[REDACTED");
+			expect(text).toContain("src/a.ts");
+			expect(text + JSON.stringify(index)).not.toContain(SECRET);
+		});
+	}
+});
