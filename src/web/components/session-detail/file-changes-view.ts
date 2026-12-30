@@ -37,6 +37,7 @@ export const COPY = {
 	retry: "Retry",
 	refreshFailed: "Couldn't refresh. Showing earlier results.",
 	showNew: "Show new changes",
+	newAvailable: "New changes available.",
 	loadOlder: "Load older",
 	olderFailed: "Couldn't load older changes.",
 	noneLatest: "No recorded edits in the latest activity.",

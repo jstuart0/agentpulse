@@ -74,6 +74,18 @@ describe("ChangesView", () => {
 		expect(html).toContain("src/a.ts");
 	});
 
+	test("the notices sit below the scrolling list, in the flow, so they lie over nothing", () => {
+		const html = render({ held: true, refreshFailed: true });
+		expect(html).not.toContain("sticky");
+		expect(html).not.toContain("absolute");
+		expect(html).toMatch(
+			/^<div class="flex h-full flex-col"><div class="min-h-0 flex-1 overflow-auto/,
+		);
+		const after = html.slice(html.indexOf(escaped(COPY.end)));
+		expect(after).toContain(">Show new changes</button>");
+		expect(after).toContain(escaped(COPY.refreshFailed));
+	});
+
 	test("a fork shows its explanation and nothing else", () => {
 		const html = render({ phase: "loading", list: null }, true);
 		expect(html).toContain(escaped(COPY.fork));

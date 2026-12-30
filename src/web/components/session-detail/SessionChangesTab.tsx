@@ -26,6 +26,7 @@ import {
 	type FileChangesState,
 	useFileChanges,
 } from "./useFileChanges.js";
+import { useRefreshAnnouncements } from "./useRefreshAnnouncements.js";
 
 const BUTTON =
 	"min-h-[44px] rounded-md border border-border px-4 text-xs font-medium text-foreground hover:bg-accent md:min-h-0 md:py-1.5";
@@ -107,88 +108,89 @@ export function ChangesView(props: ChangesViewProps) {
 		if (added !== null) announce(addedPromptsAnnouncement(added));
 	}
 
+	useRefreshAnnouncements(state.held, state.refreshFailed, announce);
+
 	return (
-		<div ref={scrollerRef} className="h-full overflow-auto p-3 md:p-6">
+		<div className="flex h-full flex-col">
+			<div ref={scrollerRef} className="min-h-0 flex-1 overflow-auto p-3 md:p-6">
+				{supportNotes(subject).map((note) => (
+					<p key={note} className="text-xs text-muted-foreground">
+						{note}
+					</p>
+				))}
+				{subject.fork ? null : state.phase === "loading" ? (
+					<p aria-busy="true" className="mt-4 text-sm text-muted-foreground">
+						{COPY.loading}
+					</p>
+				) : state.phase === "error" || !state.list ? (
+					<div role="alert" className="mt-4 flex flex-wrap items-center gap-2">
+						<p className="text-sm text-foreground">{COPY.loadFailed}</p>
+						<button type="button" onClick={actions.retry} className={BUTTON}>
+							{COPY.retry}
+						</button>
+					</div>
+				) : (
+					<>
+						<div ref={listRef} className="mt-4 space-y-5">
+							{sections.map((section, index) => (
+								<Section
+									key={section.key}
+									section={section}
+									hasOlder={hasOlder}
+									headingRef={index === 0 ? firstHeading : undefined}
+									state={state}
+									actions={actions}
+									cwd={cwd}
+								/>
+							))}
+						</div>
+						<div className="mt-4 flex flex-wrap items-center gap-2">
+							{(sections.length === 0 || !hasOlder) && (
+								<p ref={endNote} tabIndex={-1} className="w-full text-sm text-muted-foreground">
+									{sections.length > 0 ? COPY.end : hasOlder ? COPY.noneLatest : COPY.noneAtAll}
+								</p>
+							)}
+							{hasOlder && (
+								<button
+									type="button"
+									onClick={() => void loadOlder()}
+									aria-disabled={state.older === "loading"}
+									className={cn(BUTTON, state.older === "loading" && "opacity-60")}
+								>
+									{COPY.loadOlder}
+								</button>
+							)}
+							{state.older === "failed" && (
+								<p role="alert" className="text-xs text-foreground">
+									{COPY.olderFailed}
+								</p>
+							)}
+						</div>
+					</>
+				)}
+			</div>
+			{/* Below the list, so that appearing covers none of it and moves none of it. */}
 			{(state.held || state.refreshFailed) && (
-				<div className="sticky top-0 z-10 h-0">
-					<div className="flex flex-col items-center gap-1">
-						{state.held && (
-							<button
-								type="button"
-								onClick={() => {
-									actions.showNew();
-									setShownNew((n) => n + 1);
-								}}
-								className={cn(
-									BUTTON,
-									"border-primary bg-primary text-primary-foreground shadow-md hover:bg-primary/90",
-								)}
-							>
-								{COPY.showNew}
-							</button>
-						)}
-						{state.refreshFailed && state.list && (
-							<p className="rounded-md border border-border bg-card px-3 py-1 text-center text-xs text-foreground shadow-md">
-								{COPY.refreshFailed}
-							</p>
-						)}
-					</div>
+				<div className="flex shrink-0 flex-col items-center gap-1 border-t border-border px-3 py-2">
+					{state.held && (
+						<button
+							type="button"
+							onClick={() => {
+								actions.showNew();
+								setShownNew((n) => n + 1);
+							}}
+							className={cn(
+								BUTTON,
+								"border-primary bg-primary text-primary-foreground hover:bg-primary/90",
+							)}
+						>
+							{COPY.showNew}
+						</button>
+					)}
+					{state.refreshFailed && state.list && (
+						<p className="text-center text-xs text-foreground">{COPY.refreshFailed}</p>
+					)}
 				</div>
-			)}
-			{supportNotes(subject).map((note) => (
-				<p key={note} className="text-xs text-muted-foreground">
-					{note}
-				</p>
-			))}
-			{subject.fork ? null : state.phase === "loading" ? (
-				<p aria-busy="true" className="mt-4 text-sm text-muted-foreground">
-					{COPY.loading}
-				</p>
-			) : state.phase === "error" || !state.list ? (
-				<div role="alert" className="mt-4 flex flex-wrap items-center gap-2">
-					<p className="text-sm text-foreground">{COPY.loadFailed}</p>
-					<button type="button" onClick={actions.retry} className={BUTTON}>
-						{COPY.retry}
-					</button>
-				</div>
-			) : (
-				<>
-					<div ref={listRef} className="mt-4 space-y-5">
-						{sections.map((section, index) => (
-							<Section
-								key={section.key}
-								section={section}
-								hasOlder={hasOlder}
-								headingRef={index === 0 ? firstHeading : undefined}
-								state={state}
-								actions={actions}
-								cwd={cwd}
-							/>
-						))}
-					</div>
-					<div className="mt-4 flex flex-wrap items-center gap-2">
-						{(sections.length === 0 || !hasOlder) && (
-							<p ref={endNote} tabIndex={-1} className="w-full text-sm text-muted-foreground">
-								{sections.length > 0 ? COPY.end : hasOlder ? COPY.noneLatest : COPY.noneAtAll}
-							</p>
-						)}
-						{hasOlder && (
-							<button
-								type="button"
-								onClick={() => void loadOlder()}
-								aria-disabled={state.older === "loading"}
-								className={cn(BUTTON, state.older === "loading" && "opacity-60")}
-							>
-								{COPY.loadOlder}
-							</button>
-						)}
-						{state.older === "failed" && (
-							<p role="alert" className="text-xs text-foreground">
-								{COPY.olderFailed}
-							</p>
-						)}
-					</div>
-				</>
 			)}
 		</div>
 	);
