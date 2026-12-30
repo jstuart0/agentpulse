@@ -26,6 +26,8 @@ interface SessionOverflowMenuProps {
 	onJumpTop: () => void;
 	onJumpBottom: () => void;
 	onStop: () => void;
+	/** Current layout: the trigger is a full touch target (44px below md, 32px above). */
+	touchTarget?: boolean;
 }
 
 /**
@@ -46,6 +48,7 @@ export function SessionOverflowMenu({
 	onJumpTop,
 	onJumpBottom,
 	onStop,
+	touchTarget = false,
 }: SessionOverflowMenuProps) {
 	const [open, setOpen] = useState(false);
 	const containerRef = useRef<HTMLDivElement>(null);
@@ -86,7 +89,11 @@ export function SessionOverflowMenu({
 				aria-label="More actions"
 				aria-haspopup="menu"
 				aria-expanded={open}
-				className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+				className={
+					touchTarget
+						? "flex min-h-11 min-w-11 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:min-h-8 md:min-w-8"
+						: "rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+				}
 			>
 				<svg
 					className="w-4 h-4"

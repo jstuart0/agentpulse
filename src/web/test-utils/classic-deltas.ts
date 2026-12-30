@@ -88,8 +88,112 @@ const GRID_MENU_CARDS: Array<[string, string]> = [
 	["amber-lantern", "s-codex"],
 ];
 
+const WORKSPACE_TAB_BUTTON =
+	/<button type="button" id="workspace-tab-(\w+)"( aria-current="page")? class="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md px-2\.5 py-1\.5 text-\[11px\] font-medium transition-colors md:min-h-0 ([^"]*)">/g;
+
+/** M4: the section tabs become a real tablist (the shared Tabs primitive): roles, selection, panel link, roving tabindex, 44/32px targets. */
+function sectionTabsAsTablist(text: string): string {
+	return text
+		.replace(
+			'<nav aria-label="Session sections" class=',
+			'<div role="tablist" aria-label="Session sections" class=',
+		)
+		.replace(WORKSPACE_TAB_BUTTON, (_m, id: string, current: string | undefined, rest: string) => {
+			const selected = current !== undefined;
+			return `<button type="button" role="tab" id="workspace-tab-${id}" data-tab-id="${id}" aria-selected="${selected}" aria-controls="workspace-panel-${id}" tabindex="${selected ? 0 : -1}" class="min-h-11 min-w-11 md:min-h-8 md:min-w-8 inline-flex shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors ${rest}">`;
+		})
+		.replace(/<\/nav>/, "</div>");
+}
+
+const sectionTabDeltas = [
+	"session-activity-header",
+	"session-changes-header",
+	"session-instructions-header",
+	"session-notes-header",
+	"session-overview-header",
+].map(
+	(golden): ClassicDelta => ({
+		id: `M4-section-tablist:${golden}`,
+		golden,
+		reason:
+			"M4: the section tabs were buttons marked aria-current inside a nav; they are now a tablist with selection, panel link, roving focus and 44px (32px from md) targets.",
+		apply: sectionTabsAsTablist,
+	}),
+);
+
+const DASHBOARD_TAB =
+	/<button type="button"( title="[^"]*")? class="shrink-0 px-3 py-1\.5 text-xs font-medium rounded-md transition-colors ([^"]*)">(Active|Completed|Archived|All)<\/button>/g;
+
+/** The shell golden's two open sessions: title to session id. */
+const SHELL_SESSION_IDS: Record<string, string> = {
+	"swift-falcon": "s-working",
+	"amber-lantern": "s-codex",
+};
+
+const SHELL_STRIP_ITEM =
+	/<div role="tab" aria-selected="false" tabindex="0" title="([^"]+)" (style="[^"]*") class="group relative flex items-center gap-2 pl-3 pr-1\.5 py-2 flex-shrink-0 cursor-pointer transition-colors border-r border-border\/60 focus:outline-none focus:ring-1 focus:ring-primary\/50 ([^"]*)">\n(<span class="absolute left-0 top-0 bottom-0 w-\[3px\][^\n]*\n<\/span>\n<span aria-hidden="true" class="absolute left-0 right-0 bottom-0 h-\[2px\][^\n]*\n<\/span>\n)<span class="text-xs font-mono max-w-\[9rem\] md:max-w-\[11rem\] truncate ">([^<]+)<\/span>\n<button type="button" aria-label="([^"]+)" class="rounded p-0\.5 ([^"]*)">/g;
+
 export const ALLOWED_CLASSIC_DELTAS: readonly ClassicDelta[] = [
 	...activityPillDeltas,
+	...sectionTabDeltas,
+	{
+		id: "M4-dashboard-tablist",
+		golden: "dashboard",
+		reason:
+			"M4: the Active/Completed/Archived/All buttons become a tablist (roles, selection, panel link, roving focus, 44px targets) and the list below is their tabpanel.",
+		apply: (text) =>
+			text
+				.replace(
+					'<div class="flex gap-1 bg-muted rounded-lg p-1 overflow-x-auto scrollbar-none">',
+					'<div role="tablist" aria-label="Session lists" class="flex gap-1 bg-muted rounded-lg p-1 overflow-x-auto scrollbar-none">',
+				)
+				.replace(DASHBOARD_TAB, (_m, title: string | undefined, rest: string, label: string) => {
+					const id = label.toLowerCase();
+					const selected = id === "active";
+					return `<button type="button" role="tab" id="dashboard-tab-${id}" data-tab-id="${id}" aria-selected="${selected}" aria-controls="dashboard-panel-${id}"${title ?? ""} tabindex="${selected ? 0 : -1}" class="min-h-11 min-w-11 md:min-h-8 md:min-w-8 shrink-0 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${rest}">${label}</button>`;
+				}),
+	},
+	{
+		id: "M4-dashboard-tabpanel",
+		golden: "dashboard",
+		reason: "M4: the session list is the tabpanel the dashboard tabs control.",
+		apply: (text) =>
+			text.replace(
+				/<div>\n(<div class="grid)/,
+				'<div role="tabpanel" id="dashboard-panel-active" aria-labelledby="dashboard-tab-active">\n$1',
+			),
+	},
+	{
+		id: "M4-open-session-links",
+		golden: "shell",
+		reason:
+			"M4: the open-session strip was divs with role=tab and no tabpanel; each session is now a link (aria-current when open) with its own labelled close button, in a navigation landmark, at 44px (32px from md) targets.",
+		apply: (text) =>
+			text
+				.replace(
+					/<div class="flex-shrink-0 z-20 surface-glass border-b border-border">\n<div class="flex items-stretch overflow-x-auto px-1 md:px-2" style="scrollbar-width:thin">/,
+					'<nav aria-label="Open sessions" class="flex-shrink-0 z-20 surface-glass border-b border-border">\n<ul class="flex items-stretch overflow-x-auto px-1 md:px-2" style="scrollbar-width:thin">',
+				)
+				.replace(
+					SHELL_STRIP_ITEM,
+					(
+						_m,
+						name: string,
+						style: string,
+						tone: string,
+						bars: string,
+						label: string,
+						aria: string,
+						close: string,
+					) =>
+						`<li ${style} class="group relative flex items-center flex-shrink-0 transition-colors border-r border-border/60 ${tone}">\n${bars}<a title="${name}" class="flex min-h-11 items-center pl-3 pr-1.5 py-2 text-xs font-mono max-w-[9rem] md:min-h-8 md:max-w-[11rem] focus:outline-none focus-visible:ring-1 focus-visible:ring-primary/50 " href="/sessions/${SHELL_SESSION_IDS[name]}" data-discover="true">\n<span class="truncate">${label}</span>\n</a>\n<button type="button" aria-label="${aria}" class="flex min-h-11 min-w-11 items-center justify-center rounded ${close} md:min-h-8 md:min-w-8">`,
+				)
+				.replace(/<\/button>\n<\/div>\n<li /, "</button>\n</li>\n<li ")
+				.replace(
+					/<\/button>\n<\/div>\n<\/div>\n<\/div>\n<main/,
+					"</button>\n</li>\n</ul>\n</nav>\n<main",
+				),
+	},
 	{
 		id: "Low-card-menu",
 		golden: "dashboard-grid",

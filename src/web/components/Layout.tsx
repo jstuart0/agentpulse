@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import brandIcon from "../assets/agentpulse-icon.svg";
 import { useOwnershipUi } from "../hooks/useOwnershipUi.js";
+import { useRestoredTabsCheck } from "../hooks/useRestoredTabsCheck.js";
 import { useSignOut } from "../hooks/useSignOut.js";
 import { useUpdateSync } from "../hooks/useUpdateSync.js";
 import { isAiDisabledError } from "../lib/api-errors.js";
@@ -15,6 +16,7 @@ import { drawerItems, navItemCurrent } from "../lib/nav-items.js";
 import { cn } from "../lib/utils.js";
 import { useConnectionStore } from "../stores/connection-store.js";
 import { useLabsStore } from "../stores/labs-store.js";
+import { useUiVariantStore } from "../stores/ui-variant-store.js";
 import { useUserStore } from "../stores/user-store.js";
 import { DbSplitWarningBanner } from "./DbSplitWarningBanner.js";
 import { LabsBadge } from "./LabsBadge.js";
@@ -23,6 +25,11 @@ import { SessionTabs } from "./SessionTabs.js";
 import { TopBar } from "./TopBar.js";
 import { UpdateBadge } from "./UpdateBadge.js";
 import { UpdateNotices } from "./UpdateNotices.js";
+
+// The Current layout's open-session row loads only for people who chose it.
+const OpenSessionsRow = lazy(() =>
+	import("./current/OpenSessionsRow.js").then((m) => ({ default: m.OpenSessionsRow })),
+);
 
 const SIDEBAR_STORAGE_KEY = "agentpulse.sidebarCollapsed";
 
@@ -90,6 +97,9 @@ export const navItems: NavItem[] = [
 
 export function Layout() {
 	useUpdateSync();
+	// Mounted here, not in either strip, so a restored tab for a deleted session closes whichever layout is shown.
+	useRestoredTabsCheck();
+	const currentLayout = useUiVariantStore((s) => s.variant === "current");
 	const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 	const [sidebarCollapsed, setSidebarCollapsed] = useState(loadSidebarCollapsed);
 	const labsFlags = useLabsStore((s) => s.flags);
@@ -473,7 +483,13 @@ export function Layout() {
 				<DbSplitWarningBanner />
 				<UpdateNotices />
 				<TopBar />
-				<SessionTabs />
+				{currentLayout ? (
+					<Suspense fallback={null}>
+						<OpenSessionsRow />
+					</Suspense>
+				) : (
+					<SessionTabs />
+				)}
 				<main className="flex-1 overflow-x-hidden overflow-y-auto bg-dots">
 					<Outlet />
 				</main>

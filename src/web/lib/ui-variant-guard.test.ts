@@ -18,6 +18,8 @@ const ALLOWED = new Set([
 	"hooks/useLayoutReporting.ts",
 	"components/LayoutSwitch.tsx",
 	"components/PageHeading.tsx",
+	"components/Layout.tsx",
+	"components/session-detail/SessionHeader.tsx",
 ]);
 /** A module that exposes the layout: its path, its store, or its reporter. */
 const READS_LAYOUT =

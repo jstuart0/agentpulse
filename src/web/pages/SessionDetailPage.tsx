@@ -5,6 +5,7 @@ import { AGENT_METADATA } from "../../shared/constants.js";
 import { type OperationalStatus, getOperationalStatus } from "../../shared/session-state.js";
 import type { AgentType, ControlAction, Session, SessionEvent } from "../../shared/types.js";
 import { StatusBadge } from "../components/StatusBadge.js";
+import { tabPanelProps } from "../components/Tabs.js";
 import { ActivityTimeline } from "../components/session-detail/ActivityTimeline.js";
 import { ControlHistory } from "../components/session-detail/ControlHistory.js";
 import {
@@ -58,6 +59,7 @@ import {
 	stopTurnRequestFailure,
 	stoppingText,
 } from "../components/session-detail/stop-view.js";
+import { WORKSPACE_TAB_PREFIX } from "../components/session-detail/workspace-tabs.js";
 import { useDirectoryInitials } from "../hooks/useDirectoryInitials.js";
 import { useEventReveal } from "../hooks/useEventReveal.js";
 import { useOwnershipUi, useViewerIsAdmin } from "../hooks/useOwnershipUi.js";
@@ -74,6 +76,7 @@ import {
 } from "../lib/codex-approval-wait.js";
 import { formatWhen } from "../lib/display-text.js";
 import { EVENT_LOAD_FAILED_COPY } from "../lib/event-deep-link.js";
+import { hasFailureSignal } from "../lib/failure-signal.js";
 import { focusLandingAfterRender } from "../lib/focus-landing.js";
 import { forkInfo, forkSourceOf } from "../lib/fork-session.js";
 import { applyManualRename } from "../lib/name-source.js";
@@ -115,6 +118,13 @@ const SessionSummaryTab = lazy(() =>
 const SessionChangesTab = lazy(() =>
 	import("../components/session-detail/SessionChangesTab.js").then((m) => ({
 		default: m.SessionChangesTab,
+	})),
+);
+
+// M7: the failure summary loads only for a session that has something to say.
+const FailureSummary = lazy(() =>
+	import("../components/session-detail/FailureSummary.js").then((m) => ({
+		default: m.FailureSummary,
 	})),
 );
 
@@ -888,6 +898,17 @@ export function SessionDetailPage() {
 				}
 			/>
 
+			{hasFailureSignal(allEvents, controlActions, session.status) ? (
+				<Suspense fallback={null}>
+					<FailureSummary
+						events={allEvents}
+						controlActions={controlActions}
+						sessionStatus={session.status}
+						loadedEventCount={events.length}
+					/>
+				</Suspense>
+			) : null}
+
 			{showsStatusHint(attempt)
 				? (() => {
 						const sel = selectStatusHint(session, displayName);
@@ -943,7 +964,11 @@ export function SessionDetailPage() {
 				</div>
 			) : null}
 
-			<div className="flex-1 min-h-0" data-tab-panel="">
+			<div
+				className="flex-1 min-h-0"
+				data-tab-panel=""
+				{...(workspaceTab ? tabPanelProps(WORKSPACE_TAB_PREFIX, workspaceTab) : {})}
+			>
 				{workspaceTab === null ? (
 					<div aria-busy="true" className="space-y-3 p-6">
 						<div className="h-4 w-1/3 rounded bg-muted motion-safe:animate-pulse" />

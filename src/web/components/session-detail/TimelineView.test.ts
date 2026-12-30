@@ -106,9 +106,9 @@ describe("a failed prompt turn on the timeline (AGEN-91)", () => {
 		]);
 	});
 
-	test("the show-system toggle still hides it", () => {
-		expect(getVisibleEvents([failed], "conversation", false, false, false)).toHaveLength(0);
-		expect(getVisibleEvents([failed], "progress", false, false, false)).toHaveLength(0);
+	test("M7: the show-system toggle no longer hides it (a failure shows in every mode)", () => {
+		expect(getVisibleEvents([failed], "conversation", false, false, false)).toEqual([failed]);
+		expect(getVisibleEvents([failed], "progress", false, false, false)).toEqual([failed]);
 	});
 
 	test("it is shown as plain text, never Markdown (a remote image would leak the viewer's address)", () => {

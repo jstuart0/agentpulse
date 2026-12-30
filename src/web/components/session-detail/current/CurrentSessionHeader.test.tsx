@@ -1,0 +1,99 @@
+import { describe, expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+import type { Session } from "../../../../shared/types.js";
+import type { SessionHeaderProps } from "../SessionHeader.js";
+import { CurrentSessionHeader, type HeaderView } from "./CurrentSessionHeader.js";
+
+const SESSION = {
+	sessionId: "s-1",
+	agentType: "claude_code",
+	status: "active",
+	isWorking: true,
+	isArchived: false,
+	totalToolUses: 42,
+	startedAt: "2026-10-04T10:00:00.000Z",
+	metadata: {},
+	managedSession: null,
+} as unknown as Session;
+
+const VIEW: HeaderView = {
+	operationalStatus: "working",
+	canStop: true,
+	forkSession: false,
+	canRename: true,
+	hostLabel: null,
+	linkedProjectName: null,
+	stopBlockedReason: null,
+	stopDisabled: false,
+	summaryAvailable: true,
+	aiTabEnabled: true,
+	instructionsLabel: "CLAUDE.md",
+	toolsOffReason: null,
+};
+
+function render(over: Record<string, unknown> = {}, view: Partial<HeaderView> = {}) {
+	return renderToStaticMarkup(
+		<MemoryRouter>
+			<CurrentSessionHeader
+				{...({
+					session: SESSION,
+					displayName: "demo",
+					allEvents: [],
+					workspaceTab: "activity",
+					onSelectTab: () => {},
+					summaryBadge: null,
+					mode: "progress",
+					onModeChange: () => {},
+					showTools: false,
+					onToggleTools: () => {},
+					showNoisyTools: false,
+					onToggleNoisyTools: () => {},
+					showSystem: true,
+					onToggleSystem: () => {},
+					onJumpTop: () => {},
+					onJumpBottom: () => {},
+					onRename: () => {},
+					onStop: () => {},
+					ackAction: null,
+					view: { ...VIEW, ...view },
+					...over,
+				} as unknown as SessionHeaderProps & { view: HeaderView })}
+			/>
+		</MemoryRouter>,
+	);
+}
+
+describe("CurrentSessionHeader (H1)", () => {
+	const html = render();
+	test("one tab bar, the state said once, no tool count in the header", () => {
+		expect(html.match(/role="tablist"/g)).toHaveLength(1);
+		expect(html).toContain('aria-label="Session sections"');
+		expect(html).not.toContain("42 tool");
+		expect(html).toContain('data-layout="current"');
+	});
+	test("the Activity toolbar is under the tab bar on Activity, with the views as pressed buttons", () => {
+		expect(html).toContain("data-activity-toolbar");
+		expect(html).toMatch(/aria-pressed="true"[^>]*>Progress</);
+		expect(html).toContain("More views");
+		expect(html).toContain("Filters");
+	});
+	test("other tabs have no toolbar", () => {
+		expect(render({ workspaceTab: "overview" })).not.toContain("data-activity-toolbar");
+	});
+	test("a person who can stop sees Stop; a fork says End session", () => {
+		expect(html).toContain(">Stop<");
+		expect(render({}, { forkSession: true })).toContain("End session");
+		expect(render({}, { canStop: false })).not.toContain(">Stop<");
+	});
+	test("a continued session says why tools are off, in place of the hidden-rows count", () => {
+		expect(
+			render({}, { toolsOffReason: "Tool calls aren't shown for a continued session." }),
+		).toContain("aren&#x27;t shown");
+	});
+	test("every control has a 44px/32px target", () => {
+		for (const m of html.matchAll(/<button[^>]*>/g)) {
+			expect(m[0], m[0]).toMatch(/min-h-11|min-h-\[44px\]/);
+		}
+	});
+});

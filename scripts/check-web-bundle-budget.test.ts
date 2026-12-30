@@ -51,6 +51,10 @@ describe("checkBudget", () => {
 			"AnalysisPage",
 			"LayoutSwitch",
 			"layoutBoot",
+			"Tabs",
+			"CurrentSessionHeader",
+			"FailureSummary",
+			"OpenSessionsRow",
 		]);
 		for (const b of BUDGETS) expect(b.maxGzip).toBeGreaterThan(0);
 	});
@@ -64,12 +68,12 @@ describe("CodexApprovalCard (AGEN-87)", () => {
 		expect(row?.maxGzip).toBeGreaterThan(0);
 	});
 
-	test("the entry chunk and the session page are held at their limits (index 123,800 for AGEN-155 phase 3: the update store, sync, badge, notices and their copy measured 123,674 on 119,678; session page 41,100 after AGEN-183's line diff and Changes tab: 40,770 measured; see the budget file)", () => {
+	test("the entry chunk and the session page are held at their limits (index 123,800 for AGEN-155 phase 3: the update store, sync, badge, notices and their copy measured 123,674 on 119,678; session page 41,700 after AGEN-188 phase 2 (the layout seam and failure summary boundary): 41,337 measured, 40,770 before; see the budget file)", () => {
 		const index = BUDGETS.find((b) => b.chunk === "index");
 		const page = BUDGETS.find((b) => b.chunk === "SessionDetailPage");
 		expect(index?.measured as number).toBeLessThanOrEqual(123_674);
 		expect(index?.maxGzip as number).toBeLessThanOrEqual(123_800);
-		expect(page?.maxGzip as number).toBeLessThanOrEqual(41_100);
+		expect(page?.maxGzip as number).toBeLessThanOrEqual(41_700);
 	});
 
 	test("the take-over card is a lazy chunk with a row of its own (AGEN-115); its limit rose to 6,700 and then 6,950 for AGEN-117 P6's dialog, machine-list copy and the review's fixes, and 8,200 for AGEN-120/121's opt-in options and consent copy", () => {

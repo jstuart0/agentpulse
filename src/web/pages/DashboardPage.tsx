@@ -27,6 +27,7 @@ import { SelectedSessionActions } from "../components/SelectedSessionActions.js"
 import { SessionGrid } from "../components/SessionGrid.js";
 import { StatCard } from "../components/StatCard.js";
 import { StatusBadge } from "../components/StatusBadge.js";
+import { Tabs, tabPanelProps } from "../components/Tabs.js";
 import { useAllWaitingSessions } from "../hooks/useAllWaitingSessions.js";
 import { useDefaultOwnerScope } from "../hooks/useDefaultOwnerScope.js";
 import { useHostScope } from "../hooks/useHostScope.js";
@@ -1035,44 +1036,50 @@ export function DashboardPage() {
 
 					{/* Search + Filter */}
 					<div className="flex flex-col gap-3 mb-4">
-						<div className="flex gap-1 bg-muted rounded-lg p-1 overflow-x-auto scrollbar-none">
-							{/* 'archived' here is a UI tab id, mapped to isArchived=true in the
-					    filter logic above — not a SessionStatus value (Slice G).
-					    'active' is the operational set; the lifecycle 'idle' tab is gone
-					    because IDLE is now an operational state (status card above). */}
-							{["active", "completed", "archived", "all"].map((f) => {
+						{/* 'archived' here is a UI tab id, mapped to isArchived=true in the
+				    filter logic above — not a SessionStatus value (Slice G).
+				    'active' is the operational set; the lifecycle 'idle' tab is gone
+				    because IDLE is now an operational state (status card above). */}
+						<Tabs
+							idPrefix="dashboard"
+							label="Session lists"
+							active={filter}
+							onSelect={selectTab}
+							className="flex gap-1 bg-muted rounded-lg p-1 overflow-x-auto scrollbar-none"
+							tabClassName={(selected) =>
+								`shrink-0 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+									selected
+										? "bg-background text-foreground shadow-sm"
+										: "text-muted-foreground hover:text-foreground"
+								}`
+							}
+							tabs={["active", "completed", "archived", "all"].map((f) => {
 								// The server's tab counts, correct beyond whatever page is loaded.
 								// Undefined (stats not here yet) hides the badge: a zero would be a claim.
 								const count = tabBadgeCount(f, stats, null);
-								return (
-									<button
-										key={f}
-										type="button"
-										title={tabHint(f) ?? undefined}
-										onClick={() => selectTab(f)}
-										className={`shrink-0 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-											filter === f
-												? "bg-background text-foreground shadow-sm"
-												: "text-muted-foreground hover:text-foreground"
-										}`}
-									>
-										{f.charAt(0).toUpperCase() + f.slice(1)}
-										{count !== undefined && count > 0 && (
-											<span
-												className={cn(
-													"ml-1.5 inline-flex items-center justify-center min-w-[1.25rem] h-[1.125rem] rounded-full text-[10px] font-medium px-1 tabular-nums",
-													filter === f
-														? "bg-primary/10 text-primary"
-														: "bg-muted text-muted-foreground",
-												)}
-											>
-												{count}
-											</span>
-										)}
-									</button>
-								);
+								return {
+									id: f,
+									title: tabHint(f) ?? undefined,
+									content: (
+										<>
+											{f.charAt(0).toUpperCase() + f.slice(1)}
+											{count !== undefined && count > 0 && (
+												<span
+													className={cn(
+														"ml-1.5 inline-flex items-center justify-center min-w-[1.25rem] h-[1.125rem] rounded-full text-[10px] font-medium px-1 tabular-nums",
+														filter === f
+															? "bg-primary/10 text-primary"
+															: "bg-muted text-muted-foreground",
+													)}
+												>
+													{count}
+												</span>
+											)}
+										</>
+									),
+								};
 							})}
-						</div>
+						/>
 
 						{tabHint(filter) && <p className="-mt-1 text-xs text-hint">{tabHint(filter)}</p>}
 
@@ -1311,6 +1318,7 @@ export function DashboardPage() {
 					{/* Session Grid */}
 					<div
 						ref={gridRef}
+						{...tabPanelProps("dashboard", filter)}
 						onPointerEnter={() => {
 							gridInteractingRef.current = true;
 						}}
