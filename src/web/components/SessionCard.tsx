@@ -12,7 +12,7 @@ import {
 	codexApprovalNoteOtherOwner,
 	hasPendingCodexApproval,
 } from "../lib/codex-approval-wait.js";
-import { toolCountLabel } from "../lib/display-text.js";
+import { modeChipText, toolCountLabel } from "../lib/display-text.js";
 import type { OwnerChipModel } from "../lib/owner-chip.js";
 import { sessionActionAccess } from "../lib/session-action-access.js";
 import { sessionHostLabel } from "../lib/session-host.js";
@@ -721,12 +721,14 @@ export function SessionCard({
 			{/* Agent type + mode + intelligence + duration + tools */}
 			<div className="flex items-center gap-2">
 				{drop !== "agent" && <AgentTypeBadge agentType={session.agentType} />}
-				<span
-					title={`Session mode: ${modeStyle.label}`}
-					className={`flex-shrink-0 text-[10px] font-mono rounded border px-1.5 py-0 ${modeStyle.chipClass}`}
-				>
-					{modeStyle.label}
-				</span>
+				{modeChipText(modeStyle) && (
+					<span
+						title={`Session mode: ${modeStyle.label}`}
+						className={`flex-shrink-0 text-[10px] font-mono rounded border px-1.5 py-0 ${modeStyle.chipClass}`}
+					>
+						{modeChipText(modeStyle)}
+					</span>
+				)}
 				{intelligenceEnabled && intelligence && !hasPendingCodexApproval(session) && (
 					<IntelligenceBadge intelligence={intelligence} />
 				)}

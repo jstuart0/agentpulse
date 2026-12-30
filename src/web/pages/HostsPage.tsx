@@ -7,6 +7,7 @@ import { HostOwnerDialog } from "../components/HostOwnerDialog.js";
 import { HostRateLimits } from "../components/HostRateLimits.js";
 import { HostUpdateNotice } from "../components/HostUpdateNotice.js";
 import { PageHeading } from "../components/PageHeading.js";
+import { PageShell } from "../components/PageShell.js";
 import { useCopyFeedback } from "../hooks/useCopyFeedback.js";
 import { useHostsClock } from "../hooks/useHostsClock.js";
 import { useNoteUnknownOwners } from "../hooks/useNoteUnknownOwners.js";
@@ -25,11 +26,13 @@ import { useUserStore } from "../stores/user-store.js";
 import { useUsersStore } from "../stores/users-store.js";
 import { hostsRefreshNotice } from "./host-outbox-view-state.js";
 import {
+	HOSTS_SUBTITLE,
 	deriveHostAccess,
 	deriveHostsViewState,
 	enrollmentOwnershipNote,
 	hostActionConfirm,
 	serverUpdateOf,
+	showHostTiles,
 	supervisorOnlyInstallCommand,
 	supervisorOnlyInstallUnavailableNote,
 } from "./hosts-view-state.js";
@@ -204,9 +207,25 @@ export function HostsPage() {
 	const people = assignablePeople(Object.values(directory), viewerUserId);
 	const enrollmentNote = enrollmentOwnershipNote(ui);
 
+	const refreshButton = (
+		<button
+			type="button"
+			onClick={() => loadSupervisors()}
+			disabled={refreshing || loading}
+			className="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+		>
+			{refreshing ? "Refreshing..." : "Refresh"}
+		</button>
+	);
+
 	return (
-		<div className="p-3 md:p-6">
-			<div className="max-w-6xl space-y-6">
+		<PageShell
+			page="hosts"
+			classic={{ outer: "p-3 md:p-6", inner: "max-w-6xl space-y-6" }}
+			headingId="hosts-heading"
+			subtitle={HOSTS_SUBTITLE}
+			action={refreshButton}
+			classicHeader={
 				<div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
 					<div>
 						<PageHeading
@@ -216,149 +235,142 @@ export function HostsPage() {
 						>
 							Hosts
 						</PageHeading>
-						<p className="mt-1 text-sm text-muted-foreground">
-							Connected supervisors, their capabilities, and their trusted roots.
-						</p>
+						<p className="mt-1 text-sm text-muted-foreground">{HOSTS_SUBTITLE}</p>
 					</div>
-					<button
-						type="button"
-						onClick={() => loadSupervisors()}
-						disabled={refreshing || loading}
-						className="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
-					>
-						{refreshing ? "Refreshing..." : "Refresh"}
-					</button>
+					{refreshButton}
 				</div>
-
-				<div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
-					<div className="rounded-lg border border-border bg-card p-4 md:p-5">
-						<div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
-							<div>
-								<h2 className="text-sm font-semibold text-foreground">Supervisor Enrollment</h2>
-								<p className="mt-1 text-xs text-muted-foreground">
-									Create a one-time token, start a host with it, then AgentPulse will issue a
-									persistent scoped supervisor credential automatically.
-								</p>
-								{enrollmentNote && <p className="mt-1 text-xs text-hint">{enrollmentNote}</p>}
-							</div>
+			}
+		>
+			<div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+				<div className="rounded-lg border border-border bg-card p-4 md:p-5">
+					<div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
+						<div>
+							<h2 className="text-sm font-semibold text-foreground">Supervisor Enrollment</h2>
+							<p className="mt-1 text-xs text-muted-foreground">
+								Create a one-time token, start a host with it, then AgentPulse will issue a
+								persistent scoped supervisor credential automatically.
+							</p>
+							{enrollmentNote && <p className="mt-1 text-xs text-hint">{enrollmentNote}</p>}
 						</div>
+					</div>
 
-						<div className="mt-4 grid gap-3 md:grid-cols-[minmax(0,1fr)_220px_auto]">
-							<label className="space-y-1">
-								<span className="text-xs text-muted-foreground">Token name</span>
-								<input
-									value={enrollName}
-									onChange={(e) => setEnrollName(e.target.value)}
-									placeholder="macbook-pro"
-									className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-								/>
-							</label>
-							<label className="space-y-1">
-								<span className="text-xs text-muted-foreground">Expires at</span>
-								<input
-									type="datetime-local"
-									value={enrollExpiresAt}
-									onChange={(e) => setEnrollExpiresAt(e.target.value)}
-									className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-								/>
-							</label>
-							<div className="flex items-end">
+					<div className="mt-4 grid gap-3 md:grid-cols-[minmax(0,1fr)_220px_auto]">
+						<label className="space-y-1">
+							<span className="text-xs text-muted-foreground">Token name</span>
+							<input
+								value={enrollName}
+								onChange={(e) => setEnrollName(e.target.value)}
+								placeholder="macbook-pro"
+								className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+							/>
+						</label>
+						<label className="space-y-1">
+							<span className="text-xs text-muted-foreground">Expires at</span>
+							<input
+								type="datetime-local"
+								value={enrollExpiresAt}
+								onChange={(e) => setEnrollExpiresAt(e.target.value)}
+								className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+							/>
+						</label>
+						<div className="flex items-end">
+							<button
+								type="button"
+								onClick={handleCreateEnrollmentToken}
+								disabled={creatingToken}
+								className="inline-flex h-10 w-full items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+							>
+								{creatingToken ? "Creating..." : "Create token"}
+							</button>
+						</div>
+					</div>
+
+					{enrollError && (
+						<p
+							role="alert"
+							className="mt-3 rounded-md border border-red-500/20 bg-red-500/5 px-3 py-2 text-sm text-red-700 dark:text-red-300"
+						>
+							{enrollError}
+						</p>
+					)}
+
+					{createdToken && (
+						<div className="mt-4 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-4">
+							<div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+								<div>
+									<div className="text-sm font-medium text-foreground">
+										{createdToken.mode === "rotate"
+											? `Re-enrollment token created${createdToken.hostName ? ` for ${createdToken.hostName}` : ""}`
+											: "Enrollment token created"}
+									</div>
+									<div className="mt-1 text-xs text-muted-foreground">
+										This is only shown once. Save it before closing this page.{" "}
+										{SECRET_LIFETIME_NOTE}
+									</div>
+								</div>
 								<button
 									type="button"
-									onClick={handleCreateEnrollmentToken}
-									disabled={creatingToken}
-									className="inline-flex h-10 w-full items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+									onClick={handleCopyToken}
+									className="inline-flex h-8 items-center justify-center rounded-md border border-border px-3 text-xs text-foreground transition-colors hover:bg-accent"
 								>
-									{creatingToken ? "Creating..." : "Create token"}
+									Copy token
 								</button>
 							</div>
-						</div>
-
-						{enrollError && (
-							<p
-								role="alert"
-								className="mt-3 rounded-md border border-red-500/20 bg-red-500/5 px-3 py-2 text-sm text-red-700 dark:text-red-300"
-							>
-								{enrollError}
-							</p>
-						)}
-
-						{createdToken && (
-							<div className="mt-4 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-4">
-								<div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-									<div>
-										<div className="text-sm font-medium text-foreground">
-											{createdToken.mode === "rotate"
-												? `Re-enrollment token created${createdToken.hostName ? ` for ${createdToken.hostName}` : ""}`
-												: "Enrollment token created"}
-										</div>
-										<div className="mt-1 text-xs text-muted-foreground">
-											This is only shown once. Save it before closing this page.{" "}
-											{SECRET_LIFETIME_NOTE}
-										</div>
-									</div>
-									<button
-										type="button"
-										onClick={handleCopyToken}
-										className="inline-flex h-8 items-center justify-center rounded-md border border-border px-3 text-xs text-foreground transition-colors hover:bg-accent"
-									>
-										Copy token
-									</button>
+							<code className="mt-3 block break-all rounded-md bg-background px-3 py-2 text-xs text-foreground">
+								{createdToken.token}
+							</code>
+							<div className="mt-3 space-y-1 text-xs text-muted-foreground">
+								<div>
+									Use with:{" "}
+									<code className="text-foreground">
+										AGENTPULSE_SUPERVISOR_ENROLLMENT_TOKEN={createdToken.token}
+									</code>
 								</div>
-								<code className="mt-3 block break-all rounded-md bg-background px-3 py-2 text-xs text-foreground">
-									{createdToken.token}
-								</code>
-								<div className="mt-3 space-y-1 text-xs text-muted-foreground">
+								<div>
+									Then run: <code className="text-foreground">bun run supervisor</code>
+								</div>
+								{supervisorOnlyInstallCommand(window.location.origin, createdToken.token) ? (
 									<div>
-										Use with:{" "}
-										<code className="text-foreground">
-											AGENTPULSE_SUPERVISOR_ENROLLMENT_TOKEN={createdToken.token}
+										Or install just the supervisor on that machine:
+										<code className="mt-1 block break-all rounded-md bg-background px-2 py-1.5 text-foreground">
+											{supervisorOnlyInstallCommand(window.location.origin, createdToken.token)}
 										</code>
 									</div>
+								) : null}
+								{supervisorOnlyInstallUnavailableNote(window.location.origin) ? (
+									<div>{supervisorOnlyInstallUnavailableNote(window.location.origin)}</div>
+								) : null}
+								{createdToken.mode === "rotate" && (
 									<div>
-										Then run: <code className="text-foreground">bun run supervisor</code>
+										This token re-enrolls the existing host and replaces its scoped credential.
 									</div>
-									{supervisorOnlyInstallCommand(window.location.origin, createdToken.token) ? (
-										<div>
-											Or install just the supervisor on that machine:
-											<code className="mt-1 block break-all rounded-md bg-background px-2 py-1.5 text-foreground">
-												{supervisorOnlyInstallCommand(window.location.origin, createdToken.token)}
-											</code>
-										</div>
+								)}
+								<div>
+									Name: <span className="text-foreground">{createdToken.name}</span>
+									{createdToken.expiresAt ? (
+										<>
+											{" "}
+											· Expires <span className="text-foreground">{createdToken.expiresAt}</span>
+										</>
 									) : null}
-									{supervisorOnlyInstallUnavailableNote(window.location.origin) ? (
-										<div>{supervisorOnlyInstallUnavailableNote(window.location.origin)}</div>
-									) : null}
-									{createdToken.mode === "rotate" && (
-										<div>
-											This token re-enrolls the existing host and replaces its scoped credential.
-										</div>
-									)}
-									<div>
-										Name: <span className="text-foreground">{createdToken.name}</span>
-										{createdToken.expiresAt ? (
-											<>
-												{" "}
-												· Expires <span className="text-foreground">{createdToken.expiresAt}</span>
-											</>
-										) : null}
-									</div>
 								</div>
 							</div>
-						)}
-					</div>
-
-					<div className="rounded-lg border border-border bg-card p-4 md:p-5">
-						<h2 className="text-sm font-semibold text-foreground">How it works</h2>
-						<div className="mt-3 space-y-3 text-xs text-muted-foreground">
-							<p>1. Create a one-time enrollment token here.</p>
-							<p>2. Start the supervisor on the target host with that token.</p>
-							<p>3. The host registers and receives a persistent scoped credential.</p>
-							<p>4. Revoke the host here if you need to stop future supervisor access.</p>
 						</div>
-					</div>
+					)}
 				</div>
 
+				<div className="rounded-lg border border-border bg-card p-4 md:p-5">
+					<h2 className="text-sm font-semibold text-foreground">How it works</h2>
+					<div className="mt-3 space-y-3 text-xs text-muted-foreground">
+						<p>1. Create a one-time enrollment token here.</p>
+						<p>2. Start the supervisor on the target host with that token.</p>
+						<p>3. The host registers and receives a persistent scoped credential.</p>
+						<p>4. Revoke the host here if you need to stop future supervisor access.</p>
+					</div>
+				</div>
+			</div>
+
+			{showHostTiles(viewState) && (
 				<div className="grid gap-3 md:grid-cols-3">
 					<div className="rounded-lg border border-border bg-card px-4 py-3">
 						<div className="text-[11px] uppercase tracking-wide text-muted-foreground">
@@ -386,299 +398,299 @@ export function HostsPage() {
 						</div>
 					</div>
 				</div>
+			)}
 
-				{viewState.kind === "loading" ? (
+			{viewState.kind === "loading" ? (
+				<div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+					{Array.from({ length: 3 }).map((_, index) => (
+						<div
+							key={index}
+							className="h-72 animate-pulse rounded-lg border border-border bg-card"
+						/>
+					))}
+				</div>
+			) : viewState.kind === "error" ? (
+				<div className="rounded-lg border border-red-500/30 bg-red-500/5 p-6">
+					<div className="text-sm font-medium text-red-300">{viewState.message}</div>
+					<div className="mt-2 max-w-2xl text-sm text-muted-foreground">
+						This is different from "no hosts registered" — the request to list hosts itself failed,
+						so any hosts that have actually registered may not be shown.
+					</div>
+					<button
+						type="button"
+						onClick={() => loadSupervisors()}
+						disabled={refreshing}
+						className="mt-4 inline-flex h-9 items-center justify-center rounded-md border border-red-500/30 px-3 text-sm text-red-300 transition-colors hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+					>
+						{refreshing ? "Retrying..." : "Retry"}
+					</button>
+				</div>
+			) : viewState.kind === "empty" ? (
+				<div className="rounded-lg border border-dashed border-border p-6">
+					<div className="text-sm font-medium text-foreground">No hosts are registered yet.</div>
+					<div className="mt-2 max-w-2xl text-sm text-muted-foreground">
+						Create an enrollment token above, then start a supervisor on the target machine with
+						<code className="mx-1 rounded bg-background px-1.5 py-0.5 text-foreground">
+							AGENTPULSE_SUPERVISOR_ENROLLMENT_TOKEN=&lt;token&gt; bun run supervisor
+						</code>
+						to attach it here.
+						{supervisorOnlyInstallCommand(window.location.origin, null) ? (
+							<>
+								{" "}
+								On a machine that has no AgentPulse yet, this installs just the supervisor:
+								<code className="mt-1 block break-all rounded bg-background px-1.5 py-1 text-foreground">
+									{supervisorOnlyInstallCommand(window.location.origin, null)}
+								</code>
+							</>
+						) : (
+							<> {supervisorOnlyInstallUnavailableNote(window.location.origin)}</>
+						)}
+					</div>
+				</div>
+			) : (
+				<>
+					{refreshNotice ? (
+						<output className="mb-3 block text-xs text-muted-foreground">{refreshNotice}</output>
+					) : null}
 					<div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-						{Array.from({ length: 3 }).map((_, index) => (
-							<div
-								key={index}
-								className="h-72 animate-pulse rounded-lg border border-border bg-card"
-							/>
-						))}
-					</div>
-				) : viewState.kind === "error" ? (
-					<div className="rounded-lg border border-red-500/30 bg-red-500/5 p-6">
-						<div className="text-sm font-medium text-red-300">{viewState.message}</div>
-						<div className="mt-2 max-w-2xl text-sm text-muted-foreground">
-							This is different from "no hosts registered" — the request to list hosts itself
-							failed, so any hosts that have actually registered may not be shown.
-						</div>
-						<button
-							type="button"
-							onClick={() => loadSupervisors()}
-							disabled={refreshing}
-							className="mt-4 inline-flex h-9 items-center justify-center rounded-md border border-red-500/30 px-3 text-sm text-red-300 transition-colors hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
-						>
-							{refreshing ? "Retrying..." : "Retry"}
-						</button>
-					</div>
-				) : viewState.kind === "empty" ? (
-					<div className="rounded-lg border border-dashed border-border p-6">
-						<div className="text-sm font-medium text-foreground">No hosts are registered yet.</div>
-						<div className="mt-2 max-w-2xl text-sm text-muted-foreground">
-							Create an enrollment token above, then start a supervisor on the target machine with
-							<code className="mx-1 rounded bg-background px-1.5 py-0.5 text-foreground">
-								AGENTPULSE_SUPERVISOR_ENROLLMENT_TOKEN=&lt;token&gt; bun run supervisor
-							</code>
-							to attach it here.
-							{supervisorOnlyInstallCommand(window.location.origin, null) ? (
-								<>
-									{" "}
-									On a machine that has no AgentPulse yet, this installs just the supervisor:
-									<code className="mt-1 block break-all rounded bg-background px-1.5 py-1 text-foreground">
-										{supervisorOnlyInstallCommand(window.location.origin, null)}
-									</code>
-								</>
-							) : (
-								<> {supervisorOnlyInstallUnavailableNote(window.location.origin)}</>
-							)}
-						</div>
-					</div>
-				) : (
-					<>
-						{refreshNotice ? (
-							<output className="mb-3 block text-xs text-muted-foreground">{refreshNotice}</output>
-						) : null}
-						<div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-							{viewState.supervisors.map((supervisor) => {
-								const access = deriveHostAccess(supervisor, {
-									ui,
-									viewerUserId,
-									isAdmin,
-									ownerName,
-								});
-								return (
-									<div key={supervisor.id} className="rounded-lg border border-border bg-card p-4">
-										<div className="flex items-start justify-between gap-3">
-											<div>
-												<div className="text-sm font-semibold text-foreground">
-													{supervisor.hostName}
-												</div>
-												<div className="mt-1 text-[11px] text-muted-foreground">
-													{supervisor.platform} · {supervisor.arch} · v{supervisor.version}
-												</div>
+						{viewState.supervisors.map((supervisor) => {
+							const access = deriveHostAccess(supervisor, {
+								ui,
+								viewerUserId,
+								isAdmin,
+								ownerName,
+							});
+							return (
+								<div key={supervisor.id} className="rounded-lg border border-border bg-card p-4">
+									<div className="flex items-start justify-between gap-3">
+										<div>
+											<div className="text-sm font-semibold text-foreground">
+												{supervisor.hostName}
 											</div>
-											<div className="flex flex-col items-end gap-2">
-												<span
-													className={`rounded-full px-2 py-1 text-[10px] font-medium ${statusClasses(supervisor.status)}`}
-												>
-													{supervisor.status}
-												</span>
-												<span
-													className={`rounded-full px-2 py-1 text-[10px] font-medium ${enrollmentClasses(supervisor.enrollmentState)}`}
-												>
-													{supervisor.enrollmentState ?? "active"}
-												</span>
+											<div className="mt-1 text-[11px] text-muted-foreground">
+												{supervisor.platform} · {supervisor.arch} · v{supervisor.version}
 											</div>
 										</div>
+										<div className="flex flex-col items-end gap-2">
+											<span
+												className={`rounded-full px-2 py-1 text-[10px] font-medium ${statusClasses(supervisor.status)}`}
+											>
+												{supervisor.status}
+											</span>
+											<span
+												className={`rounded-full px-2 py-1 text-[10px] font-medium ${enrollmentClasses(supervisor.enrollmentState)}`}
+											>
+												{supervisor.enrollmentState ?? "active"}
+											</span>
+										</div>
+									</div>
 
-										<HostExcludeNotice supervisor={supervisor} now={now} />
-										<HostOutboxNotice supervisor={supervisor} now={now} />
-										<HostRateLimits supervisor={supervisor} now={now} />
-										<HostUpdateNotice
-											supervisor={supervisor}
-											server={serverUpdate}
-											canManage={access.canManage}
-										/>
+									<HostExcludeNotice supervisor={supervisor} now={now} />
+									<HostOutboxNotice supervisor={supervisor} now={now} />
+									<HostRateLimits supervisor={supervisor} now={now} />
+									<HostUpdateNotice
+										supervisor={supervisor}
+										server={serverUpdate}
+										canManage={access.canManage}
+									/>
 
-										<div className="mt-4 space-y-3 text-xs">
-											{access.ownerText !== null && (
-												<div>
-													<div className="text-hint">Owner</div>
-													<div className="mt-1 flex flex-wrap items-center gap-2 text-foreground">
-														<span>{access.ownerText}</span>
-														{access.canChangeOwner && (
-															<button
-																type="button"
-																onClick={() => setOwnerDialogHost(supervisor)}
-																aria-label={`Change owner of ${supervisor.hostName}`}
-																className="min-h-[44px] rounded-md px-2 text-xs font-medium text-primary underline underline-offset-2 hover:text-foreground md:min-h-0"
-															>
-																Change owner
-															</button>
-														)}
-													</div>
-												</div>
-											)}
+									<div className="mt-4 space-y-3 text-xs">
+										{access.ownerText !== null && (
 											<div>
-												<div className="text-muted-foreground">Supervisor ID</div>
-												<div className="mt-1 break-all text-foreground">{supervisor.id}</div>
-											</div>
-											<div>
-												<div className="text-muted-foreground">Launch modes</div>
-												<div className="mt-1 text-foreground">
-													{supervisor.capabilities.launchModes.join(", ")}
-												</div>
-											</div>
-											<div>
-												<div className="text-muted-foreground">Agent types</div>
-												<div className="mt-1 text-foreground">
-													{supervisor.capabilities.agentTypes.join(", ")}
-												</div>
-											</div>
-											<div>
-												<div className="text-muted-foreground">Features</div>
-												<div className="mt-1 text-foreground">
-													{supervisor.capabilities.features.join(", ") || "None"}
-												</div>
-												{codexObserverLabel(supervisor.capabilities.features) ? (
-													<div className="mt-1 text-xs text-muted-foreground">
-														{codexObserverLabel(supervisor.capabilities.features)}
-													</div>
-												) : null}
-											</div>
-											<div>
-												<div className="text-muted-foreground">Executables</div>
-												<div className="mt-1 text-foreground">
-													<div className="break-all">
-														Claude:{" "}
-														{supervisor.capabilities.executables?.claude?.resolvedPath ? (
-															<>
-																{supervisor.capabilities.executables.claude.resolvedPath}{" "}
-																<span className="text-muted-foreground">
-																	(
-																	{supervisor.capabilities.executables.claude.binaryVersion ||
-																		"version unknown"}
-																	)
-																</span>
-															</>
-														) : (
-															"Unavailable"
-														)}
-													</div>
-													<div className="break-all">
-														Codex:{" "}
-														{supervisor.capabilities.executables?.codex?.resolvedPath ? (
-															<>
-																{supervisor.capabilities.executables.codex.resolvedPath}{" "}
-																<span className="text-muted-foreground">
-																	(
-																	{supervisor.capabilities.executables.codex.binaryVersion ||
-																		"version unknown"}
-																	)
-																</span>
-															</>
-														) : (
-															"Unavailable"
-														)}
-													</div>
-												</div>
-											</div>
-											<div>
-												<div className="text-muted-foreground">Interactive control</div>
-												<div className="mt-1 text-foreground">
-													<div>
-														{supervisor.capabilities.interactiveTerminalControl?.available
-															? "Ready"
-															: "Launch-only"}
-													</div>
-													{supervisor.capabilities.interactiveTerminalControl?.reason && (
-														<div className="mt-1 text-[11px] text-amber-300">
-															{supervisor.capabilities.interactiveTerminalControl.reason}
-														</div>
+												<div className="text-hint">Owner</div>
+												<div className="mt-1 flex flex-wrap items-center gap-2 text-foreground">
+													<span>{access.ownerText}</span>
+													{access.canChangeOwner && (
+														<button
+															type="button"
+															onClick={() => setOwnerDialogHost(supervisor)}
+															aria-label={`Change owner of ${supervisor.hostName}`}
+															className="min-h-[44px] rounded-md px-2 text-xs font-medium text-primary underline underline-offset-2 hover:text-foreground md:min-h-0"
+														>
+															Change owner
+														</button>
 													)}
 												</div>
 											</div>
-											<div>
-												<div className="text-muted-foreground">Trusted roots</div>
-												<div className="mt-1 break-all text-foreground">
-													{supervisor.trustedRoots.join(", ") || "None"}
+										)}
+										<div>
+											<div className="text-muted-foreground">Supervisor ID</div>
+											<div className="mt-1 break-all text-foreground">{supervisor.id}</div>
+										</div>
+										<div>
+											<div className="text-muted-foreground">Launch modes</div>
+											<div className="mt-1 text-foreground">
+												{supervisor.capabilities.launchModes.join(", ")}
+											</div>
+										</div>
+										<div>
+											<div className="text-muted-foreground">Agent types</div>
+											<div className="mt-1 text-foreground">
+												{supervisor.capabilities.agentTypes.join(", ")}
+											</div>
+										</div>
+										<div>
+											<div className="text-muted-foreground">Features</div>
+											<div className="mt-1 text-foreground">
+												{supervisor.capabilities.features.join(", ") || "None"}
+											</div>
+											{codexObserverLabel(supervisor.capabilities.features) ? (
+												<div className="mt-1 text-xs text-muted-foreground">
+													{codexObserverLabel(supervisor.capabilities.features)}
+												</div>
+											) : null}
+										</div>
+										<div>
+											<div className="text-muted-foreground">Executables</div>
+											<div className="mt-1 text-foreground">
+												<div className="break-all">
+													Claude:{" "}
+													{supervisor.capabilities.executables?.claude?.resolvedPath ? (
+														<>
+															{supervisor.capabilities.executables.claude.resolvedPath}{" "}
+															<span className="text-muted-foreground">
+																(
+																{supervisor.capabilities.executables.claude.binaryVersion ||
+																	"version unknown"}
+																)
+															</span>
+														</>
+													) : (
+														"Unavailable"
+													)}
+												</div>
+												<div className="break-all">
+													Codex:{" "}
+													{supervisor.capabilities.executables?.codex?.resolvedPath ? (
+														<>
+															{supervisor.capabilities.executables.codex.resolvedPath}{" "}
+															<span className="text-muted-foreground">
+																(
+																{supervisor.capabilities.executables.codex.binaryVersion ||
+																	"version unknown"}
+																)
+															</span>
+														</>
+													) : (
+														"Unavailable"
+													)}
 												</div>
 											</div>
-											<div>
-												<div className="text-muted-foreground">Last heartbeat</div>
-												<div className="mt-1 text-foreground">{supervisor.lastHeartbeatAt}</div>
+										</div>
+										<div>
+											<div className="text-muted-foreground">Interactive control</div>
+											<div className="mt-1 text-foreground">
+												<div>
+													{supervisor.capabilities.interactiveTerminalControl?.available
+														? "Ready"
+														: "Launch-only"}
+												</div>
+												{supervisor.capabilities.interactiveTerminalControl?.reason && (
+													<div className="mt-1 text-[11px] text-amber-300">
+														{supervisor.capabilities.interactiveTerminalControl.reason}
+													</div>
+												)}
 											</div>
 										</div>
-
-										<div className="mt-4 flex items-center justify-between gap-3 border-t border-border pt-4">
-											<div className="text-[11px] text-muted-foreground">
-												{supervisor.enrollmentState === "revoked"
-													? "Supervisor access revoked"
-													: "Scoped credential active"}
-											</div>
-											<div className="flex items-center gap-2">
-												<button
-													type="button"
-													onClick={() => {
-														setActionError(null);
-														setPendingAction({ kind: "rotate", supervisor });
-													}}
-													disabled={supervisor.enrollmentState === "revoked" || !access.canManage}
-													aria-describedby={
-														access.manageReason ? `host-reason-${supervisor.id}` : undefined
-													}
-													className="inline-flex h-8 items-center justify-center rounded-md border border-border px-3 text-xs text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
-												>
-													Rotate
-												</button>
-												<button
-													type="button"
-													onClick={() => {
-														setActionError(null);
-														setPendingAction({ kind: "revoke", supervisor });
-													}}
-													disabled={supervisor.enrollmentState === "revoked" || !access.canManage}
-													aria-describedby={
-														access.manageReason ? `host-reason-${supervisor.id}` : undefined
-													}
-													className="inline-flex h-8 items-center justify-center rounded-md border border-red-500/30 px-3 text-xs text-red-300 transition-colors hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
-												>
-													Revoke
-												</button>
+										<div>
+											<div className="text-muted-foreground">Trusted roots</div>
+											<div className="mt-1 break-all text-foreground">
+												{supervisor.trustedRoots.join(", ") || "None"}
 											</div>
 										</div>
-										{access.manageReason && (
-											<div
-												id={`host-reason-${supervisor.id}`}
-												className="mt-2 space-y-0.5 text-xs text-hint"
-											>
-												<p>{access.manageReason}</p>
-												{access.launchNote && <p>{access.launchNote}</p>}
-											</div>
-										)}
+										<div>
+											<div className="text-muted-foreground">Last heartbeat</div>
+											<div className="mt-1 text-foreground">{supervisor.lastHeartbeatAt}</div>
+										</div>
 									</div>
-								);
-							})}
-						</div>
-					</>
-				)}
-				{pendingAction &&
-					(() => {
-						const copy = hostActionConfirm(pendingAction.kind, pendingAction.supervisor.hostName);
-						return (
-							<ConfirmDialog
-								title={copy.title}
-								confirmLabel={copy.confirmLabel}
-								destructive={pendingAction.kind === "revoke"}
-								focusCancel
-								busy={actionBusy}
-								error={actionError}
-								fallbackFocusId="hosts-heading"
-								onConfirm={() => void runPendingAction()}
-								onCancel={() => setPendingAction(null)}
-							>
-								<p>{copy.body}</p>
-							</ConfirmDialog>
-						);
-					})()}
-				{ownerDialogHost && (
-					<HostOwnerDialog
-						host={ownerDialogHost}
-						people={withCurrentOwner(
-							people,
-							ownerDialogHost.ownerUserId,
-							directory[ownerDialogHost.ownerUserId ?? ""],
-							viewerUserId,
-						)}
-						onClose={() => setOwnerDialogHost(null)}
-						onChanged={() => {
-							setOwnerDialogHost(null);
-							void loadSupervisors();
-						}}
-					/>
-				)}
-			</div>
-		</div>
+
+									<div className="mt-4 flex items-center justify-between gap-3 border-t border-border pt-4">
+										<div className="text-[11px] text-muted-foreground">
+											{supervisor.enrollmentState === "revoked"
+												? "Supervisor access revoked"
+												: "Scoped credential active"}
+										</div>
+										<div className="flex items-center gap-2">
+											<button
+												type="button"
+												onClick={() => {
+													setActionError(null);
+													setPendingAction({ kind: "rotate", supervisor });
+												}}
+												disabled={supervisor.enrollmentState === "revoked" || !access.canManage}
+												aria-describedby={
+													access.manageReason ? `host-reason-${supervisor.id}` : undefined
+												}
+												className="inline-flex h-8 items-center justify-center rounded-md border border-border px-3 text-xs text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+											>
+												Rotate
+											</button>
+											<button
+												type="button"
+												onClick={() => {
+													setActionError(null);
+													setPendingAction({ kind: "revoke", supervisor });
+												}}
+												disabled={supervisor.enrollmentState === "revoked" || !access.canManage}
+												aria-describedby={
+													access.manageReason ? `host-reason-${supervisor.id}` : undefined
+												}
+												className="inline-flex h-8 items-center justify-center rounded-md border border-red-500/30 px-3 text-xs text-red-300 transition-colors hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+											>
+												Revoke
+											</button>
+										</div>
+									</div>
+									{access.manageReason && (
+										<div
+											id={`host-reason-${supervisor.id}`}
+											className="mt-2 space-y-0.5 text-xs text-hint"
+										>
+											<p>{access.manageReason}</p>
+											{access.launchNote && <p>{access.launchNote}</p>}
+										</div>
+									)}
+								</div>
+							);
+						})}
+					</div>
+				</>
+			)}
+			{pendingAction &&
+				(() => {
+					const copy = hostActionConfirm(pendingAction.kind, pendingAction.supervisor.hostName);
+					return (
+						<ConfirmDialog
+							title={copy.title}
+							confirmLabel={copy.confirmLabel}
+							destructive={pendingAction.kind === "revoke"}
+							focusCancel
+							busy={actionBusy}
+							error={actionError}
+							fallbackFocusId="hosts-heading"
+							onConfirm={() => void runPendingAction()}
+							onCancel={() => setPendingAction(null)}
+						>
+							<p>{copy.body}</p>
+						</ConfirmDialog>
+					);
+				})()}
+			{ownerDialogHost && (
+				<HostOwnerDialog
+					host={ownerDialogHost}
+					people={withCurrentOwner(
+						people,
+						ownerDialogHost.ownerUserId,
+						directory[ownerDialogHost.ownerUserId ?? ""],
+						viewerUserId,
+					)}
+					onClose={() => setOwnerDialogHost(null)}
+					onChanged={() => {
+						setOwnerDialogHost(null);
+						void loadSupervisors();
+					}}
+				/>
+			)}
+		</PageShell>
 	);
 }

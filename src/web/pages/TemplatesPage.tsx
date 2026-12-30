@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import type {
 	LaunchMode,
 	LaunchRequest,
@@ -12,6 +12,7 @@ import type {
 	SupervisorRecord,
 	TemplatePreview,
 } from "../../shared/types.js";
+import { PageShell } from "../components/PageShell.js";
 import {
 	TemplateEditorPanel,
 	TemplateListPanel,
@@ -26,12 +27,17 @@ import {
 	joinHostCompatibility,
 	parseEnvLines,
 	parseTags,
+	showTemplateTiles,
 	tagsToString,
+	templateEditorOpen,
 } from "../components/templates/utils.js";
 import { useHostLabel } from "../hooks/useHostLabel.js";
 import { useNoteUnknownOwners } from "../hooks/useNoteUnknownOwners.js";
 import { describeApiError } from "../lib/api-errors.js";
 import { api } from "../lib/api.js";
+
+const TEMPLATES_SUBTITLE =
+	"Define reusable Claude Code and Codex session setups. Launch requests are executed automatically when a connected supervisor can claim them. Copilot CLI and OpenCode are observed only; they can't be launched from a template.";
 
 export function TemplatesPage() {
 	const hostLabel = useHostLabel();
@@ -39,6 +45,8 @@ export function TemplatesPage() {
 	const [templates, setTemplates] = useState<SessionTemplate[]>([]);
 	const [agentFilter, setAgentFilter] = useState<AgentFilter>("all");
 	const [selectedId, setSelectedId] = useState<string | null>(null);
+	// The editor stays closed until a template is chosen or "New template" is pressed.
+	const [composing, setComposing] = useState(false);
 	const [draft, setDraft] = useState<SessionTemplateInput>(createBlankTemplate());
 	const [envText, setEnvText] = useState("");
 	const [tagsText, setTagsText] = useState("");
@@ -202,6 +210,11 @@ export function TemplatesPage() {
 		setResolvedProject(null);
 	}
 
+	function startNewTemplate(agentType: LaunchableAgentType = draft.agentType) {
+		resetEditor(agentType);
+		setComposing(true);
+	}
+
 	function updateDraft<K extends keyof SessionTemplateInput>(
 		key: K,
 		value: SessionTemplateInput[K],
@@ -306,6 +319,7 @@ export function TemplatesPage() {
 		try {
 			await api.deleteTemplate(selectedId);
 			resetEditor();
+			setComposing(false);
 			await loadTemplates();
 			setStatusMessage("Template deleted.");
 		} catch (error) {
@@ -398,37 +412,45 @@ export function TemplatesPage() {
 	).length;
 	const compatibleHostsCount = compatibleHosts.filter((item) => item.compatibility.ok).length;
 
+	const editorOpen = templateEditorOpen(selectedId, composing);
+	const newTemplateAction = (
+		<div className="flex flex-col items-start gap-2 md:items-end">
+			<button
+				type="button"
+				onClick={() => startNewTemplate()}
+				className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
+			>
+				New template
+			</button>
+			<span className="text-xs text-muted-foreground">
+				{routingPolicy === "manual_target"
+					? selectedSupervisor
+						? `Target host: ${hostLabel(selectedSupervisor)}`
+						: "No target host selected"
+					: firstCapableHost
+						? `Routing: first capable host (${hostLabel(firstCapableHost)})`
+						: "Routing: first capable host"}
+			</span>
+		</div>
+	);
+
 	return (
-		<div className="p-3 md:p-6">
-			<div className="max-w-7xl space-y-6">
+		<PageShell
+			page="templates"
+			classic={{ outer: "p-3 md:p-6", inner: "max-w-7xl space-y-6" }}
+			subtitle={TEMPLATES_SUBTITLE}
+			action={newTemplateAction}
+			classicHeader={
 				<div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
 					<div>
 						<h1 className="text-xl md:text-2xl font-bold text-foreground">Session Templates</h1>
-						<p className="text-sm text-muted-foreground mt-1 max-w-2xl">
-							Define reusable Claude Code and Codex session setups. Launch requests are executed
-							automatically when a connected supervisor can claim them. Copilot CLI and OpenCode are
-							observed only — they can't be launched from a template.
-						</p>
+						<p className="text-sm text-muted-foreground mt-1 max-w-2xl">{TEMPLATES_SUBTITLE}</p>
 					</div>
-					<div className="flex flex-col items-start gap-2 md:items-end">
-						<button
-							onClick={() => resetEditor()}
-							className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
-						>
-							New Template
-						</button>
-						<span className="text-xs text-muted-foreground">
-							{routingPolicy === "manual_target"
-								? selectedSupervisor
-									? `Target host: ${hostLabel(selectedSupervisor)}`
-									: "No target host selected"
-								: firstCapableHost
-									? `Routing: first capable host (${hostLabel(firstCapableHost)})`
-									: "Routing: first capable host"}
-						</span>
-					</div>
+					{newTemplateAction}
 				</div>
-
+			}
+		>
+			{showTemplateTiles(supervisors.length, recentLaunches.length) && (
 				<div className="grid gap-3 md:grid-cols-3">
 					<div className="rounded-lg border border-border bg-card px-4 py-3">
 						<div className="text-[11px] uppercase tracking-wide text-muted-foreground">
@@ -462,23 +484,36 @@ export function TemplatesPage() {
 						</div>
 					</div>
 				</div>
+			)}
 
-				{supervisors.length === 0 && (
-					<div className="rounded-lg border border-dashed border-border px-4 py-3 text-sm text-muted-foreground">
-						No hosts are registered yet. You can still save templates now, but launches will stay
-						unclaimable until a supervisor is enrolled from the Hosts screen.
-					</div>
-				)}
+			{supervisors.length === 0 && (
+				<div className="rounded-lg border border-dashed border-border px-4 py-3 text-sm text-muted-foreground">
+					No machine is connected yet. You can still save templates now; they can't start a session
+					until a machine is connected.{" "}
+					<Link to="/hosts" className="text-primary underline underline-offset-2">
+						Connect a machine
+					</Link>
+				</div>
+			)}
 
-				<div className="grid gap-4 lg:grid-cols-[18rem_minmax(0,1fr)_minmax(0,1fr)]">
-					<TemplateListPanel
-						loading={loading}
-						templates={templates}
-						agentFilter={agentFilter}
-						selectedId={selectedId}
-						onFilterChange={setAgentFilter}
-						onSelectTemplate={loadIntoEditor}
-					/>
+			{!editorOpen && statusMessage && (
+				<output className="block text-sm text-muted-foreground">{statusMessage}</output>
+			)}
+
+			<div
+				className={
+					editorOpen ? "grid gap-4 lg:grid-cols-[18rem_minmax(0,1fr)_minmax(0,1fr)]" : "grid gap-4"
+				}
+			>
+				<TemplateListPanel
+					loading={loading}
+					templates={templates}
+					agentFilter={agentFilter}
+					selectedId={selectedId}
+					onFilterChange={setAgentFilter}
+					onSelectTemplate={loadIntoEditor}
+				/>
+				{editorOpen && (
 					<TemplateEditorPanel
 						selectedId={selectedId}
 						draft={draft}
@@ -510,13 +545,15 @@ export function TemplatesPage() {
 						onOverrideField={handleOverrideField}
 						onResetField={handleResetField}
 						onSave={handleSave}
-						onReset={() => resetEditor(draft.agentType)}
+						onReset={() => startNewTemplate(draft.agentType)}
 						onDelete={handleDelete}
 						onDuplicate={() => {
 							if (selectedId) void handleDuplicate(selectedId);
 						}}
 						onCreateLaunch={handleValidateLaunch}
 					/>
+				)}
+				{editorOpen && (
 					<TemplatePreviewPanel
 						preview={preview}
 						previewError={previewError}
@@ -525,8 +562,8 @@ export function TemplatesPage() {
 						effectiveLaunchSpec={effectiveLaunchSpec}
 						recentLaunches={recentLaunches}
 					/>
-				</div>
+				)}
 			</div>
-		</div>
+		</PageShell>
 	);
 }

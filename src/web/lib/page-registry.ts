@@ -29,7 +29,7 @@ export interface PageEntry {
 export const PAGE_REGISTRY: Record<PageKey, PageEntry> = {
 	dashboard: { tab: "Dashboard", heading: "Dashboard", width: "grid" },
 	search: { tab: "Search", heading: "Search", width: "reading" },
-	inbox: { tab: "Inbox", heading: "Operator inbox", width: "wide" },
+	inbox: { tab: "Inbox", heading: "Needs your attention", width: "wide" },
 	digest: { tab: "Digest", heading: "Project digest", width: "wide" },
 	ask: { tab: "Ask", heading: "Ask", width: "grid" },
 	analysis: { tab: "Analysis", heading: "Analysis reports", width: "wide" },

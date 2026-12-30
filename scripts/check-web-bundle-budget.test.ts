@@ -61,6 +61,7 @@ describe("checkBudget", () => {
 			"SessionTreePanel",
 			"SessionListModeToggle",
 			"SettingsIndex",
+			"PageShell",
 		]);
 		for (const b of BUDGETS) expect(b.maxGzip).toBeGreaterThan(0);
 	});

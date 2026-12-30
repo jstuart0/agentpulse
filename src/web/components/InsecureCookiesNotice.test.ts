@@ -28,14 +28,17 @@ describe("insecureCookiesNoticeText", () => {
 
 	test("the Settings page mounts it under the heading, outside the local-account branch", () => {
 		const source = readFileSync(join(import.meta.dir, "../pages/SettingsPage.tsx"), "utf8");
-		const heading = source.indexOf("<PageHeading");
-		const notice = source.indexOf("<InsecureCookiesNotice");
-		const sections = source.indexOf("settingsSectionOrder(ui.showTeamCopy)");
 		const branch = source.indexOf("isLocalAccount &&");
+		// The page builds the notice and the sections once, then draws them after the heading in its tree.
+		const notice = source.indexOf("<InsecureCookiesNotice");
+		const heading = source.indexOf("<PageHeading");
+		const drawnNotice = source.indexOf("{notices}", heading);
+		const drawnSections = source.indexOf("{sectionList}", drawnNotice);
 		expect(branch).toBeGreaterThan(-1);
 		// The branch lives in the sections table above the page's own return; the notice is in the return.
-		expect(branch).toBeLessThan(heading);
-		expect(heading).toBeLessThan(notice);
-		expect(notice).toBeLessThan(sections);
+		expect(branch).toBeLessThan(notice);
+		expect(heading).toBeGreaterThan(notice);
+		expect(drawnNotice).toBeGreaterThan(heading);
+		expect(drawnSections).toBeGreaterThan(drawnNotice);
 	});
 });

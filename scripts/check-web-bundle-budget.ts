@@ -184,6 +184,9 @@ export const BUDGETS: Budget[] = [
 	{ chunk: "SessionListModeToggle", maxGzip: 700, measured: 644 },
 	// AGEN-188 phase 4 (M9): the Settings section index, loaded only for the Current layout on the Settings page.
 	{ chunk: "SettingsIndex", maxGzip: 1_050, measured: 1_000 },
+	// AGEN-188 phase 5 (M5): the page container and header block every shell page draws, its own small chunk
+	// (the registry's widths and the heading). The entry grew about 50 bytes (the card chip rule and one table).
+	{ chunk: "PageShell", maxGzip: 600, measured: 551 },
 ];
 
 /** Text only the New session dialog may carry: finding it in the entry or dashboard chunk means it went eager. */

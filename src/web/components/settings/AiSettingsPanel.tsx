@@ -194,7 +194,8 @@ export function AiSettingsPanel() {
 					<div>
 						<div className="text-sm font-semibold">Pause all watchers</div>
 						<div className="text-xs text-muted-foreground">
-							Kill switch cancels every open HITL; new triggers are ignored until turned off.
+							The kill switch cancels every open approval request; new triggers are ignored until
+							turned off.
 						</div>
 					</div>
 					<label className="inline-flex items-center gap-2 cursor-pointer">

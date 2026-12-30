@@ -7,6 +7,7 @@ import { InsecureCookiesNotice } from "../components/InsecureCookiesNotice.js";
 import { LabsBadge } from "../components/LabsBadge.js";
 import { LayoutSwitchPanelSlot } from "../components/LayoutSwitchSlot.js";
 import { PageHeading } from "../components/PageHeading.js";
+import { PageShell } from "../components/PageShell.js";
 import { SettingsIndexSlot } from "../components/SettingsIndexSlot.js";
 import { AccountPanel } from "../components/settings/AccountPanel.js";
 import { AdminSettingsGroup } from "../components/settings/AdminSettingsGroup.js";
@@ -56,6 +57,8 @@ const launchModeLabels = {
 	interactive_terminal: "Interactive terminal",
 	managed_codex: "Managed Codex",
 } as const;
+
+const SETTINGS_SUBTITLE = "Manage API keys, appearance, and dashboard configuration.";
 
 export function SettingsPage() {
 	const aiSettingsEnabled = useLabsStore((s) => s.isEnabled("aiSettingsPanel"));
@@ -239,8 +242,8 @@ export function SettingsPage() {
 				<section className="border border-border bg-card rounded-lg p-5 mb-6">
 					<h2 className="text-sm font-semibold mb-1">Local Supervisor</h2>
 					<p className="text-xs text-muted-foreground mb-4">
-						Phase 2 orchestration uses a local supervisor for capability reporting and launch
-						validation. No sessions are launched yet.
+						A supervisor is a small program on a machine that runs sessions for AgentPulse. It tells
+						AgentPulse what the machine can run and starts sessions on it.
 					</p>
 
 					{supervisorsStatus === "failed" ? (
@@ -652,24 +655,39 @@ export function SettingsPage() {
 		),
 	};
 
-	return (
-		<div className="p-3 md:p-6 max-w-3xl">
-			<PageHeading page="settings" className="text-xl md:text-2xl font-bold text-foreground mb-2">
-				Settings
-			</PageHeading>
-			<p className="text-sm text-muted-foreground mb-6">
-				Manage API keys, appearance, and dashboard configuration.
-			</p>
-			{/* One child of the page, so the Classic markup's generated ids don't move (they follow tree position). */}
-			<>
-				<InsecureCookiesNotice />
-				<SettingsIndexSlot />
-			</>
+	// One child of the page, so the Classic markup's generated ids don't move (they follow tree position).
+	const notices = (
+		<>
+			<InsecureCookiesNotice />
+			<SettingsIndexSlot />
+		</>
+	);
+	const sectionList = settingsSectionOrder(ui.showTeamCopy).map((id) => (
+		<Fragment key={id}>{sections[id]}</Fragment>
+	));
 
-			{settingsSectionOrder(ui.showTeamCopy).map((id) => (
-				<Fragment key={id}>{sections[id]}</Fragment>
-			))}
-		</div>
+	return (
+		<PageShell
+			page="settings"
+			subtitle={SETTINGS_SUBTITLE}
+			classicTree={
+				<div className="p-3 md:p-6 max-w-3xl">
+					<PageHeading
+						page="settings"
+						className="text-xl md:text-2xl font-bold text-foreground mb-2"
+					>
+						Settings
+					</PageHeading>
+					<p className="text-sm text-muted-foreground mb-6">{SETTINGS_SUBTITLE}</p>
+					{notices}
+
+					{sectionList}
+				</div>
+			}
+		>
+			{notices}
+			{sectionList}
+		</PageShell>
 	);
 }
 

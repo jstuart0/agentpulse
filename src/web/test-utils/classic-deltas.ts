@@ -277,6 +277,25 @@ export const ALLOWED_CLASSIC_DELTAS: readonly ClassicDelta[] = [
 			),
 	},
 	{
+		id: "M3-no-observed-chip",
+		golden: "dashboard-grid",
+		reason:
+			"M3: the 'observed' chip was on every card (the normal case); a card now names only the exception, 'Launched here', so these sessions show no mode chip.",
+		apply: (text) =>
+			dropLines(text, /^<span title="Session mode: observed" class="[^"]*">observed<\/span>$/),
+	},
+	{
+		id: "M3-supervisor-blurb",
+		golden: "settings",
+		reason:
+			"M3: the Local Supervisor card's 'Phase 2 orchestration ...' sentence is replaced by one that says what a supervisor is.",
+		apply: (text) =>
+			text.replace(
+				"Phase 2 orchestration uses a local supervisor for capability reporting and launch validation. No sessions are launched yet.",
+				"A supervisor is a small program on a machine that runs sessions for AgentPulse. It tells AgentPulse what the machine can run and starts sessions on it.",
+			),
+	},
+	{
 		id: "H4-no-sessions-nav-item",
 		golden: "shell",
 		reason:

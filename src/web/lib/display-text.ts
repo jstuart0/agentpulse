@@ -12,6 +12,15 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 export const toolCountLabel = (n: number) => plural(n, "tool");
 
 /**
+ * The chip a session card shows for how the session runs (audit M3). A session AgentPulse only watches is the
+ * normal case and says nothing; only the exception, a session AgentPulse started, is named.
+ */
+export const LAUNCHED_HERE_LABEL = "Launched here";
+export function modeChipText(style: { mode: string }): string | null {
+	return style.mode === "observed" ? null : LAUNCHED_HERE_LABEL;
+}
+
+/**
  * "30 Dec 2026, 12:00" in the viewer's own zone and language, for a stored timestamp (ISO, or the bare SQLite form).
  * A value that doesn't parse is returned as it came, never hidden. `locale` and `timeZone` are for tests.
  */

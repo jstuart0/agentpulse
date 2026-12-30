@@ -21,6 +21,7 @@ const ALLOWED = new Set([
 	"components/LayoutIntroBanner.tsx",
 	"pages/DashboardPage.tsx",
 	"components/PageHeading.tsx",
+	"components/PageShell.tsx",
 	"components/Layout.tsx",
 	"components/SettingsIndexSlot.tsx",
 	"components/current/session-list/nav-prefs.ts",

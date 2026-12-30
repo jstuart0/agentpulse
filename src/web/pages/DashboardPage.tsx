@@ -22,6 +22,7 @@ import { LazyNewSessionDialog, PendingLaunchReminder } from "../components/LazyN
 import { LazyUsageOverview } from "../components/LazyUsage.js";
 import { OwnerSelect } from "../components/OwnerSelect.js";
 import { PageHeading } from "../components/PageHeading.js";
+import { PageShell } from "../components/PageShell.js";
 import { ScopeSwitch } from "../components/ScopeSwitch.js";
 import { SelectedSessionActions } from "../components/SelectedSessionActions.js";
 import { SessionGrid } from "../components/SessionGrid.js";
@@ -916,7 +917,7 @@ export function DashboardPage() {
 	);
 
 	return (
-		<div className="p-3 md:p-6">
+		<PageShell page="dashboard" classic={{ outer: "p-3 md:p-6" }} stack={false} noHeader>
 			{/* Header. Under Mine | Everyone the subtitle says what the switch does, and the
 			    Owner select sits beside it: they are one control (whose sessions). */}
 			<div
@@ -1505,7 +1506,7 @@ export function DashboardPage() {
 					)}
 				</>
 			)}
-		</div>
+		</PageShell>
 	);
 }
 

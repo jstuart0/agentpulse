@@ -9,6 +9,7 @@ import type {
 import { AGENT_METADATA } from "../../shared/constants.js";
 import { AiGatedPage } from "../components/AiGatedPage.js";
 import { LabsBadge } from "../components/LabsBadge.js";
+import { PageShell } from "../components/PageShell.js";
 import { ReportBody } from "../components/analysis/ReportBody.js";
 import { type AnalysisTabId, AnalysisTabs, TAB_IDS } from "../components/analysis/analysis-tabs.js";
 import { analysisApi } from "../lib/analysis-api.js";
@@ -216,14 +217,19 @@ function AnalysisView({ interactive }: { interactive: boolean }) {
 	}
 
 	return (
-		<div className="p-4 md:p-6 space-y-4 max-w-5xl mx-auto">
-			<header>
-				<div className="flex items-center gap-2">
-					<h1 className="text-xl font-semibold">{PAGE.title}</h1>
-					<LabsBadge />
-				</div>
-			</header>
-
+		<PageShell
+			page="analysis"
+			classic={{ outer: "p-4 md:p-6 space-y-4 max-w-5xl mx-auto" }}
+			badge={<LabsBadge />}
+			classicHeader={
+				<header>
+					<div className="flex items-center gap-2">
+						<h1 className="text-xl font-semibold">{PAGE.title}</h1>
+						<LabsBadge />
+					</div>
+				</header>
+			}
+		>
 			<output aria-live="polite" className="sr-only">
 				{announcement}
 			</output>
@@ -440,7 +446,7 @@ function AnalysisView({ interactive }: { interactive: boolean }) {
 					</>
 				)}
 			</div>
-		</div>
+		</PageShell>
 	);
 }
 

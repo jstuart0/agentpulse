@@ -5,6 +5,7 @@ import { buildCodexHooksFile, buildCopilotHooksFile } from "../../shared/hook-co
 import type { ApiKeyInfo } from "../../shared/types.js";
 import { ExcludeDirectoriesCard } from "../components/ExcludeDirectoriesCard.js";
 import { PageHeading } from "../components/PageHeading.js";
+import { PageShell } from "../components/PageShell.js";
 import { useCopyFeedback } from "../hooks/useCopyFeedback.js";
 import { useOwnershipUi } from "../hooks/useOwnershipUi.js";
 import { describeApiError, keyCreationErrorMessage } from "../lib/api-errors.js";
@@ -46,6 +47,8 @@ const CONFIG_FILE: Record<SetupAgentType, string> = {
 	copilot_cli: "~/.copilot/hooks/agentpulse.json",
 	opencode: "~/.config/opencode/plugins/",
 };
+
+const SETUP_SUBTITLE = "Configure your AI agents to report their activity to AgentPulse.";
 
 export function SetupPage() {
 	const { copy } = useCopyFeedback();
@@ -299,14 +302,19 @@ export function SetupPage() {
 	const stepStatusSnippet = showStatusSnippet ? stepCounter++ : null;
 
 	return (
-		<div className="p-3 md:p-6 max-w-3xl">
-			<PageHeading page="setup" className="text-xl md:text-2xl font-bold text-foreground mb-2">
-				Setup
-			</PageHeading>
-			<p className="text-sm text-muted-foreground mb-6">
-				Configure your AI agents to report their activity to AgentPulse.
-			</p>
-
+		<PageShell
+			page="setup"
+			classic={{ outer: "p-3 md:p-6 max-w-3xl" }}
+			subtitle={SETUP_SUBTITLE}
+			classicHeader={
+				<>
+					<PageHeading page="setup" className="text-xl md:text-2xl font-bold text-foreground mb-2">
+						Setup
+					</PageHeading>
+					<p className="text-sm text-muted-foreground mb-6">{SETUP_SUBTITLE}</p>
+				</>
+			}
+		>
 			{/* Step 1: API Key */}
 			<div className="border border-border bg-card rounded-lg p-5 mb-4">
 				<h2 className="text-sm font-semibold mb-2 flex items-center gap-2">
@@ -688,6 +696,6 @@ curl -s -X POST "${serverUrl}/api/v1/hooks/status" \\
 				onCopy={(text, label) => copy(text, label)}
 				showTeamCopy={ownership.showTeamCopy}
 			/>
-		</div>
+		</PageShell>
 	);
 }

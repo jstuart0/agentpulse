@@ -399,7 +399,7 @@ function AiWatcherPanel({ sessionId, agentType, fork = false }: AiPanelProps) {
 								<div className="mt-1 text-[10px] text-muted-foreground">
 									{channels.length === 0
 										? "No verified channels. Enroll one in Settings."
-										: "HITL requests will be delivered here in addition to the in-app inbox."}
+										: "Approval requests will be delivered here in addition to the in-app inbox."}
 								</div>
 							</Field>
 						)}

@@ -3,9 +3,15 @@ import { Link, useSearchParams } from "react-router-dom";
 import { AGENT_METADATA, AGENT_TYPES } from "../../shared/constants.js";
 import type { AgentType } from "../../shared/types.js";
 import { PageHeading } from "../components/PageHeading.js";
+import { PageShell } from "../components/PageShell.js";
 import { plainErrorMessage } from "../lib/api-errors.js";
 import { api } from "../lib/api.js";
 import { evidenceHref } from "../lib/event-deep-link.js";
+import {
+	IDLE_STATUS_FILTER_LABEL,
+	SEARCH_EVENT_TYPE_OPTIONS,
+	eventTypeLabel,
+} from "../lib/event-type-labels.js";
 import { hitOwnerText } from "../lib/owner-label.js";
 import { useUserStore } from "../stores/user-store.js";
 import { useUsersStore } from "../stores/users-store.js";
@@ -19,6 +25,9 @@ import { useUsersStore } from "../stores/users-store.js";
  */
 
 type Hit = Awaited<ReturnType<typeof api.search>>["hits"][number];
+
+const SEARCH_SUBTITLE =
+	"Full-text search across session metadata and every meaningful event (your prompts, assistant messages, AI reports, approval requests). Ranked by relevance.";
 
 export function SearchPage() {
 	const [params, setParams] = useSearchParams();
@@ -102,15 +111,19 @@ export function SearchPage() {
 	}
 
 	return (
-		<div className="p-4 md:p-6 max-w-5xl mx-auto">
-			<PageHeading page="search" className="text-xl md:text-2xl font-bold text-foreground">
-				Search
-			</PageHeading>
-			<p className="text-xs text-muted-foreground mt-1 mb-4">
-				Full-text search across session metadata and every meaningful event (user prompts, assistant
-				messages, AI reports, HITL proposals). Ranked by relevance.
-			</p>
-
+		<PageShell
+			page="search"
+			classic={{ outer: "p-4 md:p-6 max-w-5xl mx-auto" }}
+			subtitle={SEARCH_SUBTITLE}
+			classicHeader={
+				<>
+					<PageHeading page="search" className="text-xl md:text-2xl font-bold text-foreground">
+						Search
+					</PageHeading>
+					<p className="text-xs text-muted-foreground mt-1 mb-4">{SEARCH_SUBTITLE}</p>
+				</>
+			}
+		>
 			<form onSubmit={submit} className="flex gap-2 mb-3">
 				<div className="relative flex-1 min-w-0">
 					<input
@@ -152,10 +165,9 @@ export function SearchPage() {
 					options={[
 						{ value: "", label: "Any" },
 						{ value: "active", label: "Active" },
-						// "Lifecycle:" distinguishes this from the dashboard's
-						// operational IDLE state (AGEN) — a session can be
-						// lifecycle-idle while operationally WAITING or ERROR.
-						{ value: "idle", label: "Lifecycle: idle" },
+						// Not the dashboard's operational Idle: a session can be idle here (no recent
+						// activity) while operationally waiting or failed, so the label says what it filters.
+						{ value: "idle", label: IDLE_STATUS_FILTER_LABEL },
 						{ value: "completed", label: "Completed" },
 						{ value: "archived", label: "Archived" },
 					]}
@@ -164,17 +176,7 @@ export function SearchPage() {
 					label="Event type"
 					value={eventType}
 					onChange={(v) => updateFilter("eventType", v)}
-					options={[
-						{ value: "", label: "Any" },
-						{ value: "UserPromptSubmit", label: "User prompt" },
-						{ value: "AssistantMessage", label: "Assistant message" },
-						{ value: "Stop", label: "Session stop" },
-						{ value: "TaskCreated", label: "Task created" },
-						{ value: "TaskCompleted", label: "Task completed" },
-						{ value: "AiProposal", label: "AI proposal" },
-						{ value: "AiReport", label: "AI report" },
-						{ value: "AiHitlRequest", label: "HITL request" },
-					]}
+					options={[{ value: "", label: "Any" }, ...SEARCH_EVENT_TYPE_OPTIONS]}
 				/>
 				<FilterSelect
 					label="Kind"
@@ -216,7 +218,7 @@ export function SearchPage() {
 					No matches. Try broader terms, or remove filters.
 				</div>
 			)}
-		</div>
+		</PageShell>
 	);
 }
 
@@ -268,7 +270,7 @@ function ResultRow({ hit }: { hit: Hit }) {
 			>
 				<div className="flex items-center gap-2 text-[11px] text-muted-foreground">
 					<span className="rounded border border-border px-1.5 py-0.5 font-mono">
-						{hit.kind === "event" ? (hit.eventType ?? "event") : "session"}
+						{hit.kind === "event" ? eventTypeLabel(hit.eventType ?? "event") : "session"}
 					</span>
 					<span className="truncate">{title}</span>
 					{owner !== null && (
