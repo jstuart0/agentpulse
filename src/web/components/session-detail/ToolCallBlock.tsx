@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { ONLY_FINAL_BREAK, lineDiff, onlyFinalBreakDiffers } from "../../../shared/line-diff.js";
 import type { SessionEvent } from "../../../shared/types.js";
+import { TOOL_FAILED_EVENT } from "../../lib/failure-signal.js";
 import { DiffLines, TOO_DIFFERENT } from "./DiffLines.js";
 
 const MAX_INLINE_LINES = 20;
@@ -202,14 +203,27 @@ export function ToolCallBlock({ event }: { event: SessionEvent }) {
 	const writeContent = input ? asString(input.content) : null;
 	const bashCommand = toolName === "Bash" ? (input ? asString(input.command) : null) : null;
 	const responseText = flattenResponse(event.toolResponse);
+	const failed = event.eventType === TOOL_FAILED_EVENT;
 
 	return (
 		<div className="text-sm">
 			<div className="flex items-baseline gap-2 font-mono text-[13px]">
-				<span className="text-primary select-none">⏺</span>
+				<span
+					aria-hidden="true"
+					className={
+						failed ? "text-red-600 select-none dark:text-red-400" : "text-primary select-none"
+					}
+				>
+					{failed ? "✕" : "⏺"}
+				</span>
 				<span>
 					<span className="text-foreground">{label}</span>
 					{summary ? <span className="text-muted-foreground">({summary})</span> : null}
+					{failed ? (
+						<span className="ml-2 text-[11px] font-medium text-red-700 dark:text-red-300">
+							failed
+						</span>
+					) : null}
 				</span>
 			</div>
 			<div className="mt-1 ml-4">

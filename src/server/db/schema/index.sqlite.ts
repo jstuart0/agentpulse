@@ -23,6 +23,10 @@ export { sessionsSqlite as sessions } from "./core/sessions.js";
 export { eventsSqlite as events } from "./core/events.js";
 export { managedDeliveryReceiptsSqlite as managedDeliveryReceipts } from "./core/managed-delivery-receipts.js";
 export {
+	uiLayoutCountersSqlite as uiLayoutCounters,
+	uiLayoutReportsSqlite as uiLayoutReports,
+} from "./core/ui-layout-reports.js";
+export {
 	codexApprovalsSqlite as codexApprovals,
 	codexApprovalAuditSqlite as codexApprovalAudit,
 } from "./core/codex-approvals.js";

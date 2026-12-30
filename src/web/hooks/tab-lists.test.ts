@@ -284,3 +284,20 @@ describe("the All tab pages like the others", () => {
 		await h.unmount();
 	});
 });
+
+describe("a project filter", () => {
+	test("the tab list asks for the project, and a different project is a different list", async () => {
+		const { seen } = serve(["active", "active"]);
+		const h = renderHook(
+			(s: DashboardScope) => useTabSessionList("active", undefined, "", s),
+			scope,
+		);
+		await h.render({ ...scope, projectId: "p1" });
+		await flush();
+		expect(seen.at(-1)).toMatchObject({ tab: "active", projectId: "p1" });
+		await h.render({ ...scope, projectId: undefined });
+		await flush();
+		expect(seen.at(-1)?.projectId).toBeUndefined();
+		await h.unmount();
+	});
+});

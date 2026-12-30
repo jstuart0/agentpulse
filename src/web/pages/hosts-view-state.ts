@@ -35,6 +35,17 @@ export function deriveHostsViewState(params: {
 	return { kind: "populated", supervisors: params.supervisors };
 }
 
+/**
+ * The Connected / Interactive Ready / Revoked tiles count hosts, so with none registered they are three zeros
+ * above the empty state that says why (audit M6), and zeros while loading or after a failed load are not counts
+ * either. They are drawn only once there are hosts to count.
+ */
+export function showHostTiles(state: HostsViewState): boolean {
+	return state.kind === "populated";
+}
+
+export const HOSTS_SUBTITLE = "Connected supervisors, their capabilities, and their trusted roots.";
+
 // ── Owner, and who may rotate or revoke ─────────────────────────────────────
 
 export interface HostAccess {

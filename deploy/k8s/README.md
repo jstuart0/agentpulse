@@ -1417,6 +1417,19 @@ later upgrade. Generated logs are not affected. If the first statement is skippe
 of removed logs on the first retention pass, but they sit in the database until then. The empty tables and the column
 can stay.
 
+## Upgrading to migration 0029 (SQLite and Postgres): layout reports
+
+Migration `0029_ui_layout_reports` (AGEN-188) adds two small tables, `ui_layout_reports` (one row per signed-in
+person, API key, or the whole instance with auth off: which layout they last used, and for the Current layout which
+session list) and `ui_layout_counters` (two counts, no ids), plus one index on `reported_at`. The tables are new and
+empty and capped at 10,000 rows, so there is nothing heavy to plan around. Legacy SQLite installs get the same
+objects from the legacy init. Nothing is backfilled, and only the server needs upgrading.
+
+Rows older than 30 days are pruned by the retention pass even when event retention is off. With `DO_NOT_TRACK=1`,
+`AGENTPULSE_TELEMETRY=off` or `AGENTPULSE_TELEMETRY_UI_LAYOUTS=off` set, nothing is collected and both tables are
+emptied at boot and on each retention pass. A rollback below this migration leaves the tables in place; they hold no
+sessions or text, and can be dropped by hand.
+
 ## Moving an existing SQLite install to Drizzle migrate (AGEN-67)
 
 An existing SQLite install boots on the legacy init path by default. `AGENTPULSE_LEGACY_INIT=false` makes it boot

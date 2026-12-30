@@ -1,18 +1,31 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { AiGatedPage } from "../components/AiGatedPage.js";
 import { DigestSessionRow } from "../components/DigestSessionRow.js";
 import { LabsBadge } from "../components/LabsBadge.js";
+import { PageShell } from "../components/PageShell.js";
 import { SkeletonCard, SkeletonCardList } from "../components/SkeletonCard.js";
 import { StatCard } from "../components/StatCard.js";
 import { plainErrorMessage } from "../lib/api-errors.js";
 import { type Digest, type RepoDigest, api } from "../lib/api.js";
 import { formatTimeAgo } from "../lib/utils.js";
 
+const DIGEST_SUBTITLE = "Last 24 hours, grouped by repository. Auto-refreshed daily.";
+
 /**
  * Daily project digest. Deterministic aggregation of recent sessions
  * grouped by working directory with health/activity rollups.
  */
 export function DigestPage() {
+	const [reads, setReads] = useState(0);
+	return (
+		<AiGatedPage page="digest" title="Project digest" onRetry={() => setReads((n) => n + 1)}>
+			{() => <DigestView key={reads} />}
+		</AiGatedPage>
+	);
+}
+
+function DigestView() {
 	const [digest, setDigest] = useState<Digest | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
@@ -34,35 +47,44 @@ export function DigestPage() {
 		void load();
 	}, [load]);
 
-	return (
-		<div className="p-4 md:p-6 space-y-4 max-w-5xl mx-auto">
-			<header className="flex items-center justify-between gap-2">
-				<div>
-					<div className="flex items-center gap-2">
-						<h1 className="text-xl font-semibold">Project digest</h1>
-						<LabsBadge />
-					</div>
-					<p className="text-xs text-muted-foreground">
-						Last 24 hours, grouped by repository. Auto-refreshed daily.
-					</p>
-				</div>
-				<button
-					type="button"
-					onClick={() => void load(true)}
-					disabled={loading}
-					aria-busy={loading}
-					className="flex items-center gap-1.5 text-xs px-3 py-1 rounded border border-border bg-background hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-				>
-					{loading && (
-						<span
-							className="w-3 h-3 rounded-full border-2 border-current border-t-transparent animate-spin"
-							aria-hidden="true"
-						/>
-					)}
-					Refresh now
-				</button>
-			</header>
+	const refreshButton = (
+		<button
+			type="button"
+			onClick={() => void load(true)}
+			disabled={loading}
+			aria-busy={loading}
+			className="flex items-center gap-1.5 text-xs px-3 py-1 rounded border border-border bg-background hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+		>
+			{loading && (
+				<span
+					className="w-3 h-3 rounded-full border-2 border-current border-t-transparent animate-spin"
+					aria-hidden="true"
+				/>
+			)}
+			Refresh now
+		</button>
+	);
 
+	return (
+		<PageShell
+			page="digest"
+			classic={{ outer: "p-4 md:p-6 space-y-4 max-w-5xl mx-auto" }}
+			subtitle={DIGEST_SUBTITLE}
+			action={refreshButton}
+			badge={<LabsBadge />}
+			classicHeader={
+				<header className="flex items-center justify-between gap-2">
+					<div>
+						<div className="flex items-center gap-2">
+							<h1 className="text-xl font-semibold">Project digest</h1>
+							<LabsBadge />
+						</div>
+						<p className="text-xs text-muted-foreground">{DIGEST_SUBTITLE}</p>
+					</div>
+					{refreshButton}
+				</header>
+			}
+		>
 			{error && (
 				<div className="rounded border border-red-500/30 bg-red-500/10 text-red-300 p-3 text-xs">
 					{error}
@@ -116,7 +138,7 @@ export function DigestPage() {
 					</footer>
 				</>
 			) : null}
-		</div>
+		</PageShell>
 	);
 }
 

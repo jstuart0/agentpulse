@@ -315,9 +315,12 @@ function cardSpecFor(item: ActionInboxItem): CardSpec {
 export function ActionRequestCard({
 	item,
 	onDecide,
+	disabledReason = null,
 }: {
 	item: ActionInboxItem;
 	onDecide: (id: string, decision: ActionRequestDecision) => Promise<void>;
+	/** Set while answering can't work (AI paused or off): both buttons are disabled and this says why. */
+	disabledReason?: string | null;
 }) {
 	const [busy, setBusy] = useState(false);
 	const [err, setErr] = useState<string | null>(null);
@@ -352,7 +355,8 @@ export function ActionRequestCard({
 			<div className="flex items-center gap-2 mt-3">
 				<button
 					type="button"
-					disabled={busy}
+					disabled={busy || disabledReason !== null}
+					aria-describedby={disabledReason ? `action-off-${item.id}` : undefined}
 					onClick={() => handleDecide("applied")}
 					className={`text-xs px-3 py-1 rounded disabled:opacity-50 ${APPROVE_TONE_CLASS[spec.approveTone]}`}
 				>
@@ -360,7 +364,8 @@ export function ActionRequestCard({
 				</button>
 				<button
 					type="button"
-					disabled={busy}
+					disabled={busy || disabledReason !== null}
+					aria-describedby={disabledReason ? `action-off-${item.id}` : undefined}
 					onClick={() => handleDecide("declined")}
 					className="text-xs px-3 py-1 rounded border border-border hover:bg-muted disabled:opacity-50"
 				>
@@ -370,6 +375,11 @@ export function ActionRequestCard({
 					{formatTimeAgo(item.createdAt)}
 				</span>
 			</div>
+			{disabledReason && (
+				<p id={`action-off-${item.id}`} className="mt-2 text-[11px] text-muted-foreground">
+					{disabledReason}
+				</p>
+			)}
 			{err && <div className="mt-2 text-[11px] text-red-300">{err}</div>}
 		</div>
 	);

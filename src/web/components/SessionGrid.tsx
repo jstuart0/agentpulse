@@ -19,8 +19,12 @@ import type { EmptyState } from "../pages/dashboard-empty.js";
 import {
 	type GroupBy,
 	type GroupHeader,
+	cardDropFor,
 	groupDashboardSessions,
 	groupHeader,
+	isRowGroup,
+	rowRunLabel,
+	segmentGroups,
 	unlistedMachineCount,
 } from "../pages/dashboard-groups.js";
 import {
@@ -169,6 +173,8 @@ interface SessionGridProps {
 	team?: TeamGridProps;
 	/** The machine filter and grouping, in solo and in a team alike. Absent: the grid groups by project (or the team's choice) and an empty view uses its own copy. */
 	machineView?: MachineGridProps;
+	/** The Current layout: grouped cards leave out what their header says, a group of one is a compact row, and a waiting card has no "Mark as seen" button. */
+	current?: boolean;
 }
 
 export interface MachineGridProps {
@@ -250,6 +256,7 @@ export function SessionGrid({
 	quietWhenEmpty,
 	team,
 	machineView,
+	current = false,
 }: SessionGridProps) {
 	const intelligence = useSessionIntelligence(sessions);
 	const viewerUserId = useUserStore((s) => s.userId);
@@ -374,6 +381,7 @@ export function SessionGrid({
 						session={session}
 						intelligence={intelligence[session.sessionId]}
 						ownerChip={chipFor(session)}
+						hideMarkSeen={current}
 					/>
 				))}
 			</div>
@@ -386,19 +394,46 @@ export function SessionGrid({
 	// Several groups, in stable order (see groupDashboardSessions).
 	return (
 		<div className="space-y-5 md:space-y-6" {...interactionHandlers}>
-			{groups.map((group) => {
-				const header = groupHeader(group, groupBy, {
-					viewerUserId,
-					nameOf,
-					teamHeaders: team !== undefined,
-					ownerStats: team?.ownerStats ?? null,
-					tab: team?.tab ?? machineView?.tab ?? "active",
-					statusFilter: team?.statusFilter ?? machineView?.statusFilter ?? null,
-					currentOwner: team?.owner ?? "all",
-					machineStats: machineView?.stats ?? null,
-					currentHost: machineView?.currentHost ?? "",
-					searchActive: team?.searchActive ?? machineView?.searchActive ?? false,
-				});
+			{segmentGroups(
+				groups.map((group) => {
+					const header = groupHeader(group, groupBy, {
+						viewerUserId,
+						nameOf,
+						teamHeaders: team !== undefined,
+						ownerStats: team?.ownerStats ?? null,
+						tab: team?.tab ?? machineView?.tab ?? "active",
+						statusFilter: team?.statusFilter ?? machineView?.statusFilter ?? null,
+						currentOwner: team?.owner ?? "all",
+						machineStats: machineView?.stats ?? null,
+						currentHost: machineView?.currentHost ?? "",
+						searchActive: team?.searchActive ?? machineView?.searchActive ?? false,
+					});
+					return {
+						group: { group, header },
+						row: current && isRowGroup(group.sessions.length, header),
+					};
+				}),
+			).map((segment) => {
+				if (segment.kind === "rows") {
+					return (
+						<div key={segment.groups[0].group.key} className="space-y-2">
+							<h3 className="text-sm font-semibold text-muted-foreground">
+								{rowRunLabel(groupBy)}
+							</h3>
+							{segment.groups.map(({ group }) => (
+								<SessionCard
+									key={group.sessions[0].sessionId}
+									session={group.sessions[0]}
+									intelligence={intelligence[group.sessions[0].sessionId]}
+									ownerChip={chipFor(group.sessions[0])}
+									dense
+									hideMarkSeen
+								/>
+							))}
+						</div>
+					);
+				}
+				const { group, header } = segment.group;
 				return (
 					<div key={group.key} className={cn(group.sessions.length === 0 && "!mt-2 md:!mt-3")}>
 						<GroupHeaderRow
@@ -415,6 +450,8 @@ export function SessionGrid({
 										session={session}
 										intelligence={intelligence[session.sessionId]}
 										ownerChip={chipFor(session)}
+										drop={current ? cardDropFor(groupBy) : null}
+										hideMarkSeen={current}
 									/>
 								))}
 							</div>

@@ -1,0 +1,129 @@
+<div class="p-3 md:p-6">
+<div class="flex flex-col gap-2 md:flex-row md:items-center md:justify-between mb-4 md:mb-6">
+<div>
+<div class="flex items-start justify-between gap-3">
+<h1 id="dashboard-heading" tabindex="-1" class="text-xl md:text-2xl font-bold text-foreground focus:outline-none">Dashboard</h1>
+<button type="button" class="min-h-[44px] rounded-md bg-primary text-primary-foreground hover:bg-primary/90 px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:ring-1 disabled:ring-inset disabled:ring-border dark:disabled:bg-muted dark:disabled:text-muted-foreground disabled:hover:bg-muted dark:disabled:hover:bg-muted md:min-h-0">New session</button>
+</div>
+<p class="text-sm mt-0.5 max-w-xl text-muted-foreground">Your AI coding agents, all in one place</p>
+</div>
+</div>
+<div aria-live="polite" class="sr-only">
+</div>
+<div class="flex items-center justify-between gap-2 mb-2">
+<div class="relative">
+<button type="button" aria-expanded="false" aria-haspopup="dialog" class="min-h-[44px] md:min-h-0 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-circle-help w-3.5 h-3.5" aria-hidden="true">
+<circle cx="12" cy="12" r="10">
+</circle>
+<path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3">
+</path>
+<path d="M12 17h.01">
+</path>
+</svg>What do these states mean?</button>
+</div>
+</div>
+<div class="grid grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4 mb-2">
+<button type="button" aria-pressed="false" title="The agent finished a turn, or has an outstanding permission prompt, and is waiting on a person. &quot;Mark as seen&quot; clears it." class="rounded-lg border bg-card p-4 w-full text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background border-border hover:bg-accent">
+<p class="text-xs text-muted-foreground mb-1">Waiting</p>
+<p class="text-2xl font-bold text-amber-700 dark:text-amber-300">–</p>
+<p class="text-xs text-muted-foreground mt-0.5 min-h-[1em]"> </p>
+</button>
+<button type="button" aria-pressed="false" title="The session ended in failure and hasn&#x27;t been dismissed. &quot;Dismiss error&quot; clears it." class="rounded-lg border bg-card p-4 w-full text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background border-border hover:bg-accent">
+<p class="text-xs text-muted-foreground mb-1">Error</p>
+<p class="text-2xl font-bold text-red-600 dark:text-red-300">–</p>
+<p class="text-xs text-muted-foreground mt-0.5 min-h-[1em]"> </p>
+</button>
+<button type="button" aria-pressed="false" title="The agent is actively working on a turn right now." class="rounded-lg border bg-card p-4 w-full text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background border-border hover:bg-accent">
+<p class="text-xs text-muted-foreground mb-1">Working</p>
+<p class="text-2xl font-bold text-emerald-700 dark:text-emerald-400">–</p>
+<p class="text-xs text-muted-foreground mt-0.5 min-h-[1em]"> </p>
+</button>
+<button type="button" aria-pressed="false" title="Nothing is waiting and the agent isn&#x27;t working." class="rounded-lg border bg-card p-4 w-full text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background border-border hover:bg-accent">
+<p class="text-xs text-muted-foreground mb-1">Idle</p>
+<p class="text-2xl font-bold text-slate-600 dark:text-slate-400">–</p>
+<p class="text-xs text-muted-foreground mt-0.5 min-h-[1em]"> </p>
+</button>
+</div>
+<button type="button" aria-expanded="false" class="md:hidden mb-2 min-h-[44px] flex items-center text-xs font-medium text-muted-foreground hover:text-foreground">More stats</button>
+<div class="grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4 mb-4 md:mb-6 hidden md:grid">
+<div class="rounded-lg border bg-card p-4 border-border" title="Sessions currently WAITING, WORKING, IDLE, or ERROR — the sum of the four status cards above. One definition of &#x27;active&#x27; everywhere on this page.">
+<p class="text-xs text-muted-foreground mb-1">Active Sessions</p>
+<p class="text-2xl font-bold text-foreground">–</p>
+<p class="text-xs text-muted-foreground mt-0.5 min-h-[1em]"> </p>
+</div>
+<div class="rounded-lg border bg-card p-4 border-border" title="Sessions started since local midnight.">
+<p class="text-xs text-muted-foreground mb-1">Sessions Today</p>
+<p class="text-2xl font-bold text-foreground">–</p>
+<p class="text-xs text-muted-foreground mt-0.5 min-h-[1em]"> </p>
+</div>
+<div class="rounded-lg border bg-card p-4 border-border" title="Total tool invocations across sessions started today.">
+<p class="text-xs text-muted-foreground mb-1">Tool Uses Today</p>
+<p class="text-2xl font-bold text-foreground">–</p>
+<p class="text-xs text-muted-foreground mt-0.5 min-h-[1em]"> </p>
+</div>
+<div class="rounded-lg border bg-card p-4 border-border" title="Every session ever recorded, including completed and archived.">
+<p class="text-xs text-muted-foreground mb-1">Total Sessions</p>
+<p class="text-2xl font-bold text-foreground">–</p>
+<p class="text-xs text-muted-foreground mt-0.5 min-h-[1em]"> </p>
+</div>
+</div>
+<div class="flex flex-col gap-3 mb-4">
+<div class="flex gap-1 bg-muted rounded-lg p-1 overflow-x-auto scrollbar-none">
+<button type="button" class="shrink-0 px-3 py-1.5 text-xs font-medium rounded-md transition-colors bg-background text-foreground shadow-sm">Active</button>
+<button type="button" class="shrink-0 px-3 py-1.5 text-xs font-medium rounded-md transition-colors text-muted-foreground hover:text-foreground">Completed</button>
+<button type="button" class="shrink-0 px-3 py-1.5 text-xs font-medium rounded-md transition-colors text-muted-foreground hover:text-foreground">Archived</button>
+<button type="button" title="Everything except archived sessions." class="shrink-0 px-3 py-1.5 text-xs font-medium rounded-md transition-colors text-muted-foreground hover:text-foreground">All</button>
+</div>
+<div class="flex flex-wrap items-center gap-3">
+<div class="relative w-full min-w-0 md:w-auto md:min-w-[9rem] md:max-w-xs md:flex-1 md:basis-44">
+<svg aria-hidden="true" class="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z">
+</path>
+</svg>
+<input type="text" placeholder="Search sessions..." class="w-full rounded-md border border-input bg-background pl-8 pr-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring" value=""/>
+</div>
+<label class="inline-flex min-h-[44px] cursor-pointer select-none items-center gap-2 text-xs text-hint md:min-h-0" title="When on, sessions whose project is tagged scratch (AI-initiated workspaces) are counted and listed, with a dashed border and amber chip. Hidden by default.">
+<input type="checkbox" class="h-3.5 w-3.5 rounded border-input bg-background text-primary focus:ring-1 focus:ring-ring"/>Show scratch workspaces</label>
+</div>
+</div>
+<div>
+</div>
+<h2 tabindex="-1" class="sr-only focus:outline-none">Active sessions</h2>
+<div>
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-4">
+<div class="rounded-lg border border-border bg-card p-4 animate-pulse">
+<div class="h-4 bg-muted rounded w-3/4 mb-3">
+</div>
+<div class="h-3 bg-muted rounded w-1/2 mb-2">
+</div>
+<div class="h-3 bg-muted rounded w-2/3">
+</div>
+</div>
+<div class="rounded-lg border border-border bg-card p-4 animate-pulse">
+<div class="h-4 bg-muted rounded w-3/4 mb-3">
+</div>
+<div class="h-3 bg-muted rounded w-1/2 mb-2">
+</div>
+<div class="h-3 bg-muted rounded w-2/3">
+</div>
+</div>
+<div class="rounded-lg border border-border bg-card p-4 animate-pulse">
+<div class="h-4 bg-muted rounded w-3/4 mb-3">
+</div>
+<div class="h-3 bg-muted rounded w-1/2 mb-2">
+</div>
+<div class="h-3 bg-muted rounded w-2/3">
+</div>
+</div>
+<div class="rounded-lg border border-border bg-card p-4 animate-pulse">
+<div class="h-4 bg-muted rounded w-3/4 mb-3">
+</div>
+<div class="h-3 bg-muted rounded w-1/2 mb-2">
+</div>
+<div class="h-3 bg-muted rounded w-2/3">
+</div>
+</div>
+</div>
+</div>
+</div>

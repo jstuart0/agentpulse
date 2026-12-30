@@ -14,8 +14,15 @@ const POLL_JITTER_MS = 15_000;
 export default function UsageOverview({
 	scope,
 	viewerUserId,
-}: { scope: DashboardScope; viewerUserId: string | null }) {
-	const [open, setOpen] = useState(false);
+	embedded = false,
+}: {
+	scope: DashboardScope;
+	viewerUserId: string | null;
+	/** Inside a panel that is already the "show usage" control: open, with a heading and no toggle of its own. */
+	embedded?: boolean;
+}) {
+	const [toggled, setOpen] = useState(false);
+	const open = embedded || toggled;
 	const [data, setData] = useState<UsageAggregate | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const generation = useRef(0);
@@ -63,14 +70,18 @@ export default function UsageOverview({
 
 	return (
 		<section aria-label="Usage" className="mb-3 text-xs">
-			<button
-				type="button"
-				aria-expanded={open}
-				onClick={() => setOpen((v) => !v)}
-				className="min-h-[44px] rounded font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-0"
-			>
-				{open ? "Hide usage" : "Show usage"}
-			</button>
+			{embedded ? (
+				<h3 className="font-medium text-muted-foreground">Token usage</h3>
+			) : (
+				<button
+					type="button"
+					aria-expanded={open}
+					onClick={() => setOpen((v) => !v)}
+					className="min-h-[44px] rounded font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-0"
+				>
+					{open ? "Hide usage" : "Show usage"}
+				</button>
+			)}
 			{open && (
 				<div className="mt-1">
 					{error && <p className="text-hint">{error}</p>}

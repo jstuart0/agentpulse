@@ -11,6 +11,7 @@ export type HitlItem = Extract<InboxWorkItem, { kind: "hitl" }>;
 export function HitlCard({
 	item,
 	onDecide,
+	disabledReason = null,
 }: {
 	item: HitlItem;
 	onDecide: (
@@ -18,6 +19,8 @@ export function HitlCard({
 		action: "approve" | "decline",
 		promptSha256: string | null,
 	) => Promise<void>;
+	/** Set while answering can't work (AI paused or off): both buttons are disabled and this says why. */
+	disabledReason?: string | null;
 }) {
 	const [busy, setBusy] = useState(false);
 	const [err, setErr] = useState<string | null>(null);
@@ -65,7 +68,8 @@ export function HitlCard({
 			<div className="flex items-center gap-2 mt-3">
 				<button
 					type="button"
-					disabled={busy || item.approvable === false}
+					disabled={busy || item.approvable === false || disabledReason !== null}
+					aria-describedby={disabledReason ? `hitl-off-${item.id}` : undefined}
 					onClick={() => handleDecide("approve")}
 					className="text-xs px-3 py-1 rounded bg-primary/20 text-primary border border-primary/30 hover:bg-primary/30 disabled:opacity-50"
 				>
@@ -73,7 +77,8 @@ export function HitlCard({
 				</button>
 				<button
 					type="button"
-					disabled={busy}
+					disabled={busy || disabledReason !== null}
+					aria-describedby={disabledReason ? `hitl-off-${item.id}` : undefined}
 					onClick={() => handleDecide("decline")}
 					className="text-xs px-3 py-1 rounded border border-border hover:bg-muted disabled:opacity-50"
 				>
@@ -84,6 +89,11 @@ export function HitlCard({
 				</span>
 			</div>
 
+			{disabledReason && (
+				<p id={`hitl-off-${item.id}`} className="mt-2 text-[11px] text-muted-foreground">
+					{disabledReason}
+				</p>
+			)}
 			{err && <div className="mt-2 text-[11px] text-red-300">{err}</div>}
 		</div>
 	);

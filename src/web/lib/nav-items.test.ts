@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { drawerItems, machinesMenuItems, userMenuItems } from "./nav-items.js";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+	drawerItems,
+	machinesMenuItems,
+	navItemCurrent,
+	sessionsRedirectTarget,
+	userMenuItems,
+} from "./nav-items.js";
 import { ownershipUi } from "./ownership-ui.js";
 
 const solo = ownershipUi("solo", { effectiveRole: "admin" });
@@ -93,5 +101,57 @@ describe("drawerItems", () => {
 			"Hosts",
 			"Settings",
 		]);
+	});
+});
+
+describe("navItemCurrent (H4)", () => {
+	const cases: Array<[string, string, boolean]> = [
+		["/", "/", true],
+		["/", "/sessions/s-1", true],
+		["/", "/sessions", false],
+		["/", "/inbox", false],
+		["/", "/settings", false],
+		["/inbox", "/inbox", true],
+		["/inbox", "/inbox/x", true],
+		["/inbox", "/inboxes", false],
+		["/templates", "/sessions/s-1", false],
+		["/search", "/search", true],
+	];
+	for (const [to, pathname, expected] of cases) {
+		test(`${to} on ${pathname} is ${expected ? "current" : "not current"}`, () =>
+			expect(navItemCurrent(to, pathname)).toBe(expected));
+	}
+});
+
+describe("the old /sessions address", () => {
+	test("goes to the dashboard and keeps the query and fragment", () => {
+		expect(sessionsRedirectTarget({ search: "", hash: "" })).toEqual({
+			pathname: "/",
+			search: "",
+			hash: "",
+		});
+		expect(sessionsRedirectTarget({ search: "?tab=completed", hash: "#x" })).toEqual({
+			pathname: "/",
+			search: "?tab=completed",
+			hash: "#x",
+		});
+	});
+
+	test("App routes /sessions to the redirect, not to the dashboard, and keeps /sessions/:sessionId", () => {
+		const app = readFileSync(join(import.meta.dir, "..", "App.tsx"), "utf8");
+		expect(app).toMatch(/path="\/sessions" element=\{<SessionsRedirect \/>\}/);
+		expect(app).not.toMatch(/path="\/sessions" element=\{<DashboardPage/);
+		expect(app).toMatch(/path="\/sessions\/:sessionId"/);
+	});
+
+	test("no primary nav item links to /sessions, and every link goes somewhere that is routed", async () => {
+		const { navItems } = await import("../components/Layout.js");
+		const app = readFileSync(join(import.meta.dir, "..", "App.tsx"), "utf8");
+		expect(navItems.length).toBeGreaterThan(4);
+		for (const item of navItems) {
+			expect(item.to).not.toBe("/sessions");
+			expect(item.label).not.toBe("Sessions");
+			expect(app).toContain(`path="${item.to}"`);
+		}
 	});
 });

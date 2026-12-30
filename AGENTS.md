@@ -7,7 +7,7 @@ AgentPulse is the command center for AI coding agents across all your machines. 
 - **Runtime:** Bun
 - **Backend:** Hono (HTTP framework)
 - **Frontend:** React 19 + Vite + TailwindCSS
-- **State:** 16 Zustand stores
+- **State:** 18 Zustand stores
 - **Database:** SQLite (default) and PostgreSQL (production / multi-replica, v0.4.0+) via Drizzle ORM — set `DATABASE_URL=postgres://...` to opt into Postgres
 - **Real-time:** WebSocket (native Bun) + 3s polling fallback
 - **MCP:** Model Context Protocol server in `packages/agentpulse-mcp/` (`agentpulse mcp serve|install`); see `docs/MCP.md`
@@ -58,12 +58,12 @@ src/
     components/   SessionCard, SessionGrid, StatusBadge, Layout, PlanTracker,
                   IntelligenceBadge, MarkdownContent, TopBar, WsStatusChip,
                   + subdirs: inbox/, session-detail/, settings/, templates/
-    stores/       16 stores: ai-status-store, connection-store,
+    stores/       18 stores: ai-status-store, connection-store,
                   dashboard-scope-store, db-fingerprint-store, event-store,
                   inbox-signal-store, labs-store, projects-store,
                   prompt-draft-store, reachability-store, session-store,
-                  summary-view-store, tabs-store, ui-prefs-store, user-store,
-                  users-store
+                  session-list-store, summary-view-store, tabs-store,
+                  ui-prefs-store, ui-variant-store, user-store, users-store
     hooks/        useWebSocket, useSessions
     lib/          api.ts (single API client), utils.ts (parseDate(), etc.)
   shared/         Shared types (session-state.ts, etc.)
@@ -79,7 +79,8 @@ scripts/          setup-relay.sh, setup-hooks.sh, relay.ts, install-local.sh,
                   install-local.ps1, build-and-push.sh, statusline.sh,
                   check-installers.ts, smoke-parsers.ts, ai-live-test.ts
 snippets/         CLAUDE.md/AGENTS.md snippets for semantic status reporting
-telemetry-worker/ Cloudflare Worker for anonymous telemetry collection
+(the anonymous telemetry collection worker is not in this repo: it lives in the
+homelab repo's services/agentpulse-telemetry)
 ```
 
 ## Architecture
@@ -123,6 +124,8 @@ Do NOT use `503 / ai_kill_switch_active` — that code was never shipped.
 - Agent text is masked before it is stored (`services/ingest-redaction.ts`, rules in `services/ai/redactor.ts`): every path that writes `events` rows or a session's text fields goes through it, and `ingest-redaction.guard.test.ts` pins the writers. A new writer must redact or be named there
 - Hook deliveries are deduplicated by durable identity (`events.dedup_key`), not content comparison — repeated identical tool calls are all stored
 - Continued Claude session (fork) row payloads are rebuilt from a per-kind whitelist on the server (`services/fork-call-row.ts`); a call row carries `{ tool, toolOutcome, is_error, exit_code, tool_use_id }` and never the command, path, URL or output. What a call ran is in `fork_tool_calls`, owner-only (`services/fork-tool-detail.ts`). The options "Include my fork MCP servers" (`~/.agentpulse/claude-fork-mcp.json` on the host) and "Allow subagents" are chosen per continued session, off by default
+- Two layouts, **Classic** and **Current** (AGEN-188), present the same pages over shared state, data and actions. Current is the default; a stored per-viewer choice (`agentpulse.uiVariant.<viewer>`) wins; Settings → Appearance and the mobile drawer switch it. The layout is read only in the files listed in `src/web/lib/ui-variant-guard.test.ts`; `check:variant-import-graph` keeps `current/` and `classic/` modules apart, `check:web-bundle-budget` also gates gzip transfer per layout, and golden markup holds Classic unchanged except `ALLOWED_CLASSIC_DELTAS`. `components/Tabs.tsx` is the only `role="tablist"` (`tabs-guard.test.ts`); `lib/ai-gate.ts` is the AI-off state of Ask, Inbox, Digest and Analysis; `PageShell` and `lib/page-registry.ts` own page headings and widths; `/sessions` redirects to `/`. Current adds a session list beside session pages (by status, or a project tree chosen in Settings → Appearance) and the dashboard's `?project=<id>` filter narrows its lists only
+- `POST /api/v1/ui-layout` (a signed-in person or a `manage` key; 10 a minute per caller) records which layout each person or key last used (tables `ui_layout_reports`, `ui_layout_counters`, migration `0029`; 10,000-row cap, pruned after 30 days). The telemetry ping carries only counts (`ui_layouts`). `DO_NOT_TRACK=1`, `AGENTPULSE_TELEMETRY=off` or `AGENTPULSE_TELEMETRY_UI_LAYOUTS=off` means not collected: nothing stored, both tables emptied
 - An unrecognized `agent_type`/`agentType` filter on `/sessions`, `/templates`, `/search` returns `400 { error: "invalid_agent_type", value, allowed }` instead of silently matching zero rows
 - SQLite datetime: `"YYYY-MM-DD HH:MM:SS"` (no T/Z) — use `parseDate()` from `src/web/lib/utils.ts`
 - Session names: adjective-noun pairs from `name-generator.ts`

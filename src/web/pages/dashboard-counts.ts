@@ -50,6 +50,16 @@ export function tabBadgeCount(
 }
 
 /**
+ * Under the Total Sessions tile. The All tab leaves archived sessions out, so its badge is lower than this
+ * total whenever something is archived; the tile says so instead of seeming to disagree (audit: "All 8 vs Total 9").
+ */
+export function totalSessionsSub(stats: StatsWithTabs | null): string | undefined {
+	if (!stats) return undefined;
+	const archived = tabCountsOf(stats).archived;
+	return archived > 0 ? `${archived} archived included` : undefined;
+}
+
+/**
  * The total the list on screen should reach, by the same stats the badges
  * come from: a status list its card, a tab its badge, All the scope's total
  * (the plain list counts archived rows the All tab then leaves out).

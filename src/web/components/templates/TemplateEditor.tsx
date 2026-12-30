@@ -155,7 +155,7 @@ export function TemplateEditorPanel(props: {
 						{selectedId ? "Edit Template" : "Create Template"}
 					</h2>
 					<p className="text-xs text-muted-foreground mt-1">
-						Saved templates define the launch contract AgentPulse hands to the supervisor.
+						A saved template is the setup AgentPulse uses to start a session on a connected machine.
 					</p>
 				</div>
 				<div className="flex gap-2">

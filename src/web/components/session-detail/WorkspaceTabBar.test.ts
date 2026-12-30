@@ -9,7 +9,6 @@ import type { Availability } from "../../lib/session-summary-view.js";
 import {
 	WorkspaceTabBar,
 	type WorkspaceTabBarProps,
-	activityTabWorking,
 	workspaceTabButtonId,
 } from "./WorkspaceTabBar.js";
 
@@ -17,7 +16,6 @@ const BASE: WorkspaceTabBarProps = {
 	active: "activity",
 	onSelect: () => {},
 	instructionsLabel: "CLAUDE.md",
-	isWorking: false,
 	hasLaunch: true,
 	aiTabEnabled: true,
 	summaryAvailable: true,
@@ -61,17 +59,18 @@ describe("WorkspaceTabBar", () => {
 		).toEqual(["Overview", "Activity", "Changes", "Notes", "CLAUDE.md"]);
 	});
 
-	test("every tab is a real button; the active one says so to assistive technology", () => {
+	test("every tab is a real tab button; the active one says so to assistive technology", () => {
 		const html = render({ active: "summary" });
 		const buttons = [...html.matchAll(/<button[^>]*>/g)].map((m) => m[0]);
 		expect(buttons).toHaveLength(8);
 		for (const b of buttons) expect(b).toContain('type="button"');
-		expect(buttons.filter((b) => b.includes('aria-current="page"'))).toHaveLength(1);
-		expect(html).toMatch(/<button[^>]*aria-current="page"[^>]*>\s*<span>Summary</);
+		for (const b of buttons) expect(b).toContain('role="tab"');
+		expect(buttons.filter((b) => b.includes('aria-selected="true"'))).toHaveLength(1);
+		expect(html).toMatch(/<button[^>]*aria-selected="true"[^>]*>\s*<span>Summary</);
 	});
 
 	test("no tab is current while the requested tab is still pending", () => {
-		expect(render({ active: null })).not.toContain("aria-current");
+		expect(render({ active: null })).not.toContain('aria-selected="true"');
 	});
 
 	test("the Summary button can be found by id, so focus can move to it", () => {
@@ -94,14 +93,11 @@ describe("WorkspaceTabBar", () => {
 	});
 });
 
-describe("activityTabWorking", () => {
-	test("Working on the Activity tab, except while Codex waits on an approval (the badge says waiting)", () => {
-		const approval = { permissionWait: { ids: ["approval:a1"] } };
-		expect(activityTabWorking({ isWorking: true, metadata: {} })).toBe(true);
-		expect(activityTabWorking({ isWorking: false, metadata: {} })).toBe(false);
-		expect(activityTabWorking({ isWorking: true, metadata: approval })).toBe(false);
-		expect(
-			activityTabWorking({ isWorking: true, metadata: { permissionWait: { ids: ["toolu_1"] } } }),
-		).toBe(true);
+describe("no state word on a tab", () => {
+	test("the Activity tab carries no Working pill, whatever the session is doing (the header badge says it once)", () => {
+		const html = render();
+		expect(html).not.toMatch(/working/i);
+		expect(labels(html)).toContain("Activity");
+		expect(html).toMatch(/<span>Activity<\/span><\/button>/);
 	});
 });

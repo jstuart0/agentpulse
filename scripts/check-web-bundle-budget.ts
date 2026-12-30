@@ -76,10 +76,30 @@
  * DashboardPage 30,318 against 123,800 and 27,200; lazy loading, a sign-out that reaches the dialog's memory by a
  * window event instead of an import, and preload lists that name the dialog's chunk only for the dialog's own import
  * brought them to index 123,784 (base 123,757) and DashboardPage 27,175 (base 26,306) without moving either limit.
+ * AGEN-188 phase 1 (the Low batch and M5/H4 on the dashboard: the phone card's labelled menu button and its action list,
+ * the page heading that goes screen-reader-only in the Current layout, the plural/date helpers) took DashboardPage from 27,304 to
+ * 27,624 (+320) with the menu's open row already a lazy chunk (CardMenuPanel); the limit moved to 27,800. Index and every
+ * other budgeted chunk stayed under their limits unmoved.
  * AGEN-166 (editing the work log: the editor, the version list, the day's flows and their copy, and the shared
  * clipboard fallback) gave AnalysisPage a budget: 10,038 before, 16,985 with it. Naming versions, the on-screen
  * confirmation of a write and the editor's conflict and removed states brought it to 17,489; reading an open day
  * again (on focus and every 30 s) and the write tokens brought it to 17,966.
+ * AGEN-188 phase 4 step 0 and H6 (the last-layout hint that stops a Classic viewer's flash of Current; the session list's
+ * store, feeds and slots) measured index 124,400 (+556 on 123,844), SessionDetailPage 41,725 (+32 on 41,693, shared
+ * modules shifting between chunks) and CurrentSessionHeader 4,803; limits moved to 124,700, 41,800 and 4,900.
+ * AGEN-188 phase 4 (M1, the pinned row, M9): the grouped nav is eager (the sidebar and drawer must render with the page, and
+ * Layout-nav.test.tsx renders them without lazy chunks), so index grew again, to 125,112 (+712 on the list's 124,400); the
+ * limit moved to 125,400. The plan's "about 500 bytes eager" was exceeded by the nav grouping (section data, the icon
+ * component, three icon paths); everything else is lazy. OpenSessionsRow carries the pinned-row choice and its Settings
+ * toggle (1,202; the limit moved to 1,320) and LayoutSwitch a lazy boundary for the toggle and the focus return after a switch (1,590; limit 1,740).
+ * AGEN-188 phase 4b (the project tree; baseline index 125,110): the tree is the lazy chunk SessionTreePanel (6,219) and its
+ * Settings control SessionListModeToggle (644); index grew 19, the two new lazy chunks' names in its preload map (the two per-viewer keys sit under the layoutNav prefix, which the cohort
+ * snapshot and the resolver already ignore), SessionListChrome grew 345 (to 5,408) and LayoutSwitch 65 (to 1,650).
+ * AGEN-188 phase 4 browser-review fixes (hold the order only, Close/Hide sessions, the Show/Hide button, the skip link, the
+ * list's search box, scrolling the current row into view, the rail's labels and its way to expand, the intro strip above
+ * main on session pages, a 44px phone menu button, a sticky Settings index): index 125,296 (+167, all in Layout and two
+ * store helpers), SessionListChrome 6,521 (+1,113: two icons, the search box, the header button, the skip link and the
+ * focus return), SessionTreePanel 6,395, SettingsIndex 1,000.
  * The dialog must not be in index: `DIALOG_MARKERS` below are strings only the dialog chunk may carry.
  * AGEN-183 phase 1 (a real line diff in the tool block: the Myers diff, the shared diff renderer and the hidden
  * character markers) measured SessionDetailPage 40,107 (+1,353 on a base build of 38,754). The limit moved to
@@ -115,7 +135,7 @@ export interface Finding {
 }
 
 export const BUDGETS: Budget[] = [
-	{ chunk: "SessionDetailPage", maxGzip: 41_100, measured: 40_770 },
+	{ chunk: "SessionDetailPage", maxGzip: 41_800, measured: 41_725 },
 	{ chunk: "SessionSummaryTab", maxGzip: 12_500, measured: 11_582 },
 	{ chunk: "SessionChangesTab", maxGzip: 8_200, measured: 7_901 },
 	{ chunk: "CodexApprovalCard", maxGzip: 15_300, measured: 15_022 },
@@ -123,16 +143,55 @@ export const BUDGETS: Budget[] = [
 	// AGEN-164: +200 over the quick-launch limit (27,200). It pays for the usage overview and the card chip lazy
 	// boundaries (about 104 bytes measured at 3184653e: 27,175 on main, 27,304 with usage) plus a small allowance;
 	// the usage code itself lives in the UsageOverview chunk.
-	{ chunk: "DashboardPage", maxGzip: 27_400, measured: 27_304 },
-	{ chunk: "index", maxGzip: 123_800, measured: 123_674 },
+	{ chunk: "DashboardPage", maxGzip: 28_400, measured: 28_076 },
+	// 125,407 with the session-list report (the layout switch reads the stored list to report it); limit moved by 100.
+	{ chunk: "index", maxGzip: 125_500, measured: 125_407 },
 	{ chunk: "SetupPage", maxGzip: 10_300, measured: 9_774 },
 	{ chunk: "OpenCodePluginFiles", maxGzip: 24_000, measured: 23_905 },
 	{ chunk: "NewSessionDialog", maxGzip: 10_800, measured: 9_912 },
-	{ chunk: "FirstRunLaunchOffer", maxGzip: 1_000, measured: 927 },
+	{ chunk: "FirstRunLaunchOffer", maxGzip: 1_150, measured: 1_074 },
 	// AGEN-164: usage, two lazy chunks; index grew 73 bytes (three api methods), under its limit.
 	{ chunk: "SessionUsagePanel", maxGzip: 1_645, measured: 1_495 },
 	{ chunk: "UsageOverview", maxGzip: 1_330, measured: 1_248 },
 	{ chunk: "AnalysisPage", maxGzip: 18_300, measured: 17_966 },
+	// AGEN-188 phase 0: the layout switch and its boot work are lazy chunks; the entry carries the load snapshot, the
+	// hook that asks for the boot work and two slots (index grew about 540 bytes, under its limit).
+	{ chunk: "LayoutSwitch", maxGzip: 1_740, measured: 1_650 },
+	{ chunk: "layoutBoot", maxGzip: 400, measured: 376 },
+	// AGEN-188 phase 2: the shared tab list (a chunk both layouts and the dashboard share), and the Current-only
+	// pieces, each loaded only for what needs it: the header with its tab bar and toolbar, the open-session row, and the
+	// failure summary (only for a session that has a failure to name). The session page grew about 450 bytes (the layout
+	// seam, three lazy boundaries, the failure predicate and the panel attributes); the limit moved to 41,700.
+	{ chunk: "Tabs", maxGzip: 1_100, measured: 1_029 },
+	{ chunk: "CurrentSessionHeader", maxGzip: 4_900, measured: 4_803 },
+	// Phase 2 review finding 4: a failed tool call names its command and first error line (about 330 bytes of text building).
+	{ chunk: "FailureSummary", maxGzip: 1_500, measured: 1_402 },
+	{ chunk: "OpenSessionsRow", maxGzip: 1_320, measured: 1_202 },
+	// AGEN-188 phase 3 (the release flip): the one-time "the default layout changed" strip and the small rules
+	// it shares with the boot work (a separate chunk, so the boot chunk and the strip load it once). The dashboard grew
+	// about 450 bytes (the Current summary, the grouped-card drop and row treatment, the usage toggle, the Total
+	// note) and index about 165 (the store's flag and the strip's slot): DashboardPage moved to 28,400 and index
+	// to 124,100 (measured + about 300).
+	{ chunk: "LayoutIntroBanner", maxGzip: 850, measured: 782 },
+	{ chunk: "layoutIntro", maxGzip: 270, measured: 246 },
+	// AGEN-188 phase 4 (H6): the session list beside session pages is one lazy chunk (the bar, the pane, the
+	// controller, the model and the panel), loaded only for the Current layout on a session page. The entry
+	// carries the list's small store, the live-row and gone-session feeds and two lazy slots in Layout.
+	// Codex diff-review r2: live rows now outdate reads in flight, leave a list that no longer holds them (owner, machine,
+	// search) and say so on deletion (the two controllers and the shared membership rule): SessionListChrome 7,173, SessionTreePanel 7,033.
+	{ chunk: "SessionListChrome", maxGzip: 7_300, measured: 7_173 },
+	// AGEN-188 phase 4b (the project tree): its own lazy chunk (panel, controller, model, loaders), fetched only by a
+	// viewer who picked "Project tree" in Settings, and the Settings control as another. The entry grew 19 bytes (the two
+	// lazy chunks' names in its preload map; the per-viewer keys sit under the existing layoutNav prefix); SessionListChrome grew 345 (the arrangement choice and the lazy boundary) and LayoutSwitch 65.
+	// Phase 4b review fixes: the project filter link, the display-only open node, scroll-into-view, the "You are here" mark and the
+	// outside-a-project note (SessionTreePanel 6,758; SessionListChrome 6,657: the focus-into-the-list step). The entry did not move for them.
+	{ chunk: "SessionTreePanel", maxGzip: 7_150, measured: 7_033 },
+	{ chunk: "SessionListModeToggle", maxGzip: 700, measured: 644 },
+	// AGEN-188 phase 4 (M9): the Settings section index, loaded only for the Current layout on the Settings page.
+	{ chunk: "SettingsIndex", maxGzip: 1_050, measured: 1_000 },
+	// AGEN-188 phase 5 (M5): the page container and header block every shell page draws, its own small chunk
+	// (the registry's widths and the heading). The entry grew about 50 bytes (the card chip rule and one table).
+	{ chunk: "PageShell", maxGzip: 600, measured: 551 },
 ];
 
 /** Text only the New session dialog may carry: finding it in the entry or dashboard chunk means it went eager. */

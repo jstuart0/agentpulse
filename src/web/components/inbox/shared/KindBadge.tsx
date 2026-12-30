@@ -22,7 +22,7 @@ const styles: Record<InboxWorkItem["kind"], string> = {
 };
 
 const labels: Record<InboxWorkItem["kind"], string> = {
-	hitl: "HITL",
+	hitl: "Needs approval",
 	stuck: "stuck",
 	risky: "risky",
 	failed_proposal: "failed",

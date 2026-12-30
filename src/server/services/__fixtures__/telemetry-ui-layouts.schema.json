@@ -1,0 +1,45 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema#",
+	"$id": "agentpulse-telemetry-ping-ui-layouts",
+	"title": "The ui_layouts field of an AgentPulse telemetry ping",
+	"description": "Counts of identities (never ids) by layout over the last window_days days; list_status and list_tree count the identities on the Current layout by which session list they use (Current only: a Current report that didn't say counts in neither, Classic in neither). Kept equal to what collectPing emits (telemetry-ping.test.ts) and to what the collection worker's validateUiLayouts reads: it requires the three counts as finite numbers, floors and clamps each to [0, 1,000,000], reads list_status and list_tree the same way only when present (an optional one that is not a finite number is dropped, never a reason to refuse the field), and drops every other key (window_days included).",
+	"type": "object",
+	"additionalProperties": false,
+	"required": [
+		"current",
+		"classic",
+		"switched_to_classic",
+		"list_status",
+		"list_tree",
+		"window_days"
+	],
+	"properties": {
+		"current": {
+			"type": "integer",
+			"minimum": 0
+		},
+		"classic": {
+			"type": "integer",
+			"minimum": 0
+		},
+		"switched_to_classic": {
+			"type": "integer",
+			"minimum": 0
+		},
+		"list_status": {
+			"type": "integer",
+			"minimum": 0
+		},
+		"list_tree": {
+			"type": "integer",
+			"minimum": 0
+		},
+		"window_days": {
+			"type": "integer",
+			"minimum": 1
+		}
+	},
+	"x-worker-required": ["current", "classic", "switched_to_classic"],
+	"x-worker-max": 1000000,
+	"x-worker-optional": ["list_status", "list_tree"]
+}

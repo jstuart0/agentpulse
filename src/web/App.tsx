@@ -4,11 +4,13 @@ import { Toaster } from "sonner";
 import { Layout } from "./components/Layout.js";
 import { ServerUnreachableNotice } from "./components/ServerUnreachableNotice.js";
 import { useIdentityRecheck } from "./hooks/useIdentityRecheck.js";
+import { useLayoutReporting } from "./hooks/useLayoutReporting.js";
 import { useOwnershipUi } from "./hooks/useOwnershipUi.js";
 import { useNotificationPermission, useWebSocket } from "./hooks/useWebSocket.js";
 import { api } from "./lib/api.js";
 import { deriveAppGate } from "./lib/app-gate.js";
 import { useToastPosition } from "./lib/dialog-open.js";
+import { sessionsRedirectTarget } from "./lib/nav-items.js";
 import { applyTheme, getStoredTheme, themeToApply } from "./lib/theme.js";
 import { useAiStatusStore } from "./stores/ai-status-store.js";
 import { useDbFingerprintStore } from "./stores/db-fingerprint-store.js";
@@ -119,6 +121,12 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 	return <>{children}</>;
 }
 
+/** `/sessions` was the dashboard under a second name: it goes to `/`, keeping any query or fragment. */
+function SessionsRedirect() {
+	const location = useLocation();
+	return <Navigate to={sessionsRedirectTarget(location)} replace />;
+}
+
 function RouteFallback() {
 	return (
 		<div className="p-6">
@@ -159,6 +167,7 @@ export function App() {
 		"app";
 	useWebSocket(appReady);
 	useIdentityRecheck(appReady);
+	useLayoutReporting(appReady);
 
 	useEffect(() => {
 		void loadUser();
@@ -238,7 +247,7 @@ export function App() {
 						}
 					>
 						<Route path="/" element={<DashboardPage />} />
-						<Route path="/sessions" element={<DashboardPage />} />
+						<Route path="/sessions" element={<SessionsRedirect />} />
 						<Route path="/sessions/:sessionId" element={<SessionDetailPage />} />
 						<Route path="/templates" element={<TemplatesPage />} />
 						<Route path="/projects" element={<ProjectsPage />} />
