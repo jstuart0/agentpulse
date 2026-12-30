@@ -432,6 +432,8 @@ export const OWNER_CHECKED_ROUTES: ReadonlySet<string> = new Set([
 	"POST /ai/analysis/runs/:id/cancel",
 	// AGEN-166: the work log belongs to the person it is about; judged in the handler (a key is human_required,
 	// another person's day is an admin's alone in team mode).
+	"GET /ai/worklog/settings",
+	"GET /ai/worklog/days",
 	"GET /ai/worklog/days/:date",
 	"PUT /ai/worklog/settings",
 	"POST /ai/worklog/days/:date/generate",

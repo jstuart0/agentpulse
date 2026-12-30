@@ -1206,6 +1206,14 @@ describe("coverage", () => {
 			file: "routes/ai-analysis.test.ts",
 			marker: "foreign origin refused on preview, create and cancel",
 		},
+		"GET /ai/worklog/settings": {
+			file: "routes/ai-worklog.test.ts",
+			marker: "settings and the day list are the caller's own",
+		},
+		"GET /ai/worklog/days": {
+			file: "routes/ai-worklog.test.ts",
+			marker: "settings and the day list are the caller's own",
+		},
 		"GET /ai/worklog/days/:date": {
 			file: "routes/ai-worklog.test.ts",
 			marker: "member cannot read another member's day",

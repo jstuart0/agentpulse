@@ -229,6 +229,22 @@ describe("work log routes", () => {
 		expect(list.days).toEqual([]);
 	});
 
+	test("settings and the day list are the caller's own", async () => {
+		const t = await team();
+		const subject = wl.worklogSubject(t.a.id);
+		const owner = await browser(t.a.id);
+		await send("PUT", "/settings", owner, { enabled: true, timezone: "UTC" });
+		await insertRun({ subject, userId: t.a.id, date: daysAgo(3), noSessions: true });
+		const other = await browser(t.b.id);
+		const settings = (await (await get("/settings", other)).json()) as { enabled: boolean };
+		expect(settings.enabled).toBe(false);
+		const foreign = await get(`/days?subject=${encodeURIComponent(subject)}`, other);
+		expect(foreign.status).toBe(403);
+		expect(await errorOf(foreign)).toBe("not_owner");
+		const list = (await (await get("/days", owner)).json()) as { days: unknown[] };
+		expect(list.days).toHaveLength(1);
+	});
+
 	test("admin read is audited", async () => {
 		const t = await team();
 		const subject = wl.worklogSubject(t.a.id);

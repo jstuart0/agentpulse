@@ -225,6 +225,8 @@ const EXPECTED_OWNER_CHECKED_ROUTES = new Set([
 	"GET /sessions/:sessionId/analysis-consent",
 	"PUT /sessions/:sessionId/analysis-consent",
 	"POST /ai/analysis/runs/:id/cancel",
+	"GET /ai/worklog/settings",
+	"GET /ai/worklog/days",
 	"GET /ai/worklog/days/:date",
 	"PUT /ai/worklog/settings",
 	"POST /ai/worklog/days/:date/generate",
