@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import "./ai/__test_db.js";
 
@@ -7,6 +7,11 @@ const { events, managedSessions, sessions } = await import("../db/schema/index.j
 const { appendManagedSessionDelivery, appendManagedSessionEvents, upsertManagedSessionState } =
 	await import("./managed-session-state.js");
 const { seedOwnedLaunch } = await import("../test-utils/owned-launch.js");
+const { manualScheduler, quiesce } = await import("../test-utils/manual-scheduler.js");
+const { configurePushRuntime, _resetDispatchForTest } = await import("./push/dispatch.js");
+const { startTurnSettle, stopTurnSettle, _candidateCountForTest } = await import(
+	"./push/turn-settle.js"
+);
 
 beforeAll(() => initializeDatabase());
 
@@ -451,5 +456,182 @@ describe("managed reports are redacted (AGEN-146)", () => {
 		expect(JSON.stringify([session, managed])).not.toContain(PROOF);
 		expect(session?.displayName).toContain("[REDACTED:anthropic_api_key]");
 		expect(session?.model).toContain("[REDACTED:anthropic_api_key]");
+	});
+});
+
+describe("settle: managed turns arm and cancel the Your turn candidate", () => {
+	const MARK = { source: "agentpulse_workspace", codexRuntime: true };
+	const submitted = {
+		eventType: "HeadlessPromptSubmitted",
+		category: "prompt" as const,
+		content: "run the tests",
+		rawPayload: MARK,
+	};
+	const completed = {
+		eventType: "HeadlessPromptCompleted",
+		category: "system_event" as const,
+		content: "Codex finished the turn.",
+		rawPayload: { codexTurnId: "turn-1", status: "completed", codexRuntime: true },
+	};
+	let seen: { type: string; sessionId?: string; turnKey?: string }[] = [];
+	let clock: ReturnType<typeof manualScheduler>;
+	const count = (type: string, sessionId?: string) =>
+		seen.filter((e) => e.type === type && (sessionId === undefined || e.sessionId === sessionId))
+			.length;
+	const ticks = quiesce;
+	const quiet = { info: () => undefined, warn: () => undefined };
+
+	async function managed(sessionId: string) {
+		await mkSession(sessionId);
+		await seedOwnedLaunch(sessionId, "sup-1", { agentType: "codex_cli" });
+	}
+
+	beforeEach(() => {
+		seen = [];
+		_resetDispatchForTest();
+		clock = manualScheduler();
+		startTurnSettle({ scheduler: clock.scheduler, isIngestBusy: () => false });
+		configurePushRuntime({
+			targets: {
+				resolve: async (event) => {
+					seen.push(event as (typeof seen)[number]);
+					return [
+						{
+							id: "phone",
+							userId: "u",
+							ownerlessKeyId: null,
+							platform: "ios",
+							relayDeviceId: "relay-phone",
+							sendTokenCiphertext: "t",
+							kid: "k",
+							publicKey: "AAAA",
+							clientServerRef: "r",
+							prefs: {},
+						},
+					];
+				},
+			},
+			service: {
+				sendToDevices: async () => [{ deviceId: "phone", status: "sent", pushId: null }],
+			},
+			logger: quiet,
+		});
+	});
+	afterEach(() => {
+		stopTurnSettle();
+		configurePushRuntime(null);
+		setSystemTime();
+	});
+
+	test("settle: a managed turn end arms and a managed turn start cancels", async () => {
+		await managed("mt-end");
+		await managed("mt-start");
+		await managed("mt-delivery");
+		await appendManagedSessionEvents("sup-1", "mt-end", [completed]);
+		await appendManagedSessionEvents("sup-1", "mt-start", [completed]);
+		await appendManagedSessionEvents("sup-1", "mt-start", [submitted]);
+		await appendManagedSessionDelivery("sup-1", "mt-delivery", [completed], {
+			deliveryId: "d1",
+			bodyDigest: "b1",
+		});
+		await ticks();
+		expect([count("turn_ended", "mt-end"), count("turn_ended", "mt-start")]).toEqual([1, 1]);
+		expect(count("turn_ended", "mt-delivery")).toBe(1);
+
+		await clock.advance(30_001);
+		await ticks();
+		expect(count("turn_completed", "mt-end")).toBe(1);
+		expect(count("turn_completed", "mt-delivery")).toBe(1);
+		expect(count("turn_completed", "mt-start")).toBe(0);
+	});
+
+	test("settle: post-commit only", async () => {
+		// 1. an afterRows seam that throws: no turn_ended, and the candidate armed before is left as it was
+		await managed("pc-rollback");
+		await appendManagedSessionEvents("sup-1", "pc-rollback", [completed]);
+		const armed = _candidateCountForTest();
+		await expect(
+			appendManagedSessionDelivery(
+				"sup-1",
+				"pc-rollback",
+				[submitted],
+				{ deliveryId: "d-rollback", bodyDigest: "b" },
+				{
+					afterRows: async () => {
+						throw new Error("seam");
+					},
+				},
+			),
+		).rejects.toThrow("seam");
+		await ticks();
+		expect(count("turn_ended", "pc-rollback")).toBe(1);
+		expect(_candidateCountForTest()).toBe(armed); // the start was rolled back, so it cancelled nothing
+		await clock.advance(30_001);
+		await ticks();
+		expect(count("turn_completed", "pc-rollback")).toBe(1);
+
+		// 2. a receipt replay does nothing
+		await managed("pc-replay");
+		const delivery = { deliveryId: "d-replay", bodyDigest: "b2" };
+		await appendManagedSessionDelivery("sup-1", "pc-replay", [completed], delivery);
+		const again = await appendManagedSessionDelivery("sup-1", "pc-replay", [completed], delivery);
+		expect(again.replay).toBe(true);
+		await ticks();
+		expect(count("turn_ended", "pc-replay")).toBe(1);
+
+		// 3. a late report (an outbox replay) does nothing
+		await managed("pc-late");
+		await appendManagedSessionEvents("sup-1", "pc-late", [completed], { late: true });
+		await appendManagedSessionDelivery(
+			"sup-1",
+			"pc-late",
+			[completed],
+			{ deliveryId: "d-late", bodyDigest: "b3" },
+			undefined,
+			{ late: true },
+		);
+		await ticks();
+		expect(count("turn_ended", "pc-late")).toBe(0);
+		await clock.advance(30_001);
+		await ticks();
+		expect(count("turn_completed", "pc-late")).toBe(0);
+	});
+
+	test("settle: at settleMs 0 nothing fires before the delivery resolves", async () => {
+		startTurnSettle({ settleMs: 0, pendingSettleMs: 0 }); // the real scheduler: the next tick
+		await managed("pc-zero");
+		let release: () => void = () => undefined;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const delivery = appendManagedSessionDelivery(
+			"sup-1",
+			"pc-zero",
+			[completed],
+			{ deliveryId: "d-zero", bodyDigest: "b4" },
+			{ afterRows: () => gate },
+		);
+		for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+		expect(seen).toEqual([]); // the rows are written but not committed: no push, no candidate
+		release();
+		await delivery;
+		for (let i = 0; i < 100 && count("turn_completed", "pc-zero") === 0; i++) {
+			await new Promise((r) => setTimeout(r, 0));
+		}
+		expect(count("turn_ended", "pc-zero")).toBe(1);
+		expect(count("turn_completed", "pc-zero")).toBe(1);
+	});
+
+	test("two managed turn ends in one millisecond get distinct identities and two pushes each", async () => {
+		await managed("mt-tick");
+		setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
+		await appendManagedSessionEvents("sup-1", "mt-tick", [completed]);
+		await appendManagedSessionEvents("sup-1", "mt-tick", [completed]);
+		setSystemTime();
+		await ticks();
+		const keys = seen.filter((e) => e.type === "turn_ended").map((e) => e.turnKey);
+		expect(keys).toHaveLength(2);
+		expect(new Set(keys).size).toBe(2);
+		for (const key of keys) expect(key).toMatch(/^m\d+-\d+$/);
 	});
 });

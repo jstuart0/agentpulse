@@ -9,8 +9,19 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ### Upgrade notes
 
+- Server-only, no migration, and single replica. The settled "Your turn" push keeps its candidates in memory, so a restart drops the ones armed in the last window. An app that hasn't been updated still gets the "Your turn" push (now at normal level, once the agent has settled) and nothing new.
+
 - Migration `0028_analysis_worklog_edits`, both dialects, applied at boot: new tables `analysis_worklog_edits` and `analysis_worklog_standing`, and the column `ai_analysis_runs.last_edit_version`. Only the server needs upgrading.
 - Rolling back below it requires deleting the rows of both new tables first, which destroys every saved edit. See [Upgrading to migration 0028](deploy/k8s/README.md#upgrading-to-migration-0028-sqlite-and-postgres-work-log-editing).
+
+### Added (notification noise)
+
+- **Every-turn push is its own opt-in.** A new category `TURN_ENDED` (event `turn_ended`, off by default, at most 5 an hour per session) is sent at once on every finished turn of a hook-reporting agent or a managed session, to devices that turn it on. New capability `settledTurnPush`. No payload member was added.
+- Environment variables `AGENTPULSE_PUSH_TURN_SETTLE_MS` (30000) and `AGENTPULSE_PUSH_TURN_PENDING_SETTLE_MS` (600000).
+
+### Changed (notification noise)
+
+- **⚠ "Your turn" is sent once, after the agent has settled, at normal level.** `turn_completed` / `NEEDS_YOU_TURN` used to fire on every Stop at time-sensitive level. It now waits about 30 seconds after the agent stops, or up to 10 minutes while its subagents or scheduled work are reported in flight, and is skipped when you've answered, started a new turn, or the session is waiting on a permission or a watcher request. Best effort: an agent that reports no pending work (Codex, OpenCode, managed sessions, an older Claude Code) can get it early. A device that gets the every-turn push for a turn doesn't also get "Your turn" for it. A session ending sends it at once.
 
 ### Added (AGEN-183)
 

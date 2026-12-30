@@ -124,6 +124,11 @@ export function _resetDispatchForTest(): void {
 	lastDropLogAt = 0;
 }
 
+/** Test seam: resolves once no dispatch is in flight, so a test can assert nothing more is coming. */
+export async function _dispatchIdleForTest(): Promise<void> {
+	while (inflight > 0) await yieldToEventLoop();
+}
+
 const yieldToEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /** True if this event was dispatched in the last window; records it otherwise. No I/O. */
@@ -154,12 +159,24 @@ function noteDrop(logger: PushLogger, type: string, now: number): void {
 	lastDropLogAt = now;
 }
 
+export interface DispatchOptions {
+	/**
+	 * In-memory check that the event is still worth sending (a settled "Your turn" whose turn moved on is not).
+	 * Asked once targets are resolved and again right before each relay post.
+	 */
+	stillValid?: () => boolean;
+}
+
 /**
  * `origin` names who caused an ingest-made event; it is counted against `MAX_INFLIGHT_PER_ORIGIN`.
  * Ingest events with no key context use `ANON_ORIGIN`. Events the server makes for itself
  * (hitl, action requests, launches) pass none.
  */
-export async function dispatchEvent(event: PushEvent, origin?: string): Promise<DispatchResult> {
+export async function dispatchEvent(
+	event: PushEvent,
+	origin?: string,
+	opts: DispatchOptions = {},
+): Promise<DispatchResult> {
 	const current = runtime;
 	if (!current) return "settled";
 	const logger = current.logger ?? consolePushLogger;
@@ -188,10 +205,14 @@ export async function dispatchEvent(event: PushEvent, origin?: string): Promise<
 			recent.delete(dedupeKey); // nobody was told; a repeat after a device pairs may reach it
 			return "retry";
 		}
-		const outcomes = await current.service.sendToDevices(
-			devices,
-			await enriched(current, event, ctx, logger),
-		);
+		if (opts.stillValid && !opts.stillValid()) {
+			recent.delete(dedupeKey); // it never went out, and a later finish has its own key
+			return "settled";
+		}
+		const toSend = await enriched(current, event, ctx, logger);
+		const outcomes = opts.stillValid
+			? await current.service.sendToDevices(devices, toSend, { stillValid: opts.stillValid })
+			: await current.service.sendToDevices(devices, toSend);
 		// Every push came back refunded: the service gave back its own dedupe places. Give ours back too when
 		// nothing could have reached a phone; when the relay may have accepted one (a timeout, a 5xx) or refused
 		// it for budget, keep the key for a short back-off so an immediate repeat doesn't double-notify.

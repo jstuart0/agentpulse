@@ -37,7 +37,7 @@ describe("trigger sites", () => {
 		expect([...defined.keys()]).toEqual(["services/push/dispatch.ts"]);
 	});
 
-	test("S4 owns eight of Pattern #5's ten call sites; the Ask reply (S5) is the ninth, and the S7 health job (below) the tenth", () => {
+	test("S4 owns eight of Pattern #5's call sites; the Ask reply (S5) is the ninth, the managed turn end (S11a) the tenth, and the S7 health job and the settle boot hook (below) the others", () => {
 		const calls = occurrences(/^(?!\s*(\/\/|\*)).*\bvoid dispatchEvent\(/);
 		expect(Object.fromEntries([...calls].sort())).toEqual({
 			"services/ai/action-requests-service.ts": 1,
@@ -46,7 +46,14 @@ describe("trigger sites", () => {
 			"services/ai/continue-decision.ts": 1,
 			"services/event-processor.ts": 4,
 			"services/launch-dispatch.ts": 1,
+			"services/managed-session-state.ts": 1,
 		});
+	});
+
+	test("the eleventh site, the settle boot hook, returns its dispatch so the retry and the recheck can see the outcome", () => {
+		expect([...occurrences(/\breturn dispatchEvent\(/).keys()]).toEqual([
+			"services/push/turn-settle.ts",
+		]);
 	});
 
 	test("the tenth site, the S7 health job, awaits its dispatch (to learn whether to retry) under its own origin", () => {

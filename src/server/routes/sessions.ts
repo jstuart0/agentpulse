@@ -88,6 +88,7 @@ import { compactEvent } from "../services/event-compact.js";
 import { toSessionEventDtos } from "../services/event-dto.js";
 import { readFileChangeDetail, readFileChangeIndex } from "../services/file-changes/reader.js";
 import { notifySessionUpdated } from "../services/notifier.js";
+import { cancelSettle } from "../services/push/turn-settle.js";
 import { readServiceKeyLists } from "../services/service-key-lists.js";
 import { isServiceKeyRow } from "../services/service-keys.js";
 import { tryConsumeSessionBind } from "../services/session-bind-limit.js";
@@ -1485,6 +1486,8 @@ sessionsRouter.post(
 		if (!result.acknowledged) {
 			return c.json({ acknowledged: false, reason: result.reason });
 		}
+		// The person has seen the result: a settling "Your turn" push is no longer needed.
+		cancelSettle(sessionId);
 
 		// AGEN: no broadcast for an idempotent no-op — nothing changed.
 		if (result.changed) {

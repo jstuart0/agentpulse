@@ -33,7 +33,7 @@ import {
 } from "../routes/ingest-counters.js";
 import { requestWsRevalidation } from "../ws/revalidation.js";
 import { evaluateAlertRules } from "./ai/alert-rule-evaluator.js";
-import { TURN_END_EVENT_TYPES, TURN_START_EVENT_TYPES } from "./ai/turn-identity.js";
+import { TURN_END_EVENT_TYPES, TURN_START_EVENT_TYPES, isValidTurnId } from "./ai/turn-identity.js";
 import {
 	type ForeignKeyVerdict,
 	commitForeignKeyVerdict,
@@ -79,6 +79,7 @@ import { generateSessionName } from "./name-generator.js";
 import { getCachedProjects } from "./projects/cache.js";
 import { resolveProjectIdForCwd } from "./projects/resolver.js";
 import { ANON_ORIGIN, dispatchEvent } from "./push/dispatch.js";
+import { cancelSettle, classifyPending, flushSettle, noteStop } from "./push/turn-settle.js";
 import {
 	type Attribution,
 	canAcknowledgeOwnedSession,
@@ -726,7 +727,66 @@ function hasApprovalWaitIds(ids: unknown): boolean {
  * approval, so the push is announced from one place.
  */
 function announcePermissionWait(sessionId: string, pushOrigin?: string): void {
+	// The permission push takes over from any "Your turn" still settling.
+	cancelSettle(sessionId);
 	void dispatchEvent({ type: "permission_wait", sessionId, pending: 1 }, pushOrigin);
+}
+
+/**
+ * What an accepted, committed hook event does to the session's "Your turn" candidate (the D-N4 table). Runs
+ * only for a delivery that stored its row, so a redelivery does nothing, and never for a latched event.
+ * `PermissionRequest` and a Codex approval cancel in `announcePermissionWait`; `SessionEnd` flushes in the
+ * caller, which knows whether it was fenced.
+ */
+function applyHookSettleEffects(args: {
+	sessionId: string;
+	eventType: string;
+	agentType: AgentType;
+	payload: HookEventPayload;
+	d21: D21State;
+	stopAt: string;
+	stored: readonly SessionEvent[];
+	pushOrigin: string;
+}): void {
+	const { sessionId, eventType, d21, pushOrigin } = args;
+	switch (eventType) {
+		case "Stop": {
+			const turnKey = hookTurnKey(args);
+			noteStop(sessionId, {
+				stopAt: args.stopAt,
+				turnKey,
+				pending: classifyPending(args.payload),
+				origin: pushOrigin,
+			});
+			void dispatchEvent({ type: "turn_ended", sessionId, turnKey }, pushOrigin);
+			return;
+		}
+		case "UserPromptSubmit":
+		case "SessionStart":
+		case "Interrupt":
+			cancelSettle(sessionId);
+			return;
+		case "PreToolUse":
+			// A tool event of a turn already closed is a late delivery, not new work.
+			if (!d21.closedTurn) cancelSettle(sessionId);
+			return;
+	}
+}
+
+/**
+ * The identity of one Stop: Codex's own turn id, else the stored row's id. Another agent's `turn_id` is ignored,
+ * since any ingest key can plant one and two finishes would then share an identity.
+ */
+function hookTurnKey(args: {
+	agentType: AgentType;
+	payload: HookEventPayload;
+	stopAt: string;
+	stored: readonly SessionEvent[];
+}): string {
+	const turnId = args.payload.turn_id;
+	if (args.agentType === "codex_cli" && isValidTurnId(turnId)) return turnId;
+	const row = args.stored.find((e) => e.eventType === "Stop");
+	return row ? `e${row.id}` : `t${args.stopAt}`;
 }
 
 /**
@@ -1298,6 +1358,7 @@ export async function processHookEvent(
 				rawPayload: payload,
 			},
 		);
+		if (storedEvents.length > 0) cancelSettle(sessionId);
 		const [ackSession] = await getDb()
 			.select()
 			.from(sessions)
@@ -1636,10 +1697,6 @@ export async function processHookEvent(
 	} else {
 		await getDb().update(sessions).set(updates).where(eq(sessions.sessionId, sessionId));
 	}
-	// The turn is committed; tell the phones. Fire and forget: dispatch yields before reading anything.
-	if (eventType === "Stop" && !d21.latched)
-		void dispatchEvent({ type: "turn_completed", sessionId }, pushOrigin);
-
 	// Decision 10: permission-wait tracking. Runs after the main update (not
 	// folded into the early-snapshot `updates` object above) via its own late
 	// read-modify-write transaction — see applyPermissionWaitTransition. D21:
@@ -1689,9 +1746,26 @@ export async function processHookEvent(
 		});
 	}
 
+	// The row is stored (not a redelivery) and every write behind it has committed: now the settle candidate
+	// and the every-turn push may act. A latched event does nothing.
+	if (storedEvents.length > 0 && !d21.latched) {
+		applyHookSettleEffects({
+			sessionId,
+			eventType,
+			agentType,
+			payload: idPayload,
+			d21,
+			stopAt: now,
+			stored: storedEvents,
+			pushOrigin,
+		});
+	}
+
 	// Evaluate project alert rules for status_completed on SessionEnd.
 	// Best-effort: rule evaluation failure must not block event ingestion.
 	if (eventType === "SessionEnd" && !sessionEndFenced) {
+		// The process has exited: a settling "Your turn" goes now, and a one-shot `claude -p` still gets its done push.
+		if (storedEvents.length > 0) flushSettle(sessionId);
 		void dispatchEvent({ type: "session_completed", sessionId }, pushOrigin);
 		void evaluateAlertRules(sessionId, "completed").catch((err) => {
 			console.error("[alert-rule] evaluateAlertRules(completed) threw:", err);
