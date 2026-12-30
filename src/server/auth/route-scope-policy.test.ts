@@ -790,6 +790,9 @@ const BASELINE_STATUS: Record<string, number> = {
 	"GET /sessions/stats": 200,
 	"GET /sessions/nope": 404,
 	"GET /sessions/nope/timeline": 200,
+	// AGEN-183: added with the routes; an unknown session is 404 here.
+	"GET /sessions/nope/file-changes": 404,
+	"GET /sessions/nope/file-changes/detail?ids=1": 404,
 	"POST /sessions/nope/prompt": 415, // was 400 before a prompt had to declare a JSON body (AGEN-91)
 	"POST /sessions/nope/stop": 400,
 	"PUT /sessions/nope/rename": 400, // was 500 before malformed bodies were refused with invalid_body
@@ -1575,6 +1578,9 @@ describe("no approval grant (AGEN-87, D12): the Codex approval routes belong to 
 		"/sessions/:sessionId/usage",
 		"/sessions/:sessionId",
 		"/sessions/:sessionId/timeline",
+		// AGEN-183: the respond grant is deliberate, it returns nothing the timeline doesn't.
+		"/sessions/:sessionId/file-changes",
+		"/sessions/:sessionId/file-changes/detail",
 		"/sessions/:sessionId/events/:eventId/context",
 		"/sessions/:sessionId/claude-md",
 		"/search",

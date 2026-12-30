@@ -84,6 +84,11 @@ export const EXPECTED_SUITES: readonly string[] = [
 	// AGEN-161: auth_sessions.cookie_secure (migration 0023); migrations.test.ts is covered by the src/server/db token.
 	"src/server/services/local-auth-session-secure.test.ts",
 	"src/server/db/migrations.test.ts",
+	// AGEN-183: the file-change reads (two dialect forms of the size test and the queue rule) and their routes.
+	"src/server/services/file-changes/reader.test.ts",
+	"src/server/services/file-changes/reader.plans.test.ts",
+	"src/server/routes/session-file-changes.test.ts",
+	"src/server/routes/session-file-changes-e2e.test.tsx",
 ];
 
 /** Every path-like token of every `run:` block (folded `>-`, literal `|` or one line). */

@@ -348,6 +348,9 @@ export function textTail(col: AnyColumn | SQLWrapper, n: number): SQL {
 
 // ── literals and sizes ────────────────────────────────────────────────────────
 
+/** The largest id an events row can have: the id column is a 32-bit integer on Postgres. */
+export const MAX_EVENT_ID = 2_147_483_647;
+
 /** Literal SQL list of constants the caller owns (never user input); checked on every call. */
 export function literalList(values: readonly string[]): SQL {
 	for (const v of values) {

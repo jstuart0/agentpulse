@@ -85,3 +85,69 @@ export function groupByPrompt<
 	}
 	return earlier.edits.length > 0 ? [earlier, ...groups] : groups;
 }
+
+// ── what the two reads answer ────────────────────────────────────────────────
+
+export type FileChangeResult = "applied" | "failed" | "unconfirmed";
+export type FileChangeContent = "recorded" | "too_large" | "withheld" | "missing" | "unreadable";
+
+/** The most ids one detail read takes. */
+export const MAX_DETAIL_IDS = 20;
+
+export interface FileChangePrompt {
+	eventId: number;
+	excerpt: string | null;
+	excerptCut: boolean;
+	createdAt: string;
+}
+
+export interface FileChangeSummary {
+	path: string | null;
+	movedTo?: string;
+	op: ChangeOp;
+	/** Null when the diff budget ran out before this file was counted. */
+	added: number | null;
+	removed: number | null;
+	/** Lines of a whole write or a notebook cell. Never counted as added: earlier content isn't recorded. */
+	writtenLines?: number;
+	/** False when the counts are "every old line removed, every new line added". */
+	exact: boolean;
+}
+
+export interface FileChangeEdit {
+	eventId: number;
+	createdAt: string;
+	tool: string;
+	result: FileChangeResult;
+	/** Null unless `result` is `applied`. */
+	content: FileChangeContent | null;
+	cut: boolean;
+	masked: boolean;
+	/** Empty unless `content` is `recorded`. */
+	files: FileChangeSummary[];
+}
+
+export interface FileChangeIndex {
+	v: 1;
+	/** Both lists are ascending by event id. */
+	prompts: FileChangePrompt[];
+	edits: FileChangeEdit[];
+	/** The next page holds the rows below this id; null when the log has been read to its start. */
+	nextBeforeId: number | null;
+}
+
+export interface FileChangeDetailEdit {
+	eventId: number;
+	files: RecordedFileChange[];
+	cut: boolean;
+	masked: boolean;
+}
+
+export interface FileChangeDetail {
+	v: 1;
+	edits: FileChangeDetailEdit[];
+	/** Past the answer's size budget: ask for these again. */
+	notReturned: number[];
+	/** Not an applied edit of this session whose content can be shown. */
+	notFound: number[];
+}
