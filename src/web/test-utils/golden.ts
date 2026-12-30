@@ -17,6 +17,8 @@ import { expectedClassicMarkup } from "./classic-deltas.js";
 
 export const FROZEN_NOW = "2026-12-30T12:00:00.000Z";
 const GOLDEN_DIR = join(import.meta.dir, "goldens");
+/** The repository root: bundler-resolved asset URLs embed it, and it differs on every machine. */
+const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
 
 type Stubbed = Record<string, unknown>;
 const STUBS = ["window", "document", "localStorage", "sessionStorage"] as const;
@@ -77,9 +79,9 @@ export function installGoldenEnvironment(): void {
 	});
 }
 
-/** One element per line so a failing diff points at the markup that moved. */
+/** One element per line so a failing diff points at the markup that moved; the repository root is `<root>`, so a golden is the same on every machine. */
 export function readable(html: string): string {
-	return `${html.replace(/></g, ">\n<")}\n`;
+	return `${html.replaceAll(REPO_ROOT, "<root>").replace(/></g, ">\n<")}\n`;
 }
 
 export function goldenPath(name: string): string {

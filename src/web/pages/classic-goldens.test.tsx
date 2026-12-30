@@ -213,3 +213,29 @@ describe("ALLOWED_CLASSIC_DELTAS registry", () => {
 		for (const delta of ALLOWED_CLASSIC_DELTAS) expect(hasGolden(delta.golden)).toBe(true);
 	});
 });
+
+describe("goldens are machine-independent", () => {
+	test("no golden holds an absolute path from the machine that wrote it", async () => {
+		const { readdirSync, readFileSync } = await import("node:fs");
+		const { join } = await import("node:path");
+		const dir = join(import.meta.dir, "..", "test-utils", "goldens");
+		const files = readdirSync(dir).filter((f) => f.endsWith(".html"));
+		expect(files.length).toBeGreaterThan(5);
+		for (const file of files) {
+			const text = readFileSync(join(dir, file), "utf8");
+			for (const marker of ["/Users/", "/home/", "/private/", "C:\\"]) {
+				expect({ file, marker, found: text.includes(marker) }).toEqual({
+					file,
+					marker,
+					found: false,
+				});
+			}
+		}
+	});
+
+	test("readable() replaces the repository root (positive control)", async () => {
+		const { join } = await import("node:path");
+		const root = join(import.meta.dir, "..", "..", "..");
+		expect(readable(`<img src="${root}/src/a.svg"/>`)).toContain('src="<root>/src/a.svg"');
+	});
+});
