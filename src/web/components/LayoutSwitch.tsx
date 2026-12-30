@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useViewerIsAdmin } from "../hooks/useOwnershipUi.js";
 import { request } from "../lib/api.js";
 import { reportLayoutSwitch } from "../lib/layout-report.js";
 import type { UiVariant } from "../lib/ui-variant.js";
 import { useUiVariantStore } from "../stores/ui-variant-store.js";
+
+// Current-only setting, loaded with the Current layout's own row chunk.
+const PinnedRowToggle = lazy(() =>
+	import("./current/OpenSessionsRow.js").then((m) => ({ default: m.PinnedRowToggle })),
+);
 
 /**
  * The layout switch (UI usability campaign). Loaded on demand (`LayoutSwitchSlot`), so the entry chunk doesn't
@@ -73,6 +78,11 @@ export function LayoutSwitchPanel() {
 					</button>
 				))}
 			</fieldset>
+			{variant === "current" && (
+				<Suspense fallback={null}>
+					<PinnedRowToggle />
+				</Suspense>
+			)}
 			<LayoutUseCounts />
 		</div>
 	);

@@ -1206,7 +1206,8 @@ export function DashboardPage() {
 						</div>
 					)}
 
-					{activeSessions.length > 0 && (
+					{/* The session list beside session pages replaces this strip in the Current layout. */}
+					{!currentLayout && activeSessions.length > 0 && (
 						<div className="mb-4 rounded-lg border border-border bg-card">
 							{teamLayout && (
 								<button
@@ -1243,8 +1244,9 @@ export function DashboardPage() {
 								    fewer than the server's true active total, say so
 								    rather than implying this strip shows everyone. */}
 											{strip.count} · {strip.working}
+											{strip.attention && " "}
 											{strip.attention && (
-												<span className="ml-1 font-semibold text-amber-800 dark:text-amber-300">
+												<span className="font-semibold text-amber-800 dark:text-amber-300">
 													· {strip.attention}
 												</span>
 											)}
