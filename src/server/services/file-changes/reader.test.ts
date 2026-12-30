@@ -476,6 +476,32 @@ describe("results", () => {
 		);
 	});
 
+	test("detail: an answer holds a bounded number of patch lines, and says what it cut", async () => {
+		const patch = (lines: number) =>
+			F.toolRow(
+				"apply_patch",
+				`*** Begin Patch\n*** Add File: p.ts\n${"+x\n".repeat(lines)}*** End Patch`,
+			);
+		const count = (edit: { files: { blocks: unknown[] }[] } | undefined) =>
+			(edit?.files[0]?.blocks as { lines: unknown[] }[]).reduce((n, b) => n + b.lines.length, 0);
+		const { sessionId, ids } = await seeded([patch(30), patch(5), patch(5)], "opencode");
+		const options = { limits: { detailLines: 20 } };
+
+		const first = await readFileChangeDetail(sessionId, ids, options);
+		expect(first?.edits.map((e) => [e.eventId, e.cut, count(e)])).toEqual([[ids[0], true, 20]]);
+		expect(first?.notReturned).toEqual(ids.slice(1));
+
+		// Asked for again they arrive whole, and an edit that doesn't fit waits rather than being cut.
+		const rest = await readFileChangeDetail(sessionId, ids.slice(1), options);
+		expect(rest?.edits.map((e) => [e.cut, count(e)])).toEqual([
+			[false, 5],
+			[false, 5],
+		]);
+		const some = await readFileChangeDetail(sessionId, ids.slice(1), { limits: { detailLines: 7 } });
+		expect(some?.edits.map((e) => e.eventId)).toEqual([ids[1] as number]);
+		expect(some?.notReturned).toEqual([ids[2] as number]);
+	});
+
 	test("an unknown session is null, and fork and managed Codex rows give nothing", async () => {
 		expect(await readFileChangeIndex("fc-no-such-session")).toBeNull();
 		expect(await readFileChangeDetail("fc-no-such-session", [1])).toBeNull();

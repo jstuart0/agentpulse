@@ -47,6 +47,8 @@ export interface FileChangeLimits {
 	pageBytes: number;
 	/** Input one detail read loads. */
 	detailBytes: number;
+	/** Patch lines one detail answer holds: a line costs far more in the answer than in the patch text. */
+	detailLines: number;
 	editSteps: number;
 	pageSteps: number;
 	/** Parsing and diffing yield once this long has passed since the last yield. */
@@ -61,6 +63,7 @@ export const FILE_CHANGE_LIMITS: Readonly<FileChangeLimits> = {
 	editBytes: 256 * 1024,
 	pageBytes: 2 * 1024 * 1024,
 	detailBytes: 1024 * 1024,
+	detailLines: 10_000,
 	editSteps: 400_000,
 	pageSteps: 4_000_000,
 	yieldMs: 4,
@@ -515,6 +518,28 @@ export async function readFileChangeIndex(
 
 // ── the detail ───────────────────────────────────────────────────────────────
 
+function patchLines(files: readonly RecordedFileChange[]): number {
+	let lines = 0;
+	for (const file of files) {
+		for (const block of file.blocks) if (block.kind === "patch") lines += block.lines.length;
+	}
+	return lines;
+}
+
+/** The files with their patch lines past the first `max` left off. Every file keeps its path. */
+function firstPatchLines(files: readonly RecordedFileChange[], max: number): RecordedFileChange[] {
+	let left = max;
+	return files.map((file) => ({
+		...file,
+		blocks: file.blocks.flatMap((block) => {
+			if (block.kind !== "patch") return [block];
+			const lines = block.lines.slice(0, left);
+			left -= lines.length;
+			return lines.length === 0 ? [] : [{ ...block, lines }];
+		}),
+	}));
+}
+
 /** The content of the named edits, oldest first. Null when there is no such session. */
 export async function readFileChangeDetail(
 	sessionId: string,
@@ -536,6 +561,9 @@ export async function readFileChangeDetail(
 	const byId = new Map(rows.map((row) => [Number(row.id), row]));
 	const detail: FileChangeDetail = { v: 1, edits: [], notReturned: [], notFound: [] };
 	const pace = pacer(options, limits.yieldMs);
+	let linesLeft = limits.detailLines;
+	// Once one edit is held back the later ones are too, so an answer never skips an edit.
+	let full = false;
 	for (const id of [...ids].sort((a, b) => a - b)) {
 		const row = byId.get(id);
 		const tool = String(row?.tool_name);
@@ -549,14 +577,26 @@ export async function readFileChangeDetail(
 			detail.notFound.push(id);
 			continue;
 		}
-		if (Number(row.total) > limits.detailBytes) {
+		if (full || Number(row.total) > limits.detailBytes) {
 			detail.notReturned.push(id);
 			continue;
 		}
 		const extraction = readInput(id, tool, row.input);
 		if (extraction.state === "recorded") {
-			const { files, cut, masked } = extraction;
-			detail.edits.push({ eventId: id, files, cut, masked });
+			let { files, cut } = extraction;
+			const lines = patchLines(files);
+			if (lines > linesLeft) {
+				// The first edit of an answer is cut to fit, so asking again always makes progress.
+				if (detail.edits.length > 0) {
+					full = true;
+					detail.notReturned.push(id);
+					continue;
+				}
+				files = firstPatchLines(files, linesLeft);
+				cut = true;
+			}
+			linesLeft -= Math.min(lines, linesLeft);
+			detail.edits.push({ eventId: id, files, cut, masked: extraction.masked });
 		} else detail.notFound.push(id);
 		await pace();
 	}
