@@ -403,6 +403,20 @@ export function isRowGroup(
 	return cardCount === 1 && header.showAll === null && header.showAllHost === null;
 }
 
+/**
+ * The one label over a run of row groups: the sessions in it each belong to a group of one, so on a phone they would
+ * otherwise read as more cards of the group above.
+ */
+export function rowRunLabel(groupBy: GroupBy): string {
+	return groupBy === "user"
+		? "Other people"
+		: groupBy === "agent"
+			? "Other agents"
+			: groupBy === "machine"
+				? "Other machines"
+				: "Other projects";
+}
+
 export type GridSegment<G> =
 	| { kind: "group"; group: G }
 	/** Consecutive row groups, in the order the groups came in. */

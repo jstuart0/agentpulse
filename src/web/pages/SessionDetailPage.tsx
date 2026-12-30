@@ -846,6 +846,13 @@ export function SessionDetailPage() {
 				})
 			: null,
 	});
+	// While the dwell timer runs the page marks the session seen itself, so the header doesn't offer the button.
+	const autoAckArmed =
+		autoAck === "none" &&
+		opStatus === "waiting" &&
+		canAck &&
+		document.visibilityState === "visible" &&
+		ackedTurnKeyRef.current !== `${sessionId}:${turnKey ?? "none"}`;
 	const ackActionHandlers: Record<(typeof ackDerivation)["kind"] & string, () => void> = {
 		mark_seen: () => handleMarkSeen(ackDerivation.forOwnerName),
 		dismiss_error: () => handleDismissError(ackDerivation.forOwnerName),
@@ -898,6 +905,7 @@ export function SessionDetailPage() {
 				mayStop={mayChangeSession}
 				ackAction={ackAction}
 				autoAcknowledged={autoAck === "ran"}
+				autoAckArmed={autoAckArmed}
 				headerRef={headerRef}
 				permissionWaitNote={
 					hasPendingCodexApproval(session) ? null : ackDerivation.permissionWaitNote

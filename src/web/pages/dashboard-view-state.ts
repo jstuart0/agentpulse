@@ -644,7 +644,7 @@ export function statusChipText(input: {
 	const term = input.search.trim();
 	if (term)
 		return `${input.label} matching "${term}": ${input.listTotal ?? 0} of ${input.cardCount}`;
-	return `Showing: ${input.label} (${input.listTotal ?? input.cardCount})`;
+	return `Status: ${input.label} (${input.listTotal ?? input.cardCount})`;
 }
 
 // ── What a card offers ──────────────────────────────────────────────────────

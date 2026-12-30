@@ -23,6 +23,7 @@ import {
 	groupDashboardSessions,
 	groupHeader,
 	isRowGroup,
+	rowRunLabel,
 	segmentGroups,
 	unlistedMachineCount,
 } from "../pages/dashboard-groups.js";
@@ -416,6 +417,9 @@ export function SessionGrid({
 				if (segment.kind === "rows") {
 					return (
 						<div key={segment.groups[0].group.key} className="space-y-2">
+							<h3 className="text-sm font-semibold text-muted-foreground">
+								{rowRunLabel(groupBy)}
+							</h3>
 							{segment.groups.map(({ group }) => (
 								<SessionCard
 									key={group.sessions[0].sessionId}

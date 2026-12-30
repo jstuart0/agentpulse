@@ -51,9 +51,13 @@ const ACK_TONE: Record<string, string> = {
  */
 export function CurrentSessionHeader(props: SessionHeaderProps & { view: HeaderView }) {
 	const { session, displayName, view, headerRef, stopTurn = null, stopping = false } = props;
-	// Opening the session marked it seen already this visit: no second "Mark as seen" for the same thing.
+	// No "Mark as seen" while the page is about to do it itself (the button would turn into "Mark as unseen" under
+	// the pointer a moment later), nor after it has: once it ran, the header offers "Mark as unseen"; after Undo,
+	// "Mark as seen" is back.
 	const ackAction =
-		props.autoAcknowledged && props.ackAction?.kind === "mark_seen" ? null : props.ackAction;
+		(props.autoAcknowledged || props.autoAckArmed) && props.ackAction?.kind === "mark_seen"
+			? null
+			: props.ackAction;
 	const navigate = useNavigate();
 	const note = props.permissionWaitNote || props.notOwnerNote;
 	const ackTone = ackAction ? (ACK_TONE[ackAction.kind] ?? ACK_TONE.default) : "";

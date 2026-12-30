@@ -1193,7 +1193,7 @@ export function DashboardPage() {
 						/>
 					</div>
 					{currentLayout && moreStatsOpen && scope && (
-						<LazyUsageOverview scope={scope} viewerUserId={viewerUserId} />
+						<LazyUsageOverview scope={scope} viewerUserId={viewerUserId} embedded />
 					)}
 
 					{currentLayout ? (

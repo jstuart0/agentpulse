@@ -26,13 +26,40 @@ const VARIANT_LABEL: Record<UiVariant, string> = {
 const CLASSIC_REMOVAL_POLICY =
 	"Classic stays available as a choice for now. If it is ever removed, this page will say so well ahead of time.";
 
+/** The control a person pressed: the one to return focus to, since a toast's Undo or the closing drawer takes it away. */
+function pressedControl(): HTMLElement | null {
+	const el = document.activeElement;
+	return el instanceof HTMLElement && el !== document.body ? el : null;
+}
+
+/** After the switch has rendered: back to the pressed control if it is still there, else to `fallback`, else the page heading. */
+function restoreFocus(origin: HTMLElement | null, fallback?: () => HTMLElement | null): void {
+	requestAnimationFrame(() => {
+		const target =
+			origin?.isConnected === true
+				? origin
+				: (fallback?.() ?? document.querySelector<HTMLElement>("main h1"));
+		target?.focus({ preventScroll: true });
+	});
+}
+
+/** The phone drawer's button for the menu that opened it. */
+const drawerTrigger = () =>
+	document.querySelector<HTMLElement>('button[aria-controls="primary-navigation"]');
+
 export function useLayoutSwitch() {
 	const variant = useUiVariantStore((s) => s.variant);
 	const choose = useUiVariantStore((s) => s.choose);
 	const other: UiVariant = variant === "classic" ? "current" : "classic";
 
 	const apply = useCallback(
-		(next: UiVariant, undoable: boolean) => {
+		(
+			next: UiVariant,
+			undoable: boolean,
+			focus: { origin: HTMLElement | null; fallback?: () => HTMLElement | null } = {
+				origin: pressedControl(),
+			},
+		) => {
 			const previous = useUiVariantStore.getState().variant;
 			if (next === previous) return;
 			const stored = choose(next);
@@ -43,9 +70,13 @@ export function useLayoutSwitch() {
 					? `Switched to the ${VARIANT_LABEL[next]}.`
 					: `Switched to the ${VARIANT_LABEL[next]} until you reload; this browser wouldn't save it.`,
 				undoable
-					? { action: { label: "Undo", onClick: () => apply(previous, false) }, duration: 8000 }
+					? {
+							action: { label: "Undo", onClick: () => apply(previous, false, focus) },
+							duration: 8000,
+						}
 					: undefined,
 			);
+			restoreFocus(focus.origin, focus.fallback);
 		},
 		[choose],
 	);
@@ -74,7 +105,7 @@ export function LayoutSwitchPanel() {
 						}`}
 					>
 						{VARIANT_LABEL[option]}
-						{variant === option ? " (current choice)" : ""}
+						{variant === option ? " (in use)" : ""}
 					</button>
 				))}
 			</fieldset>
@@ -132,7 +163,7 @@ export function LayoutSwitchDrawerButton({ onDone }: { onDone?: () => void }) {
 		<button
 			type="button"
 			onClick={() => {
-				apply(other, true);
+				apply(other, true, { origin: null, fallback: drawerTrigger });
 				onDone?.();
 			}}
 			className="flex w-full min-h-11 items-center rounded-md px-3 text-sm text-muted-foreground hover:bg-accent hover:text-foreground focus:outline-none focus:ring-2 focus:ring-ring"

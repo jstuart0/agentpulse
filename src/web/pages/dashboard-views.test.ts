@@ -76,10 +76,10 @@ describe("the status chip", () => {
 
 	test("without a search: the label and the list's own total", () => {
 		expect(statusChipText({ label: "Waiting", listTotal: 68, cardCount: 68, search: "" })).toBe(
-			"Showing: Waiting (68)",
+			"Status: Waiting (68)",
 		);
 		expect(statusChipText({ label: "Waiting", listTotal: null, cardCount: 68, search: "" })).toBe(
-			"Showing: Waiting (68)",
+			"Status: Waiting (68)",
 		);
 	});
 

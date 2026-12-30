@@ -114,3 +114,24 @@ describe("phone header height and popup semantics (Phase 2 review findings 1 and
 		expect(html).toContain('aria-expanded="false"');
 	});
 });
+
+describe("the acknowledge button across the auto-acknowledge (M8)", () => {
+	const seen = { kind: "mark_seen", forOwnerName: null, onClick: () => {} };
+	const unseen = { kind: "mark_unseen", forOwnerName: null, onClick: () => {} };
+
+	test("while the page is about to mark it seen, there is no Mark as seen button to click", () => {
+		const html = render({ ackAction: seen, autoAckArmed: true });
+		expect(html).not.toContain("Mark as seen");
+	});
+
+	test("after it ran the header offers Mark as unseen; after Undo, Mark as seen is back", () => {
+		expect(render({ ackAction: unseen, autoAcknowledged: true })).toContain("Mark as unseen");
+		expect(render({ ackAction: seen, autoAcknowledged: false, autoAckArmed: false })).toContain(
+			"Mark as seen",
+		);
+	});
+
+	test("a viewer who can't be auto-acknowledged still gets the button", () => {
+		expect(render({ ackAction: seen })).toContain("Mark as seen");
+	});
+});

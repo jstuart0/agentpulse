@@ -752,4 +752,13 @@ describe("the Current layout's grouped cards", () => {
 			{ kind: "group", group: "e" },
 		]);
 	});
+	test("a run of row groups carries one label naming what the rows are", async () => {
+		const { rowRunLabel } = await import("./dashboard-groups.js");
+		expect(["project", "user", "agent", "machine"].map((g) => rowRunLabel(g as never))).toEqual([
+			"Other projects",
+			"Other people",
+			"Other agents",
+			"Other machines",
+		]);
+	});
 });

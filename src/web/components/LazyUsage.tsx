@@ -7,7 +7,11 @@ const Overview = lazy(parts);
 const Chip = lazy(() => parts().then((m) => ({ default: m.SessionUsageChip })));
 
 /** The dashboard's usage parts load on demand so the dashboard chunk stays small (AGEN-164). */
-export function LazyUsageOverview(props: { scope: DashboardScope; viewerUserId: string | null }) {
+export function LazyUsageOverview(props: {
+	scope: DashboardScope;
+	viewerUserId: string | null;
+	embedded?: boolean;
+}) {
 	return (
 		<Suspense fallback={null}>
 			<Overview {...props} />

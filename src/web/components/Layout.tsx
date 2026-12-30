@@ -602,8 +602,9 @@ export function Layout() {
 						<SessionListBar />
 					</Suspense>
 				)}
-				{introPending && <LayoutIntroSlot />}
 				<main className="flex-1 overflow-x-hidden overflow-y-auto bg-dots">
+					{/* Inside main, so keyboard focus meets it with the page content instead of skipping past it. */}
+					{introPending && <LayoutIntroSlot />}
 					<Outlet />
 				</main>
 			</div>

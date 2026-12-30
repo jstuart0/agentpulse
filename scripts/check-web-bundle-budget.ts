@@ -91,7 +91,7 @@
  * Layout-nav.test.tsx renders them without lazy chunks), so index grew again, to 125,112 (+712 on the list's 124,400); the
  * limit moved to 125,400. The plan's "about 500 bytes eager" was exceeded by the nav grouping (section data, the icon
  * component, three icon paths); everything else is lazy. OpenSessionsRow carries the pinned-row choice and its Settings
- * toggle (1,202; the limit moved to 1,350) and LayoutSwitch a lazy boundary for the toggle (1,374; limit 1,500).
+ * toggle (1,202; the limit moved to 1,320) and LayoutSwitch a lazy boundary for the toggle and the focus return after a switch (1,590; limit 1,740).
  * The dialog must not be in index: `DIALOG_MARKERS` below are strings only the dialog chunk may carry.
  * AGEN-183 phase 1 (a real line diff in the tool block: the Myers diff, the shared diff renderer and the hidden
  * character markers) measured SessionDetailPage 40,107 (+1,353 on a base build of 38,754). The limit moved to
@@ -147,7 +147,7 @@ export const BUDGETS: Budget[] = [
 	{ chunk: "AnalysisPage", maxGzip: 18_300, measured: 17_966 },
 	// AGEN-188 phase 0: the layout switch and its boot work are lazy chunks; the entry carries the load snapshot, the
 	// hook that asks for the boot work and two slots (index grew about 540 bytes, under its limit).
-	{ chunk: "LayoutSwitch", maxGzip: 1_500, measured: 1_374 },
+	{ chunk: "LayoutSwitch", maxGzip: 1_740, measured: 1_590 },
 	{ chunk: "layoutBoot", maxGzip: 400, measured: 376 },
 	// AGEN-188 phase 2: the shared tab list (a chunk both layouts and the dashboard share), and the Current-only
 	// pieces, each loaded only for what needs it: the header with its tab bar and toolbar, the open-session row, and the
