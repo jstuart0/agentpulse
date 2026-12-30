@@ -94,6 +94,7 @@ export type WorkspaceTabId =
 	| "overview"
 	| "summary"
 	| "activity"
+	| "changes"
 	| "notes"
 	| "instructions"
 	| "launch"
@@ -103,6 +104,7 @@ export const WORKSPACE_TAB_ORDER: readonly WorkspaceTabId[] = [
 	"overview",
 	"summary",
 	"activity",
+	"changes",
 	"notes",
 	"instructions",
 	"launch",

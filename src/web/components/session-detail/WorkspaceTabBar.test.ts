@@ -34,6 +34,7 @@ describe("WorkspaceTabBar", () => {
 			"Overview",
 			"Summary",
 			"Activity",
+			"Changes",
 			"Notes",
 			"CLAUDE.md",
 			"Launch",
@@ -48,6 +49,7 @@ describe("WorkspaceTabBar", () => {
 			expect(labels(html), availability).toEqual([
 				"Overview",
 				"Activity",
+				"Changes",
 				"Notes",
 				"CLAUDE.md",
 				"Launch",
@@ -56,13 +58,13 @@ describe("WorkspaceTabBar", () => {
 		}
 		expect(
 			labels(render({ hasLaunch: false, aiTabEnabled: false, summaryAvailable: false })),
-		).toEqual(["Overview", "Activity", "Notes", "CLAUDE.md"]);
+		).toEqual(["Overview", "Activity", "Changes", "Notes", "CLAUDE.md"]);
 	});
 
 	test("every tab is a real button; the active one says so to assistive technology", () => {
 		const html = render({ active: "summary" });
 		const buttons = [...html.matchAll(/<button[^>]*>/g)].map((m) => m[0]);
-		expect(buttons).toHaveLength(7);
+		expect(buttons).toHaveLength(8);
 		for (const b of buttons) expect(b).toContain('type="button"');
 		expect(buttons.filter((b) => b.includes('aria-current="page"'))).toHaveLength(1);
 		expect(html).toMatch(/<button[^>]*aria-current="page"[^>]*>\s*<span>Summary</);

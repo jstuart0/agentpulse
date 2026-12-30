@@ -36,4 +36,11 @@ describe("ToolCallBlock diffs", () => {
 		expect(edit(half, half)).toContain("No changes");
 		expect(edit(half, `${half}y`)).toContain("Too large to compare here");
 	});
+
+	test("says so when a diff wasn't exact", () => {
+		const lines = (prefix: string) =>
+			Array.from({ length: 700 }, (_, i) => `${prefix}${i}`).join("\n");
+		expect(edit(lines("a"), lines("b"))).toContain("Too different to compare line by line");
+		expect(edit("a", "b")).not.toContain("Too different");
+	});
 });

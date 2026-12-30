@@ -80,6 +80,10 @@
  * AGEN-183 phase 1 (a real line diff in the tool block: the Myers diff, the shared diff renderer and the hidden
  * character markers) measured SessionDetailPage 40,107 (+1,353 on a base build of 38,754). The limit moved to
  * 40,400 (measured + about 300).
+ * AGEN-183 phase 4 (the Changes tab: its own lazy chunk, SessionChangesTab, measured 7,004) added to the
+ * session page only the lazy boundary and its panel branch, the newest-edit check with the shared file-change
+ * module it reads, the tab button's scroll into view and the "Too different" note: SessionDetailPage measured
+ * 40,770, so its limit moved to 41,100 (measured + about 330). index is 122,041 and was not moved.
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -103,8 +107,9 @@ export interface Finding {
 }
 
 export const BUDGETS: Budget[] = [
-	{ chunk: "SessionDetailPage", maxGzip: 40_400, measured: 40_107 },
+	{ chunk: "SessionDetailPage", maxGzip: 41_100, measured: 40_770 },
 	{ chunk: "SessionSummaryTab", maxGzip: 12_500, measured: 11_582 },
+	{ chunk: "SessionChangesTab", maxGzip: 7_400, measured: 7_004 },
 	{ chunk: "CodexApprovalCard", maxGzip: 15_300, measured: 15_022 },
 	{ chunk: "SessionTakeoverCard", maxGzip: 8_200, measured: 7_904 },
 	// AGEN-164: +200 over the quick-launch limit (27,200). It pays for the usage overview and the card chip lazy

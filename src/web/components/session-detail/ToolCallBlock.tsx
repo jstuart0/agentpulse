@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { lineDiff } from "../../../shared/line-diff.js";
 import type { SessionEvent } from "../../../shared/types.js";
-import { DiffLines } from "./DiffLines.js";
+import { DiffLines, TOO_DIFFERENT } from "./DiffLines.js";
 
 const MAX_INLINE_LINES = 20;
 const MAX_INLINE_CHARS = 1200;
@@ -97,7 +97,7 @@ function DiffView({ oldStr, newStr }: { oldStr: string; newStr: string }) {
 			</div>
 		);
 	}
-	const { added, removed, lines } = diff;
+	const { added, removed, lines, exact } = diff;
 	const shouldCollapse = !expanded && lines.length > MAX_INLINE_LINES;
 	const summary =
 		[
@@ -113,6 +113,7 @@ function DiffView({ oldStr, newStr }: { oldStr: string; newStr: string }) {
 				<span className="mr-1">⎿</span>
 				{summary}
 			</div>
+			{!exact && <div className="pl-4 text-muted-foreground italic">{TOO_DIFFERENT}</div>}
 			<div className="mt-1 pl-4 border-l border-border/50">
 				<DiffLines lines={lines} limit={expanded ? lines.length : MAX_INLINE_LINES} />
 				{shouldCollapse && (

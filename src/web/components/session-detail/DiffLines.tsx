@@ -1,6 +1,9 @@
 import type { DiffLine } from "../../../shared/line-diff.js";
 import { visibleText } from "../../lib/visible-text.js";
 
+/** Said wherever a diff is every old line removed and every new line added. */
+export const TOO_DIFFERENT = "Too different to compare line by line";
+
 /** A longer line is cut on screen. */
 export const MAX_LINE_CHARS = 2_000;
 
