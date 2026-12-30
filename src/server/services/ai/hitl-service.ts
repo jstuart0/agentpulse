@@ -1,23 +1,16 @@
-import type { SQL } from "drizzle-orm";
-import {
-	and,
-	desc,
-	eq,
-	gt,
-	inArray,
-	isNotNull,
-	isNull,
-	like,
-	lte,
-	not,
-	notLike,
-	or,
-	sql,
-} from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import type { HitlReplyKind } from "../../../shared/types.js";
 import { getDb } from "../../db/client.js";
 import { aiHitlRequests } from "../../db/schema/index.js";
 import { notifyInboxChanged } from "../notifier.js";
+import {
+	HITL_TTL_MS,
+	broadcastWatcherChange,
+	openRequestCondition,
+	overdue,
+} from "../watcher-open.js";
+
+export { HITL_TTL_MS };
 
 export type HitlStatus =
 	| "draft"
@@ -72,12 +65,6 @@ function toRecord(row: typeof aiHitlRequests.$inferSelect): HitlRequestRecord {
 }
 
 /**
- * How long an open request can still be answered. An answer sends a prompt the watcher wrote for the
- * session as it was then; a day later that is a guess about a different moment.
- */
-export const HITL_TTL_MS = 24 * 60 * 60 * 1000;
-
-/**
  * When a request stops being answerable: its `expiresAt`, or for a request opened before expiry existed
  * (no `expiresAt`), a day after it was created.
  */
@@ -89,25 +76,6 @@ export function effectiveExpiry(row: { expiresAt: string | null; createdAt: stri
 			: `${row.createdAt.replace(" ", "T")}Z`,
 	);
 	return created + HITL_TTL_MS;
-}
-
-/** Rows whose time is up, in SQL: past `expires_at`, or with none and created more than a day ago. */
-function overdue(now: Date): SQL {
-	const nowIso = now.toISOString();
-	const cutoff = new Date(now.getTime() - HITL_TTL_MS);
-	const cutoffIso = cutoff.toISOString();
-	const cutoffSpace = `${cutoffIso.slice(0, 10)} ${cutoffIso.slice(11, 19)}`;
-	return or(
-		and(isNotNull(aiHitlRequests.expiresAt), lte(aiHitlRequests.expiresAt, nowIso)),
-		and(
-			isNull(aiHitlRequests.expiresAt),
-			// created_at is an ISO string when the service wrote it and "YYYY-MM-DD HH:MM:SS" when the database did
-			or(
-				and(like(aiHitlRequests.createdAt, "%T%"), lte(aiHitlRequests.createdAt, cutoffIso)),
-				and(notLike(aiHitlRequests.createdAt, "%T%"), lte(aiHitlRequests.createdAt, cutoffSpace)),
-			),
-		),
-	) as SQL;
 }
 
 /**
@@ -125,7 +93,7 @@ export async function openHitlRequest(input: {
 	promptSha256?: string | null;
 	approvable?: boolean | null;
 }): Promise<HitlRequestRecord> {
-	await supersedeOpenHitl(input.sessionId);
+	await supersedeOpenRows(input.sessionId);
 	const now = new Date().toISOString();
 	const [row] = await getDb()
 		.insert(aiHitlRequests)
@@ -143,11 +111,11 @@ export async function openHitlRequest(input: {
 			updatedAt: now,
 		})
 		.returning();
+	await broadcastWatcherChange([input.sessionId]);
 	return toRecord(row);
 }
 
-/** Mark any open HITL for this session as superseded. Returns count updated. */
-export async function supersedeOpenHitl(sessionId: string): Promise<number> {
+async function supersedeOpenRows(sessionId: string): Promise<number> {
 	const now = new Date().toISOString();
 	const rows = await getDb()
 		.update(aiHitlRequests)
@@ -159,6 +127,13 @@ export async function supersedeOpenHitl(sessionId: string): Promise<number> {
 	return rows.length;
 }
 
+/** Mark any open HITL for this session as superseded, and tell open clients when one was. Returns count updated. */
+export async function supersedeOpenHitl(sessionId: string): Promise<number> {
+	const changed = await supersedeOpenRows(sessionId);
+	if (changed > 0) await broadcastWatcherChange([sessionId]);
+	return changed;
+}
+
 export async function getHitlRequest(id: string): Promise<HitlRequestRecord | null> {
 	const [row] = await getDb()
 		.select()
@@ -168,6 +143,10 @@ export async function getHitlRequest(id: string): Promise<HitlRequestRecord | nu
 	return row ? toRecord(row) : null;
 }
 
+/**
+ * The request a decision on this proposal is about, overdue or not: the decision service finds it here
+ * and then refuses an overdue one as `expired`, so this reader deliberately does not hide it.
+ */
 export async function getOpenHitlForProposal(
 	proposalId: string,
 ): Promise<HitlRequestRecord | null> {
@@ -185,9 +164,7 @@ export async function getOpenHitlForSession(sessionId: string): Promise<HitlRequ
 	const [row] = await getDb()
 		.select()
 		.from(aiHitlRequests)
-		.where(
-			and(eq(aiHitlRequests.sessionId, sessionId), eq(aiHitlRequests.status, "awaiting_reply")),
-		)
+		.where(and(eq(aiHitlRequests.sessionId, sessionId), openRequestCondition(new Date())))
 		.orderBy(desc(aiHitlRequests.createdAt))
 		.limit(1);
 	return row ? toRecord(row) : null;
@@ -198,12 +175,7 @@ export async function listOpenHitlForSessions(sessionIds: string[]): Promise<Hit
 	const rows = await getDb()
 		.select()
 		.from(aiHitlRequests)
-		.where(
-			and(
-				inArray(aiHitlRequests.sessionId, sessionIds),
-				eq(aiHitlRequests.status, "awaiting_reply"),
-			),
-		);
+		.where(and(inArray(aiHitlRequests.sessionId, sessionIds), openRequestCondition(new Date())));
 	return rows.map(toRecord);
 }
 
@@ -213,7 +185,7 @@ export async function listAllOpenHitl(limit = 100, offset = 0): Promise<HitlRequ
 		.select()
 		.from(aiHitlRequests)
 		// An overdue request the sweep hasn't closed yet is not offered: it can't be answered.
-		.where(and(eq(aiHitlRequests.status, "awaiting_reply"), not(overdue(new Date()))))
+		.where(openRequestCondition(new Date()))
 		.orderBy(desc(aiHitlRequests.createdAt))
 		.limit(limit)
 		.offset(offset);
@@ -229,6 +201,7 @@ export async function expireOverdueHitl(): Promise<number> {
 		.where(and(eq(aiHitlRequests.status, "awaiting_reply"), overdue(now)))
 		.returning({ sessionId: aiHitlRequests.sessionId });
 	for (const sessionId of new Set(rows.map((r) => r.sessionId))) notifyInboxChanged({ sessionId });
+	await broadcastWatcherChange(rows.map((r) => r.sessionId));
 	return rows.length;
 }
 
@@ -260,8 +233,10 @@ export async function claimHitl(input: {
 				or(isNull(aiHitlRequests.expiresAt), gt(aiHitlRequests.expiresAt, claimedAt)),
 			),
 		)
-		.returning({ id: aiHitlRequests.id });
-	return rows.length > 0 ? { claimedAt } : null;
+		.returning({ sessionId: aiHitlRequests.sessionId });
+	if (rows.length === 0) return null;
+	await broadcastWatcherChange(rows.map((r) => r.sessionId));
+	return { claimedAt };
 }
 
 /**
@@ -293,7 +268,9 @@ export async function releaseHitlClaim(input: {
 				),
 			)
 			.returning({ id: aiHitlRequests.id });
-		return rows.length > 0;
+		if (rows.length === 0) return false;
+		await broadcastWatcherChange([input.sessionId]);
+		return true;
 	} catch {
 		// A request opened between the check and the update trips the one-open-per-session index.
 		return false;
@@ -309,8 +286,10 @@ export async function closeOpenHitl(
 		.update(aiHitlRequests)
 		.set({ status, updatedAt: new Date().toISOString() })
 		.where(and(eq(aiHitlRequests.id, id), eq(aiHitlRequests.status, "awaiting_reply")))
-		.returning({ id: aiHitlRequests.id });
-	return rows.length > 0;
+		.returning({ sessionId: aiHitlRequests.sessionId });
+	if (rows.length === 0) return false;
+	await broadcastWatcherChange(rows.map((r) => r.sessionId));
+	return true;
 }
 
 /** Suffix on `telegram_sent_at` that marks a copy sent to Discord (a bare ISO time is Telegram's). */

@@ -22,7 +22,7 @@
  * observed session to a host) isn't a launch: it has its own rules below (`mayBindSession`,
  * `mayBindToHost`), stricter than both.
  */
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { type SQL, and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
 	FORK_OPTIONS_CONSENT_KEY,
 	forkOptionsAreOff,
@@ -120,6 +120,20 @@ export function canReadSession(actor: Actor, session: { ownerUserId?: string | n
 	// A row with no owner field is not "unowned" (null): only an admin reads it.
 	if (session.ownerUserId === undefined) return actor.role === "admin";
 	return isOwnerOrAdmin(actor, session.ownerUserId, true);
+}
+
+/**
+ * `canReadSession` as a predicate over `sessions`, for a query that must return only what the actor
+ * may read. The same four rules, in the same order: a role of `none` reads nothing; solo reads
+ * everything; an admin reads everything; otherwise the owner reads their own, and an identified
+ * member also reads the unowned. An actor whose mode is unknown is judged as in team mode. There is
+ * no "row without an owner field" here: the column is always there, and null means unowned.
+ */
+export function readableByCondition(actor: Actor): SQL {
+	if (actor.role === "none") return sql`1 = 0`;
+	if (actor.mode === "solo" || actor.role === "admin") return sql`1 = 1`;
+	if (actor.userId === null) return sql`1 = 0`;
+	return or(eq(sessions.ownerUserId, actor.userId), isNull(sessions.ownerUserId)) as SQL;
 }
 
 /**
