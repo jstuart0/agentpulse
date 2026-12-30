@@ -4,9 +4,17 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
+import { renderToStaticMarkup } from "react-dom/server";
 import "../db/__test_db.js";
 import type { FileChangeDetail, FileChangeIndex } from "../../shared/file-changes.js";
 
+const { ChangesView, OpenFile } = await import(
+	"../../web/components/session-detail/SessionChangesTab.js"
+);
+const { buildSections, fromPage } = await import(
+	"../../web/components/session-detail/file-changes-view.js"
+);
+const { INITIAL_STATE } = await import("../../web/components/session-detail/useFileChanges.js");
 const { config } = await import("../config.js");
 const { initializeDatabase } = await import("../db/client.js");
 const { ingest, getInFlightCount } = await import("./ingest.js");
@@ -159,6 +167,35 @@ describe("hook posts come back from both file-change reads", () => {
 			expect(text).toContain("[REDACTED");
 			expect(text).toContain("src/a.ts");
 			expect(text + JSON.stringify(index)).not.toContain(SECRET);
+
+			const tab = renderToStaticMarkup(
+				<ChangesView
+					state={{ ...INITIAL_STATE, phase: "ready", list: fromPage(index) }}
+					actions={{} as never}
+					subject={{ agentType: "claude_code", managed: false, fork: false }}
+					cwd="/repo"
+					announce={() => {}}
+				/>,
+			);
+			expect(tab).toMatch(/<h2[^>]*>.*add the key<\/h2>/);
+			expect(tab).toContain("1 file · +1 \u22121");
+			expect(tab).toContain('aria-label="src/a.ts, 1 edit, 1 line added, 1 removed"');
+
+			const row = buildSections(fromPage(index))[0]?.files[0];
+			const open = renderToStaticMarkup(
+				<OpenFile
+					row={row as never}
+					details={new Map(detail.edits.map((e) => [e.eventId, e]))}
+					status={{ loading: false, failed: false, more: 0 }}
+					onMore={() => {}}
+					onRetry={() => {}}
+				/>,
+			);
+			expect(open).toContain("const key = &#x27;&#x27;;");
+			expect(open).toContain("const key = &#x27;[REDACTED");
+			expect(open).toContain("Added ");
+			expect(open).toContain("Removed ");
+			expect(tab + open).not.toContain(SECRET);
 		});
 	}
 });
