@@ -48,6 +48,7 @@ import { type DashboardScope, OWNER_ALL, OWNER_ME, personOwnerId } from "../lib/
 import { hasPendingQuickLaunch } from "../lib/quick-launch-pending-check.js";
 import { canAcknowledgeSession, cn, formatDuration } from "../lib/utils.js";
 import { useConnectionStore } from "../stores/connection-store.js";
+import { useDashboardScopeStore } from "../stores/dashboard-scope-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useUiPrefsStore } from "../stores/ui-prefs-store.js";
 import { useUiVariantStore } from "../stores/ui-variant-store.js";
@@ -206,11 +207,16 @@ export function DashboardPage() {
 	);
 	useNoteUnknownOwners([personOwnerId(owner)]);
 
-	const [filter, setFilter] = useState<string>("active");
-	// Single-select operational status filter, driven by the four status cards.
-	// Only meaningful on the Active tab; selecting a card switches to it.
-	const [statusFilter, setStatusFilter] = useState<ActiveOperationalStatus | null>(null);
-	const [search, setSearch] = useState("");
+	// The tab, the status card and the search text live in the dashboard scope store, so the session list beside
+	// session pages describes the same view. The status filter is single-select, driven by the four status cards,
+	// and only meaningful on the Active tab; selecting a card switches to it.
+	const filter = useDashboardScopeStore((s) => s.tab);
+	const setFilter = useDashboardScopeStore((s) => s.setTab);
+	const statusFilter = useDashboardScopeStore((s) => s.statusFilter);
+	const setStatusFilter = useDashboardScopeStore((s) => s.setStatusFilter);
+	const toggleStatusInStore = useDashboardScopeStore((s) => s.toggleStatusFilter);
+	const search = useDashboardScopeStore((s) => s.search);
+	const setSearch = useDashboardScopeStore((s) => s.setSearch);
 	// AGEN: the server-bound search (useOperationalSessionList's `q`) is
 	// debounced so a fast typist doesn't fire one request per keystroke —
 	// the client-side filter over already-loaded rows below still reacts to
@@ -622,7 +628,7 @@ export function DashboardPage() {
 
 	function toggleStatusFilter(status: ActiveOperationalStatus) {
 		setFilter("active");
-		setStatusFilter((current) => (current === status ? null : status));
+		toggleStatusInStore(status);
 		// Narrow screens: bring the list into view so selecting a card (which
 		// may be above the fold relative to the grid) doesn't leave the
 		// person wondering whether anything happened.
