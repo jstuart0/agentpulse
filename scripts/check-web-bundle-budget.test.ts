@@ -57,6 +57,8 @@ describe("checkBudget", () => {
 			"OpenSessionsRow",
 			"LayoutIntroBanner",
 			"layoutIntro",
+			"SessionListChrome",
+			"SettingsIndex",
 		]);
 		for (const b of BUDGETS) expect(b.maxGzip).toBeGreaterThan(0);
 	});
@@ -70,12 +72,12 @@ describe("CodexApprovalCard (AGEN-87)", () => {
 		expect(row?.maxGzip).toBeGreaterThan(0);
 	});
 
-	test("the entry chunk and the session page are held at their limits (index 124,100 for AGEN-188 phase 3: the intro strip's slot and the store flag measured 123,839 on 123,674 (AGEN-155 phase 3: the update store, sync, badge, notices and their copy took it from 119,678); session page 41,700 after AGEN-188 phase 2 (the layout seam and failure summary boundary): 41,337 measured, 40,770 before; see the budget file)", () => {
+	test("the entry chunk and the session page are held at their limits (index 125,400 for AGEN-188 phase 4 (the list's store and feeds, the grouped nav, the last-layout hint: measured 125,112), 124,100 for AGEN-188 phase 3: the intro strip's slot and the store flag measured 123,839 on 123,674 (AGEN-155 phase 3: the update store, sync, badge, notices and their copy took it from 119,678); session page 41,700 after AGEN-188 phase 2 (the layout seam and failure summary boundary): 41,337 measured, 40,770 before; see the budget file)", () => {
 		const index = BUDGETS.find((b) => b.chunk === "index");
 		const page = BUDGETS.find((b) => b.chunk === "SessionDetailPage");
-		expect(index?.measured as number).toBeLessThanOrEqual(123_839);
-		expect(index?.maxGzip as number).toBeLessThanOrEqual(124_100);
-		expect(page?.maxGzip as number).toBeLessThanOrEqual(41_700);
+		expect(index?.measured as number).toBeLessThanOrEqual(125_112);
+		expect(index?.maxGzip as number).toBeLessThanOrEqual(125_400);
+		expect(page?.maxGzip as number).toBeLessThanOrEqual(41_800);
 	});
 
 	test("the take-over card is a lazy chunk with a row of its own (AGEN-115); its limit rose to 6,700 and then 6,950 for AGEN-117 P6's dialog, machine-list copy and the review's fixes, and 8,200 for AGEN-120/121's opt-in options and consent copy", () => {

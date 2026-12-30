@@ -87,6 +87,11 @@
  * AGEN-188 phase 4 step 0 and H6 (the last-layout hint that stops a Classic viewer's flash of Current; the session list's
  * store, feeds and slots) measured index 124,400 (+556 on 123,844), SessionDetailPage 41,725 (+32 on 41,693, shared
  * modules shifting between chunks) and CurrentSessionHeader 4,803; limits moved to 124,700, 41,800 and 4,900.
+ * AGEN-188 phase 4 (M1, the pinned row, M9): the grouped nav is eager (the sidebar and drawer must render with the page, and
+ * Layout-nav.test.tsx renders them without lazy chunks), so index grew again, to 125,112 (+712 on the list's 124,400); the
+ * limit moved to 125,400. The plan's "about 500 bytes eager" was exceeded by the nav grouping (section data, the icon
+ * component, three icon paths); everything else is lazy. OpenSessionsRow carries the pinned-row choice and its Settings
+ * toggle (1,202; the limit moved to 1,350) and LayoutSwitch a lazy boundary for the toggle (1,374; limit 1,500).
  * The dialog must not be in index: `DIALOG_MARKERS` below are strings only the dialog chunk may carry.
  * AGEN-183 phase 1 (a real line diff in the tool block: the Myers diff, the shared diff renderer and the hidden
  * character markers) measured SessionDetailPage 40,107 (+1,353 on a base build of 38,754). The limit moved to
@@ -131,7 +136,7 @@ export const BUDGETS: Budget[] = [
 	// boundaries (about 104 bytes measured at 3184653e: 27,175 on main, 27,304 with usage) plus a small allowance;
 	// the usage code itself lives in the UsageOverview chunk.
 	{ chunk: "DashboardPage", maxGzip: 28_400, measured: 28_076 },
-	{ chunk: "index", maxGzip: 124_700, measured: 124_400 },
+	{ chunk: "index", maxGzip: 125_400, measured: 125_112 },
 	{ chunk: "SetupPage", maxGzip: 10_300, measured: 9_774 },
 	{ chunk: "OpenCodePluginFiles", maxGzip: 24_000, measured: 23_905 },
 	{ chunk: "NewSessionDialog", maxGzip: 10_800, measured: 9_912 },
@@ -142,7 +147,7 @@ export const BUDGETS: Budget[] = [
 	{ chunk: "AnalysisPage", maxGzip: 18_300, measured: 17_966 },
 	// AGEN-188 phase 0: the layout switch and its boot work are lazy chunks; the entry carries the load snapshot, the
 	// hook that asks for the boot work and two slots (index grew about 540 bytes, under its limit).
-	{ chunk: "LayoutSwitch", maxGzip: 1_308, measured: 1_189 },
+	{ chunk: "LayoutSwitch", maxGzip: 1_500, measured: 1_374 },
 	{ chunk: "layoutBoot", maxGzip: 400, measured: 376 },
 	// AGEN-188 phase 2: the shared tab list (a chunk both layouts and the dashboard share), and the Current-only
 	// pieces, each loaded only for what needs it: the header with its tab bar and toolbar, the open-session row, and the
@@ -152,7 +157,7 @@ export const BUDGETS: Budget[] = [
 	{ chunk: "CurrentSessionHeader", maxGzip: 4_900, measured: 4_803 },
 	// Phase 2 review finding 4: a failed tool call names its command and first error line (about 330 bytes of text building).
 	{ chunk: "FailureSummary", maxGzip: 1_500, measured: 1_402 },
-	{ chunk: "OpenSessionsRow", maxGzip: 650, measured: 595 },
+	{ chunk: "OpenSessionsRow", maxGzip: 1_320, measured: 1_202 },
 	// AGEN-188 phase 3 (the release flip): the one-time "the default layout changed" strip and the small rules
 	// it shares with the boot work (a separate chunk, so the boot chunk and the strip load it once). The dashboard grew
 	// about 450 bytes (the Current summary, the grouped-card drop and row treatment, the usage toggle, the Total
@@ -164,6 +169,8 @@ export const BUDGETS: Budget[] = [
 	// controller, the model and the panel), loaded only for the Current layout on a session page. The entry
 	// carries the list's small store, the live-row and gone-session feeds and two lazy slots in Layout.
 	{ chunk: "SessionListChrome", maxGzip: 5_500, measured: 5_150 },
+	// AGEN-188 phase 4 (M9): the Settings section index, loaded only for the Current layout on the Settings page.
+	{ chunk: "SettingsIndex", maxGzip: 1_050, measured: 954 },
 ];
 
 /** Text only the New session dialog may carry: finding it in the entry or dashboard chunk means it went eager. */

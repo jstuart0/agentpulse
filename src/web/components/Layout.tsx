@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import brandIcon from "../assets/agentpulse-icon.svg";
@@ -54,9 +54,49 @@ function loadSidebarCollapsed(): boolean {
 type NavItem = {
 	to: string;
 	label: string;
+	/** An SVG path. */
 	icon: string;
 	labsFlag?: LabsFlag;
 };
+
+/** Current layout (M1): one grouping, Work / Library / Setup, on the desktop sidebar and the phone drawer. */
+const WORK_PATHS = ["/", "/inbox", "/ask", "/search"];
+const LIBRARY_PATHS = ["/projects", "/templates", "/analysis", "/digest"];
+
+const SETUP_ICONS = {
+	hosts:
+		"M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2",
+	setup: "M13 10V3L4 14h7v7l9-11h-7z",
+	settings:
+		"M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065zM15 12a3 3 0 11-6 0 3 3 0 016 0z",
+};
+
+function setupIcon(to: string): string {
+	return to === "/hosts"
+		? SETUP_ICONS.hosts
+		: to === "/setup"
+			? SETUP_ICONS.setup
+			: SETUP_ICONS.settings;
+}
+
+function NavIcon({ item, className }: { item: NavItem; className: string }) {
+	return (
+		<svg
+			className={className}
+			fill="none"
+			viewBox="0 0 24 24"
+			stroke="currentColor"
+			strokeWidth={1.5}
+		>
+			<path strokeLinecap="round" strokeLinejoin="round" d={item.icon} />
+		</svg>
+	);
+}
+
+interface NavSection {
+	label: string | null;
+	items: NavItem[];
+}
 
 export const navItems: NavItem[] = [
 	{
@@ -202,6 +242,24 @@ export function Layout() {
 		(item) => !item.labsFlag || labsFlags === null || labsFlags[item.labsFlag] !== false,
 	);
 
+	// One rule for Labs items in the Current layout: shown only while the flag is explicitly on (hidden while flags
+	// load), and each carries the Labs badge. Classic keeps its older rule above.
+	const inLabsOrCore = (item: NavItem) => !item.labsFlag || labsFlags?.[item.labsFlag] === true;
+	const byPaths = (paths: string[]) =>
+		paths
+			.map((to) => navItems.find((item) => item.to === to))
+			.filter((item): item is NavItem => item !== undefined && inLabsOrCore(item));
+	const sections: NavSection[] = currentLayout
+		? [
+				{ label: "Work", items: byPaths(WORK_PATHS) },
+				{ label: "Library", items: byPaths(LIBRARY_PATHS) },
+				{
+					label: "Setup",
+					items: drawer.links.map((link) => ({ ...link, icon: setupIcon(link.to) })),
+				},
+			]
+		: [{ label: null, items: visibleNavItems }];
+
 	useEffect(() => {
 		try {
 			localStorage.setItem(SIDEBAR_STORAGE_KEY, sidebarCollapsed ? "1" : "0");
@@ -300,58 +358,71 @@ export function Layout() {
 								</div>
 							)}
 
-							{visibleNavItems.map((item, index) => (
-								<Link
-									key={item.to}
-									to={item.to}
-									aria-current={navItemCurrent(item.to, location.pathname) ? "page" : undefined}
-									ref={index === 0 ? firstNavItemRef : undefined}
-									onClick={() => setMobileMenuOpen(false)}
-									className={cn(
-										"flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all",
-										navItemCurrent(item.to, location.pathname)
-											? "bg-primary/10 text-primary glow-primary-sm"
-											: "text-muted-foreground hover:text-foreground hover:bg-accent/50",
+							{sections.map((section, sectionIndex) => (
+								<Fragment key={section.label ?? "all"}>
+									{section.label && (
+										<div
+											className={cn(
+												"px-3 pb-1 text-[10px] uppercase tracking-wider text-muted-foreground",
+												sectionIndex === 0 ? "pt-1" : "pt-3",
+											)}
+										>
+											{section.label}
+										</div>
 									)}
-								>
-									<svg
-										className="w-4 h-4 flex-shrink-0"
-										fill="none"
-										viewBox="0 0 24 24"
-										stroke="currentColor"
-										strokeWidth={1.5}
-									>
-										<path strokeLinecap="round" strokeLinejoin="round" d={item.icon} />
-									</svg>
-									<span className="flex-1">{item.label}</span>
-									{item.to === "/inbox" && inboxIndicator && (
-										<InboxNavPills total={inboxIndicator.total} hasNew={inboxIndicator.hasNew} />
-									)}
-									{item.labsFlag && <LabsBadge />}
-								</Link>
+									{section.items.map((item, index) => (
+										<Link
+											key={item.to}
+											to={item.to}
+											aria-current={navItemCurrent(item.to, location.pathname) ? "page" : undefined}
+											ref={sectionIndex === 0 && index === 0 ? firstNavItemRef : undefined}
+											onClick={() => setMobileMenuOpen(false)}
+											className={cn(
+												"flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all",
+												navItemCurrent(item.to, location.pathname)
+													? "bg-primary/10 text-primary glow-primary-sm"
+													: "text-muted-foreground hover:text-foreground hover:bg-accent/50",
+											)}
+										>
+											<NavIcon item={item} className="w-4 h-4 flex-shrink-0" />
+											<span className="flex-1">{item.label}</span>
+											{item.to === "/inbox" && inboxIndicator && (
+												<InboxNavPills
+													total={inboxIndicator.total}
+													hasNew={inboxIndicator.hasNew}
+												/>
+											)}
+											{item.labsFlag && <LabsBadge />}
+										</Link>
+									))}
+								</Fragment>
 							))}
 
 							<div className="mt-2 pt-2 border-t border-border/70 space-y-0.5">
-								<div className="px-3 py-1 text-[10px] uppercase tracking-wider text-muted-foreground">
-									{drawer.heading}
-								</div>
-								{drawer.links.map((item) => (
-									<NavLink
-										key={item.to}
-										to={item.to}
-										onClick={() => setMobileMenuOpen(false)}
-										className={({ isActive }) =>
-											cn(
-												"block rounded-lg px-3 py-2 text-sm transition-all",
-												isActive
-													? "bg-primary/10 text-primary"
-													: "text-muted-foreground hover:text-foreground hover:bg-accent/50",
-											)
-										}
-									>
-										{item.label}
-									</NavLink>
-								))}
+								{!currentLayout && (
+									<>
+										<div className="px-3 py-1 text-[10px] uppercase tracking-wider text-muted-foreground">
+											{drawer.heading}
+										</div>
+										{drawer.links.map((item) => (
+											<NavLink
+												key={item.to}
+												to={item.to}
+												onClick={() => setMobileMenuOpen(false)}
+												className={({ isActive }) =>
+													cn(
+														"block rounded-lg px-3 py-2 text-sm transition-all",
+														isActive
+															? "bg-primary/10 text-primary"
+															: "text-muted-foreground hover:text-foreground hover:bg-accent/50",
+													)
+												}
+											>
+												{item.label}
+											</NavLink>
+										))}
+									</>
+								)}
 								<LayoutSwitchDrawerSlot onDone={() => setMobileMenuOpen(false)} />
 								{user && (
 									<button
@@ -447,39 +518,54 @@ export function Layout() {
 
 				{/* Navigation */}
 				<nav className={cn("flex-1 py-3 space-y-0.5", railed ? "px-2" : "px-2")}>
-					{visibleNavItems.map((item) => (
-						<Link
-							key={item.to}
-							to={item.to}
-							aria-current={navItemCurrent(item.to, location.pathname) ? "page" : undefined}
-							title={railed ? item.label : undefined}
-							className={cn(
-								"group flex items-center rounded-lg text-[13px] font-medium transition-all duration-200",
-								railed ? "justify-center p-2" : "gap-3 px-3 py-2",
-								navItemCurrent(item.to, location.pathname)
-									? "bg-primary/10 text-primary border border-primary/15"
-									: "text-muted-foreground hover:text-foreground hover:bg-accent/50 border border-transparent",
-							)}
-						>
-							<svg
-								className="w-[15px] h-[15px] flex-shrink-0 transition-colors"
-								fill="none"
-								viewBox="0 0 24 24"
-								stroke="currentColor"
-								strokeWidth={1.5}
-							>
-								<path strokeLinecap="round" strokeLinejoin="round" d={item.icon} />
-							</svg>
-							{!railed && (
-								<>
-									<span className="flex-1">{item.label}</span>
-									{item.to === "/inbox" && inboxIndicator && (
-										<InboxNavPills total={inboxIndicator.total} hasNew={inboxIndicator.hasNew} />
+					{sections.map((section, sectionIndex) => (
+						<Fragment key={section.label ?? "all"}>
+							{section.label &&
+								(railed ? (
+									sectionIndex > 0 && <div className="mx-2 my-2 border-t border-border/70" />
+								) : (
+									<div
+										className={cn(
+											"px-3 pb-1 text-[10px] uppercase tracking-wider text-muted-foreground",
+											sectionIndex === 0 ? "pt-1" : "pt-3",
+										)}
+									>
+										{section.label}
+									</div>
+								))}
+							{section.items.map((item) => (
+								<Link
+									key={item.to}
+									to={item.to}
+									aria-current={navItemCurrent(item.to, location.pathname) ? "page" : undefined}
+									title={railed ? item.label : undefined}
+									className={cn(
+										"group flex items-center rounded-lg text-[13px] font-medium transition-all duration-200",
+										railed ? "justify-center p-2" : "gap-3 px-3 py-2",
+										navItemCurrent(item.to, location.pathname)
+											? "bg-primary/10 text-primary border border-primary/15"
+											: "text-muted-foreground hover:text-foreground hover:bg-accent/50 border border-transparent",
 									)}
-									{item.labsFlag && <LabsBadge />}
-								</>
-							)}
-						</Link>
+								>
+									<NavIcon
+										item={item}
+										className="w-[15px] h-[15px] flex-shrink-0 transition-colors"
+									/>
+									{!railed && (
+										<>
+											<span className="flex-1">{item.label}</span>
+											{item.to === "/inbox" && inboxIndicator && (
+												<InboxNavPills
+													total={inboxIndicator.total}
+													hasNew={inboxIndicator.hasNew}
+												/>
+											)}
+											{item.labsFlag && <LabsBadge />}
+										</>
+									)}
+								</Link>
+							))}
+						</Fragment>
 					))}
 				</nav>
 
@@ -503,7 +589,7 @@ export function Layout() {
 			<div className="flex flex-col flex-1 min-w-0 mt-14 md:mt-0">
 				<DbSplitWarningBanner />
 				<UpdateNotices />
-				<TopBar />
+				<TopBar hideAdminMenu={currentLayout} />
 				{currentLayout ? (
 					<Suspense fallback={null}>
 						<OpenSessionsRow />

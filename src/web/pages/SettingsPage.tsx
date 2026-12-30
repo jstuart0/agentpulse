@@ -7,6 +7,7 @@ import { InsecureCookiesNotice } from "../components/InsecureCookiesNotice.js";
 import { LabsBadge } from "../components/LabsBadge.js";
 import { LayoutSwitchPanelSlot } from "../components/LayoutSwitchSlot.js";
 import { PageHeading } from "../components/PageHeading.js";
+import { SettingsIndexSlot } from "../components/SettingsIndexSlot.js";
 import { AccountPanel } from "../components/settings/AccountPanel.js";
 import { AdminSettingsGroup } from "../components/settings/AdminSettingsGroup.js";
 import { AiSettingsPanel } from "../components/settings/AiSettingsPanel.js";
@@ -659,7 +660,11 @@ export function SettingsPage() {
 			<p className="text-sm text-muted-foreground mb-6">
 				Manage API keys, appearance, and dashboard configuration.
 			</p>
-			<InsecureCookiesNotice />
+			{/* One child of the page, so the Classic markup's generated ids don't move (they follow tree position). */}
+			<>
+				<InsecureCookiesNotice />
+				<SettingsIndexSlot />
+			</>
 
 			{settingsSectionOrder(ui.showTeamCopy).map((id) => (
 				<Fragment key={id}>{sections[id]}</Fragment>
