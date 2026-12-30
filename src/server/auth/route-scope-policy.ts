@@ -164,6 +164,7 @@ export const INTENTIONALLY_MANAGE_ONLY: ReadonlySet<string> = new Set([
 	"/ai/worklog/settings",
 	"/ai/worklog/days",
 	"/ai/worklog/days/:date",
+	"/ai/worklog/days/:date/versions/:runId",
 ]);
 
 /**
@@ -434,6 +435,10 @@ export const OWNER_CHECKED_ROUTES: ReadonlySet<string> = new Set([
 	"GET /ai/worklog/days/:date",
 	"PUT /ai/worklog/settings",
 	"POST /ai/worklog/days/:date/generate",
+	"GET /ai/worklog/days/:date/versions/:runId",
+	"POST /ai/worklog/days/:date/edits",
+	"PUT /ai/worklog/days/:date/standing",
+	"DELETE /ai/worklog/days/:date/edits/:editId",
 	// Ask threads belong to whoever asked: the list shows a member only their own, and a read or an archive
 	// of someone else's answers 404 (ask-service.ts threadAccessCondition).
 	"GET /ai/ask/threads",

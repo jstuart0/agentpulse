@@ -8,11 +8,13 @@ import { FixedWindowCounter } from "./util/fixed-window-counter.js";
 export const ANALYSIS_CREATE_LIMIT_PER_MINUTE = 3;
 export const ANALYSIS_PREVIEW_LIMIT_PER_MINUTE = 20;
 export const ANALYSIS_CONSENT_LIMIT_PER_MINUTE = 30;
+export const WORKLOG_WRITE_LIMIT_PER_MINUTE = 30;
 const WINDOW_MS = 60_000;
 
 const create = new FixedWindowCounter(WINDOW_MS);
 const preview = new FixedWindowCounter(WINDOW_MS);
 const consentWrites = new FixedWindowCounter(WINDOW_MS);
+const worklogWrites = new FixedWindowCounter(WINDOW_MS);
 
 export function tryConsumeAnalysisCreate(subject: string): boolean {
 	return create.tryConsume(subject, ANALYSIS_CREATE_LIMIT_PER_MINUTE);
@@ -31,6 +33,15 @@ export function consentRetryAfterSeconds(caller: string): number {
 	return Math.max(1, Math.ceil(consentWrites.msUntilWindowEnds(caller) / 1000));
 }
 
+/** Saving, choosing and deleting a work-log version share one allowance per subject (AGEN-166). */
+export function tryConsumeWorklogWrite(subject: string): boolean {
+	return worklogWrites.tryConsume(subject, WORKLOG_WRITE_LIMIT_PER_MINUTE);
+}
+
+export function worklogWriteRetryAfterSeconds(subject: string): number {
+	return Math.max(1, Math.ceil(worklogWrites.msUntilWindowEnds(subject) / 1000));
+}
+
 export function analysisRetryAfterSeconds(kind: "create" | "preview", subject: string): number {
 	const counter = kind === "create" ? create : preview;
 	return Math.max(1, Math.ceil(counter.msUntilWindowEnds(subject) / 1000));
@@ -41,4 +52,5 @@ export function _resetAnalysisLimitsForTest(): void {
 	create.reset();
 	preview.reset();
 	consentWrites.reset();
+	worklogWrites.reset();
 }

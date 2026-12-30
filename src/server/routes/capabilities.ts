@@ -178,6 +178,12 @@ export const CAPABILITY_FEATURES: readonly CapabilityFeature[] = [
 		value: true,
 	},
 	{
+		// Editing, choosing and deleting versions of a day's log; they ship together.
+		name: "analysisWorklogEdit",
+		proof: { kind: "route", method: "POST", path: "/ai/worklog/days/:date/edits" },
+		value: true,
+	},
+	{
 		// `stuck` and `risky` pushes from the health job; it runs only while AI is active, beside push.
 		name: "healthPush",
 		proof: { kind: "route", method: "GET", path: "/ai/inbox" },

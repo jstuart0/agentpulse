@@ -228,6 +228,10 @@ const EXPECTED_OWNER_CHECKED_ROUTES = new Set([
 	"GET /ai/worklog/days/:date",
 	"PUT /ai/worklog/settings",
 	"POST /ai/worklog/days/:date/generate",
+	"GET /ai/worklog/days/:date/versions/:runId",
+	"POST /ai/worklog/days/:date/edits",
+	"PUT /ai/worklog/days/:date/standing",
+	"DELETE /ai/worklog/days/:date/edits/:editId",
 	// Ask threads belong to whoever asked.
 	"GET /ai/ask/threads",
 	"GET /ai/ask/threads/:id",

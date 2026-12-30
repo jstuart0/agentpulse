@@ -74,6 +74,7 @@ export const EXPECTED_SUITES: readonly string[] = [
 	"src/server/services/ai/analysis/worklog-scheduler.test.ts",
 	"src/server/services/ai/analysis/worklog-quota.concurrency.test.ts",
 	"src/server/routes/ai-worklog.test.ts",
+	"src/server/routes/ai-worklog-edits.test.ts",
 	"src/server/services/retention-worklog.test.ts",
 	// AGEN-166 editing: the edit tables and the removal of saved edits.
 	"src/server/db/worklog-edits-migration.test.ts",

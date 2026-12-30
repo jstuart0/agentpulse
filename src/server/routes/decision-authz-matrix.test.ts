@@ -1214,6 +1214,22 @@ describe("coverage", () => {
 			file: "routes/ai-worklog.test.ts",
 			marker: "foreign origin refused",
 		},
+		"GET /ai/worklog/days/:date/versions/:runId": {
+			file: "routes/ai-worklog-edits.test.ts",
+			marker: "an admin with no subject gets 404 for another person's run",
+		},
+		"POST /ai/worklog/days/:date/edits": {
+			file: "routes/ai-worklog-edits.test.ts",
+			marker: "an admin cannot save, choose or delete for another person",
+		},
+		"PUT /ai/worklog/days/:date/standing": {
+			file: "routes/ai-worklog-edits.test.ts",
+			marker: "an admin cannot save, choose or delete for another person",
+		},
+		"DELETE /ai/worklog/days/:date/edits/:editId": {
+			file: "routes/ai-worklog-edits.test.ts",
+			marker: "an admin cannot save, choose or delete for another person",
+		},
 		"POST /ai/worklog/days/:date/generate": {
 			file: "routes/ai-worklog.test.ts",
 			marker: "foreign origin refused",
