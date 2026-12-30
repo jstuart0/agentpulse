@@ -12,6 +12,11 @@ export function onSessionsGone(listener: (ids: string[]) => void): () => void {
 	return () => goneListeners.delete(listener);
 }
 
+/** A session opened from the list beside session pages: if the server then says it is gone, that is a confirmed deletion ("Session deleted"). */
+export function noteOpenedFromList(id: string): void {
+	forgotten.add(id);
+}
+
 /** The server says these sessions no longer exist: close their tabs and drop their cached rows. */
 export function forgetGoneSessions(ids: string[]): { closedTabs: number } {
 	if (ids.length === 0) return { closedTabs: 0 };

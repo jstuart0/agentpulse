@@ -1,3 +1,4 @@
+import { PanelLeft } from "lucide-react";
 import { Suspense, lazy, useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useMatch } from "react-router-dom";
@@ -31,8 +32,26 @@ function useArrangement() {
 /** Opens or folds the list in the way its size calls for: inline folds (and is remembered), the others open and close. */
 export function toggleSessionList(): void {
 	const s = useSessionListStore.getState();
+	// Focus inside the list would be lost with the list: park it on the page first (the toggle if it is drawn, else the heading).
+	const inList = document.activeElement?.closest("[data-session-list]") != null;
 	if (s.mode === "inline") s.setInlineCollapsed(!s.inlineCollapsed);
 	else s.setOpen(!s.open);
+	if (inList) {
+		requestAnimationFrame(() =>
+			(
+				document.querySelector<HTMLElement>("[data-session-list-trigger]") ??
+				document.querySelector<HTMLElement>("main h1")
+			)?.focus({ preventScroll: true }),
+		);
+	}
+}
+
+/** "Skip to page": leaves the list for the page content, closing a sheet or overlay on the way. */
+function focusPage(): void {
+	const main = document.querySelector<HTMLElement>("main");
+	if (!main) return;
+	if (!main.hasAttribute("tabindex")) main.setAttribute("tabindex", "-1");
+	main.focus({ preventScroll: true });
 }
 
 function useMode(): SessionListMode {
@@ -91,6 +110,9 @@ export function SessionListBar() {
 		return () => document.removeEventListener("keydown", onKeyDown);
 	}, []);
 
+	const inlineShown = useSessionListStore((st) => st.mode === "inline") && visible;
+	// Drawn inline, the list's own header carries the hide control; the bar has nothing to add.
+	if (inlineShown) return null;
 	return (
 		<div className="flex flex-shrink-0 items-center gap-3 border-b border-border/60 px-3 md:px-4">
 			<button
@@ -98,11 +120,12 @@ export function SessionListBar() {
 				onClick={toggleSessionList}
 				aria-expanded={visible}
 				aria-keyshortcuts="["
-				title="Sessions ( [ )"
+				title={`${visible ? "Hide" : "Show"} sessions ( [ )`}
 				data-session-list-trigger=""
-				className="min-h-11 text-sm font-medium text-foreground hover:text-primary md:min-h-9"
+				className="my-1 inline-flex min-h-11 items-center gap-2 rounded-md border border-border px-3 text-sm font-medium text-foreground hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-9"
 			>
-				Sessions
+				<PanelLeft className="h-4 w-4" aria-hidden="true" />
+				{visible ? "Hide sessions" : "Show sessions"}
 			</button>
 			{!tree && (search || statusFilter) && (
 				<span className="truncate text-xs text-muted-foreground">
@@ -126,6 +149,7 @@ export function SessionListPane() {
 	const { snapshot, controller, search } = useSessionList(visible && !tree);
 	const statusFilter = useDashboardScopeStore((s) => s.statusFilter);
 	const setSearch = useDashboardScopeStore((s) => s.setSearch);
+	const typedSearch = useDashboardScopeStore((s) => s.search);
 	const setStatusFilter = useDashboardScopeStore((s) => s.setStatusFilter);
 	const headingId = useId();
 
@@ -140,9 +164,28 @@ export function SessionListPane() {
 	const onPick = () => {
 		if (mode !== "inline") setOpen(false);
 	};
+	const skip = (
+		<a
+			href="#page"
+			onClick={(e) => {
+				e.preventDefault();
+				onPick();
+				requestAnimationFrame(focusPage);
+			}}
+			className="sr-only focus:not-sr-only focus:block focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:text-primary"
+		>
+			Skip to page
+		</a>
+	);
+	const closeLabel = mode === "inline" ? "Hide sessions" : "Close sessions";
 	const panel = tree ? (
 		<Suspense fallback={null}>
-			<SessionTreePanel headingId={headingId} onPick={onPick} />
+			<SessionTreePanel
+				headingId={headingId}
+				onPick={onPick}
+				onClose={toggleSessionList}
+				closeLabel={closeLabel}
+			/>
 		</Suspense>
 	) : (
 		<SessionListPanel
@@ -157,19 +200,31 @@ export function SessionListPane() {
 			}}
 			onRetry={(name) => controller.refresh([name])}
 			onPick={onPick}
+			generation={snapshot.generation}
+			typedSearch={typedSearch}
+			onSearch={setSearch}
+			onClose={toggleSessionList}
+			closeLabel={closeLabel}
 		/>
 	);
 	if (mode === "inline") {
 		return (
 			<aside
 				aria-labelledby={headingId}
+				data-session-list=""
 				className="hidden w-72 flex-shrink-0 flex-col border-r border-border bg-card/40 xl:flex"
 			>
+				{skip}
 				{panel}
 			</aside>
 		);
 	}
-	return <ListDialog mode={mode}>{panel}</ListDialog>;
+	return (
+		<ListDialog mode={mode}>
+			{skip}
+			{panel}
+		</ListDialog>
+	);
 }
 
 function ListDialog({ mode, children }: { mode: SessionListMode; children: React.ReactNode }) {
@@ -188,6 +243,7 @@ function ListDialog({ mode, children }: { mode: SessionListMode; children: React
 				role="dialog"
 				aria-modal="true"
 				aria-label="Sessions"
+				data-session-list=""
 				onClick={(e) => e.stopPropagation()}
 				className={
 					mode === "sheet"

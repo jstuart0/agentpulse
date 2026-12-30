@@ -33,7 +33,7 @@ export function listVisible(s: Pick<SessionListStore, "mode" | "open" | "inlineC
 	return s.mode === "inline" ? !s.inlineCollapsed : s.open;
 }
 
-/** Inline and showing: the app sidebar folds to its icon rail to make room. */
+/** Showing inline, or open as an overlay (which sits against the rail): the app sidebar folds to its icon rail. */
 export function listRailsSidebar(s: Pick<SessionListStore, "mode" | "open" | "inlineCollapsed">) {
-	return s.mode === "inline" && !s.inlineCollapsed;
+	return s.mode === "inline" ? !s.inlineCollapsed : s.mode === "overlay" && s.open;
 }

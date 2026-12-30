@@ -85,7 +85,10 @@ export function SettingsIndex() {
 			>
 				{list}
 			</nav>
-			<nav aria-label="Settings sections" className="mb-4 xl:hidden">
+			<nav
+				aria-label="Settings sections"
+				className="sticky top-0 z-10 -mx-1 mb-4 bg-background/95 px-1 py-2 backdrop-blur xl:hidden"
+			>
 				<button
 					type="button"
 					aria-expanded={open}

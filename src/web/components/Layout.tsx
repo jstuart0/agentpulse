@@ -79,9 +79,14 @@ function setupIcon(to: string): string {
 			: SETUP_ICONS.settings;
 }
 
-function NavIcon({ item, className }: { item: NavItem; className: string }) {
+function NavIcon({
+	item,
+	className,
+	decorative,
+}: { item: NavItem; className: string; decorative?: boolean }) {
 	return (
 		<svg
+			aria-hidden={decorative ? "true" : undefined}
 			className={className}
 			fill="none"
 			viewBox="0 0 24 24"
@@ -294,7 +299,10 @@ export function Layout() {
 					aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
 					aria-expanded={mobileMenuOpen}
 					aria-controls="primary-navigation"
-					className="text-muted-foreground p-1.5 hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+					className={cn(
+						"text-muted-foreground p-1.5 hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded",
+						currentLayout && "flex min-h-11 min-w-11 items-center justify-center",
+					)}
 				>
 					<svg
 						aria-hidden="true"
@@ -496,12 +504,28 @@ export function Layout() {
 					)}
 				</div>
 
-				{railed && !autoRailed && (
+				{railed && (
 					<button
 						type="button"
-						onClick={() => setSidebarCollapsed(false)}
-						title="Expand sidebar"
-						aria-label="Expand sidebar"
+						onClick={() => {
+							if (sidebarCollapsed) setSidebarCollapsed(false);
+							else {
+								// The session list folded the sidebar: expanding it puts the list away.
+								const list = useSessionListStore.getState();
+								if (list.mode === "inline") list.setInlineCollapsed(true);
+								else list.setOpen(false);
+							}
+						}}
+						title={
+							autoRailed && !sidebarCollapsed
+								? "Expand sidebar (hides the session list)"
+								: "Expand sidebar"
+						}
+						aria-label={
+							autoRailed && !sidebarCollapsed
+								? "Expand sidebar and hide the session list"
+								: "Expand sidebar"
+						}
 						className="mx-2 mt-2 text-muted-foreground hover:text-foreground hover:bg-accent/50 rounded p-1.5 flex items-center justify-center transition-colors"
 					>
 						<svg
@@ -539,6 +563,7 @@ export function Layout() {
 									to={item.to}
 									aria-current={navItemCurrent(item.to, location.pathname) ? "page" : undefined}
 									title={railed ? item.label : undefined}
+									aria-label={railed ? item.label : undefined}
 									className={cn(
 										"group flex items-center rounded-lg text-[13px] font-medium transition-all duration-200",
 										railed ? "justify-center p-2" : "gap-3 px-3 py-2",
@@ -549,6 +574,7 @@ export function Layout() {
 								>
 									<NavIcon
 										item={item}
+										decorative={railed}
 										className="w-[15px] h-[15px] flex-shrink-0 transition-colors"
 									/>
 									{!railed && (
@@ -602,9 +628,15 @@ export function Layout() {
 						<SessionListBar />
 					</Suspense>
 				)}
+				{/* On a session page the page scrolls itself to its content, which would hide a strip inside main: a fixed-height sibling above it instead. */}
+				{introPending && onSessionPage && (
+					<div className="flex-shrink-0">
+						<LayoutIntroSlot />
+					</div>
+				)}
 				<main className="flex-1 overflow-x-hidden overflow-y-auto bg-dots">
-					{/* Inside main, so keyboard focus meets it with the page content instead of skipping past it. */}
-					{introPending && <LayoutIntroSlot />}
+					{/* Inside main elsewhere, so keyboard focus meets it with the page content instead of skipping past it. */}
+					{introPending && !onSessionPage && <LayoutIntroSlot />}
 					<Outlet />
 				</main>
 			</div>

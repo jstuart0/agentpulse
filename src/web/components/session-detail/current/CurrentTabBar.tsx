@@ -1,5 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useDismiss, useFocusFirstOnOpen } from "../../../hooks/useDismiss.js";
 import type { WorkspaceTabId } from "../../../lib/session-summary-core.js";
 import { cn } from "../../../lib/utils.js";
 import { TAB_TARGET_CLASS, type TabSpec, Tabs } from "../../Tabs.js";
@@ -9,7 +10,6 @@ import {
 	workspaceTabEntries,
 } from "../workspace-tabs.js";
 import { splitTabs, tabCapacity } from "./tab-layout.js";
-import { useDismiss, useFocusFirstOnOpen } from "../../../hooks/useDismiss.js";
 
 const TAB_BASE =
 	"inline-flex shrink-0 items-center gap-2 border-b-2 px-3 text-xs font-medium transition-colors";

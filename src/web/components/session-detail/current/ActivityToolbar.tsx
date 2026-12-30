@@ -1,6 +1,7 @@
 import { ChevronDown, SlidersHorizontal } from "lucide-react";
 import { type RefObject, useCallback, useId, useMemo, useRef, useState } from "react";
 import type { SessionEvent } from "../../../../shared/types.js";
+import { useDismiss, useFocusFirstOnOpen } from "../../../hooks/useDismiss.js";
 import { cn } from "../../../lib/utils.js";
 import { TAB_TARGET_CLASS } from "../../Tabs.js";
 import type { TimelineMode } from "../TimelineView.js";
@@ -15,7 +16,6 @@ import {
 	moreViewsLabel,
 	toolsImplied,
 } from "./activity-toolbar-view.js";
-import { useDismiss, useFocusFirstOnOpen } from "../../../hooks/useDismiss.js";
 
 export interface ActivityToolbarProps extends ActivityFilters {
 	mode: TimelineMode;

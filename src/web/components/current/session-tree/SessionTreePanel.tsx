@@ -1,9 +1,10 @@
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, PanelLeftClose, X } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useMatch } from "react-router-dom";
 import { api } from "../../../lib/api.js";
 import { formatTimeAgo } from "../../../lib/utils.js";
 import { useDashboardScopeStore } from "../../../stores/dashboard-scope-store.js";
+import { noteOpenedFromList } from "../../../stores/forget-gone-sessions.js";
 import { StatusBadge } from "../../StatusBadge.js";
 import { statusOf } from "../session-list/session-list-model.js";
 import type { SessionTreeController, TreeSnapshot } from "./session-tree-controller.js";
@@ -26,13 +27,15 @@ import { useSessionTree } from "./useSessionTree.js";
 interface PanelProps {
 	headingId: string;
 	onPick: () => void;
+	onClose: () => void;
+	closeLabel: string;
 }
 
 const ROW_CLASS =
 	"flex min-h-11 w-full items-center gap-2 px-3 text-left text-sm focus:outline-none focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring md:min-h-9";
 
 /** The project tree, loaded as its own chunk when the viewer picks "Project tree". */
-export default function SessionTreePanel({ headingId, onPick }: PanelProps) {
+export default function SessionTreePanel({ headingId, onPick, onClose, closeLabel }: PanelProps) {
 	const { snapshot, controller } = useSessionTree(true);
 	const match = useMatch("/sessions/:sessionId");
 	const currentId = match?.params.sessionId ?? null;
@@ -47,9 +50,24 @@ export default function SessionTreePanel({ headingId, onPick }: PanelProps) {
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
 			<div className="flex-shrink-0 border-b border-border/60 px-3 py-2">
-				<h2 id={headingId} className="text-sm font-semibold text-foreground">
-					Sessions
-				</h2>
+				<div className="flex items-center justify-between gap-2">
+					<h2 id={headingId} className="text-sm font-semibold text-foreground">
+						Sessions
+					</h2>
+					<button
+						type="button"
+						onClick={onClose}
+						aria-label={closeLabel}
+						title={closeLabel}
+						className="flex min-h-11 min-w-11 items-center justify-center rounded text-muted-foreground hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8 md:min-w-8"
+					>
+						{closeLabel === "Hide sessions" ? (
+							<PanelLeftClose className="h-4 w-4" aria-hidden="true" />
+						) : (
+							<X className="h-4 w-4" aria-hidden="true" />
+						)}
+					</button>
+				</div>
 				<p className="mt-0.5 text-xs text-muted-foreground">By project</p>
 			</div>
 			<TreeBody snapshot={snapshot} controller={controller} currentId={currentId} onPick={onPick} />
@@ -128,7 +146,14 @@ function Tree(props: {
 	const [focusedId, setFocusedId] = useState<string | null>(null);
 	const [held, setHeld] = useState(false);
 	const typed = useRef<TypeAheadBuffer>({ text: "", at: 0 });
-	const rendered = useRef<Record<string, string[]>>({});
+	const rendered = useRef<{ generation: number; order: Record<string, string[]> }>({
+		generation: snapshot.generation,
+		order: {},
+	});
+	// A new scope or viewer starts the held order afresh.
+	if (rendered.current.generation !== snapshot.generation) {
+		rendered.current = { generation: snapshot.generation, order: {} };
+	}
 
 	// Rows hold their order while the pointer or focus is on the list; everything else (text, state) stays live.
 	const nodes = useMemo(() => {
@@ -136,8 +161,8 @@ function Tree(props: {
 		for (const [id, node] of Object.entries(snapshot.nodes)) {
 			if (!node) continue;
 			const rows =
-				held && node.rows && rendered.current[id]
-					? orderLike(node.rows, rendered.current[id])
+				held && node.rows && rendered.current.order[id]
+					? orderLike(node.rows, rendered.current.order[id])
 					: node.rows;
 			out[id] = { status: node.status, rows, total: node.total };
 		}
@@ -145,7 +170,7 @@ function Tree(props: {
 	}, [snapshot.nodes, held]);
 	if (!held) {
 		for (const [id, node] of Object.entries(nodes)) {
-			if (node?.rows) rendered.current[id] = node.rows.map((r) => r.sessionId);
+			if (node?.rows) rendered.current.order[id] = node.rows.map((r) => r.sessionId);
 		}
 	}
 
@@ -203,7 +228,7 @@ function Tree(props: {
 		<div
 			ref={containerRef}
 			className="min-h-0 flex-1 overflow-y-auto py-1"
-			onPointerEnter={() => setHeld(true)}
+			onPointerMove={() => !held && setHeld(true)}
 			onPointerLeave={() => setHeld(false)}
 			onFocus={(e) => {
 				setHeld(true);
@@ -304,7 +329,10 @@ function ChildItem({ item, ctx }: { item: TreeItem; ctx: RenderCtx }) {
 			<Link
 				{...common}
 				to={`/sessions/${session.sessionId}`}
-				onClick={ctx.onPick}
+				onClick={() => {
+					noteOpenedFromList(session.sessionId);
+					ctx.onPick();
+				}}
 				aria-current={current ? "page" : undefined}
 				className={`${ROW_CLASS} ${indent} flex-col items-stretch justify-center gap-0.5 py-1 hover:bg-accent/50 ${
 					current ? "bg-primary/10" : ""

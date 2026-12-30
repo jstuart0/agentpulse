@@ -84,7 +84,9 @@ describe("the Current layout's grouped nav (M1)", () => {
 			const html = renderToStaticMarkup(
 				createElement(MemoryRouter, { initialEntries: ["/"] }, createElement(Layout)),
 			);
-			return /<div class="hidden md:flex relative z-30[\s\S]*?<\/svg>\s*(Admin|Machines)/.test(html);
+			return /<div class="hidden md:flex relative z-30[\s\S]*?<\/svg>\s*(Admin|Machines)/.test(
+				html,
+			);
 		};
 		expect(bar("current")).toBe(false);
 		expect(bar("classic")).toBe(true);

@@ -95,6 +95,11 @@
  * AGEN-188 phase 4b (the project tree; baseline index 125,110): the tree is the lazy chunk SessionTreePanel (6,219) and its
  * Settings control SessionListModeToggle (644); index grew 19, the two new lazy chunks' names in its preload map (the two per-viewer keys sit under the layoutNav prefix, which the cohort
  * snapshot and the resolver already ignore), SessionListChrome grew 345 (to 5,408) and LayoutSwitch 65 (to 1,650).
+ * AGEN-188 phase 4 browser-review fixes (hold the order only, Close/Hide sessions, the Show/Hide button, the skip link, the
+ * list's search box, scrolling the current row into view, the rail's labels and its way to expand, the intro strip above
+ * main on session pages, a 44px phone menu button, a sticky Settings index): index 125,296 (+167, all in Layout and two
+ * store helpers), SessionListChrome 6,521 (+1,113: two icons, the search box, the header button, the skip link and the
+ * focus return), SessionTreePanel 6,395, SettingsIndex 1,000.
  * The dialog must not be in index: `DIALOG_MARKERS` below are strings only the dialog chunk may carry.
  * AGEN-183 phase 1 (a real line diff in the tool block: the Myers diff, the shared diff renderer and the hidden
  * character markers) measured SessionDetailPage 40,107 (+1,353 on a base build of 38,754). The limit moved to
@@ -139,7 +144,7 @@ export const BUDGETS: Budget[] = [
 	// boundaries (about 104 bytes measured at 3184653e: 27,175 on main, 27,304 with usage) plus a small allowance;
 	// the usage code itself lives in the UsageOverview chunk.
 	{ chunk: "DashboardPage", maxGzip: 28_400, measured: 28_076 },
-	{ chunk: "index", maxGzip: 125_400, measured: 125_129 },
+	{ chunk: "index", maxGzip: 125_400, measured: 125_296 },
 	{ chunk: "SetupPage", maxGzip: 10_300, measured: 9_774 },
 	{ chunk: "OpenCodePluginFiles", maxGzip: 24_000, measured: 23_905 },
 	{ chunk: "NewSessionDialog", maxGzip: 10_800, measured: 9_912 },
@@ -171,14 +176,14 @@ export const BUDGETS: Budget[] = [
 	// AGEN-188 phase 4 (H6): the session list beside session pages is one lazy chunk (the bar, the pane, the
 	// controller, the model and the panel), loaded only for the Current layout on a session page. The entry
 	// carries the list's small store, the live-row and gone-session feeds and two lazy slots in Layout.
-	{ chunk: "SessionListChrome", maxGzip: 5_500, measured: 5_408 },
+	{ chunk: "SessionListChrome", maxGzip: 6_700, measured: 6_521 },
 	// AGEN-188 phase 4b (the project tree): its own lazy chunk (panel, controller, model, loaders), fetched only by a
 	// viewer who picked "Project tree" in Settings, and the Settings control as another. The entry grew 19 bytes (the two
 	// lazy chunks' names in its preload map; the per-viewer keys sit under the existing layoutNav prefix); SessionListChrome grew 345 (the arrangement choice and the lazy boundary) and LayoutSwitch 65.
-	{ chunk: "SessionTreePanel", maxGzip: 6_500, measured: 6_219 },
+	{ chunk: "SessionTreePanel", maxGzip: 6_500, measured: 6_395 },
 	{ chunk: "SessionListModeToggle", maxGzip: 700, measured: 644 },
 	// AGEN-188 phase 4 (M9): the Settings section index, loaded only for the Current layout on the Settings page.
-	{ chunk: "SettingsIndex", maxGzip: 1_050, measured: 954 },
+	{ chunk: "SettingsIndex", maxGzip: 1_050, measured: 1_000 },
 ];
 
 /** Text only the New session dialog may carry: finding it in the entry or dashboard chunk means it went eager. */
