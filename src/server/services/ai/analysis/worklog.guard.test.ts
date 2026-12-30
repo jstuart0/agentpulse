@@ -22,6 +22,8 @@ function walk(dir: string, out: string[] = []): string[] {
 const WORKLOG_FILES = [
 	"services/ai/analysis/worklog.ts",
 	"services/ai/analysis/worklog-render.ts",
+	"services/ai/analysis/worklog-edits.ts",
+	"services/ai/analysis/worklog-error.ts",
 	"services/ai/analysis/worklog-scheduler.ts",
 	"routes/ai-worklog.ts",
 ];

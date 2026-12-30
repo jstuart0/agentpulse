@@ -38,6 +38,7 @@ const RANDOM_UUID_REASONS: Record<string, string> = {
 	"src/server/services/ai/hitl-decision-service.ts": "a row id",
 	"src/server/services/session-summary-service.ts": "the generation lease token",
 	"src/server/services/ai/analysis/runs-store.ts": "the run id and the run lease token",
+	"src/server/services/ai/analysis/worklog-edits.ts": "the edit id and the choice token",
 };
 
 /** The test file every framing test lives in. */

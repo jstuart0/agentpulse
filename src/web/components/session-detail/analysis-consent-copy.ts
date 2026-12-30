@@ -13,7 +13,7 @@ export const CONSENT = {
 	removedHere: "Removed from analysis reports.",
 	confirmTitle: (name: string) => `Remove ${name} from analysis reports?`,
 	confirmBody: (count: number) =>
-		`This deletes ${count} finished ${count === 1 ? "report" : "reports"} that ${count === 1 ? "includes" : "include"} it. Turning it back on won't restore ${count === 1 ? "it" : "them"}.`,
+		`This deletes ${count} finished ${count === 1 ? "report" : "reports"} that ${count === 1 ? "includes" : "include"} it. Edits to them are deleted too. Turning it back on won't restore ${count === 1 ? "it" : "them"}.`,
 	confirmButton: "Remove and delete",
 	confirmBusy: "Removing…",
 	flagOff:

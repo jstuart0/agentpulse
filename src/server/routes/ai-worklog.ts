@@ -5,12 +5,20 @@
  *   GET  /ai/worklog/settings              the caller's on/off, zone and pending zone change
  *   PUT  /ai/worklog/settings              turn it on or off, set the zone
  *   GET  /ai/worklog/days?from&to          dates with a log or an attempt (at most 31 days)
- *   GET  /ai/worklog/days/:date            one day: the log, its tombstone, "no sessions" or nothing
+ *   GET  /ai/worklog/days/:date            one day: the version in use, its tombstone, "no sessions" or nothing
+ *   GET  /ai/worklog/days/:date/versions/:runId[?edit=]  one generated log or saved edit of that day
+ *   POST /ai/worklog/days/:date/edits      save a new version of a log and put it in use
+ *   PUT  /ai/worklog/days/:date/standing   choose which version is in use
+ *   DELETE /ai/worklog/days/:date/edits/:editId?baseToken=<token>|none  remove one saved version
  *   POST /ai/worklog/days/:date/generate   the caller's own local yesterday, at most 5 times
  *
  * Every route is for a signed-in person: a key never reads or writes a log (the text is the person's work). An admin
- * in team mode may read another person's day with `?subject=user:<id>`, on the record. Reads need the build and the
- * Labs flag; settings writes add the origin gate; generation adds the active-AI check and the create limiter.
+ * in team mode may read another person's day with `?subject=user:<id>`, on the record, and may change nothing in it.
+ * Reads need the build and the Labs flag; writes add the origin gate; generation adds the active-AI check and the
+ * create limiter. Saving, choosing and deleting call no model, so a paused AI does not stop them.
+ *
+ * A failed statement of a save carries the whole text in its error, so the three version writes never let an
+ * unexpected error reach the app's default handler, which would log it.
  */
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -29,6 +37,11 @@ import { config } from "../config.js";
 import { isShuttingDown } from "../drain-state.js";
 import { viewerOf } from "../services/ai/analysis/runs-store.js";
 import {
+	chooseWorklogVersion,
+	deleteWorklogEdit,
+	saveWorklogEdit,
+} from "../services/ai/analysis/worklog-edits.js";
+import {
 	WorklogError,
 	enqueueWorklogRun,
 	getWorklogSettings,
@@ -37,16 +50,25 @@ import {
 	saveWorklogSettings,
 	worklogDayView,
 	worklogSubject,
+	worklogVersionView,
 } from "../services/ai/analysis/worklog.js";
 import {
 	analysisRetryAfterSeconds,
 	tryConsumeAnalysisCreate,
+	tryConsumeWorklogWrite,
+	worklogWriteRetryAfterSeconds,
 } from "../services/analysis-request-limit.js";
 import { logAdminAction } from "../services/audit-log.js";
 import { isLabsFlagEnabled } from "../services/labs-service.js";
 import { requireAiActive, requireAiBuild } from "./ai-gates.js";
 
 const MAX_BODY_BYTES = 4 * 1024;
+/** A full-size edit (64,000 UTF-16 units) is at most 384,000 bytes of JSON, plus the envelope. */
+const MAX_EDIT_BODY_BYTES = 400 * 1024;
+/** Run ids, edit ids and standing tokens. */
+const ID = /^[A-Za-z0-9-]{1,64}$/;
+/** How `baseToken=` says "there was no standing row" on a DELETE, which has no body. */
+const NO_TOKEN = "none";
 const DEFAULT_LIST_DAYS = 31;
 const SUBJECT_PARAM = /^user:[A-Za-z0-9-]{1,64}$/;
 
@@ -74,6 +96,10 @@ const STATUS: Partial<Record<WorklogRefusalBody["error"], ContentfulStatusCode>>
 	shutting_down: 503,
 	busy: 503,
 	bad_origin: 403,
+	worklog_version_conflict: 409,
+	worklog_version_gone: 409,
+	worklog_version_not_found: 404,
+	worklog_text_too_long: 400,
 };
 
 function refuse(c: Context, body: WorklogRefusalBody) {
@@ -151,10 +177,29 @@ async function auditForeignRead(
 	});
 }
 
-const limitBody = bodyLimit({
-	maxSize: MAX_BODY_BYTES,
-	onError: (c) => c.json({ error: "payload_too_large" }, 413),
-});
+const bodyLimitOf = (maxSize: number) =>
+	bodyLimit({ maxSize, onError: (c) => c.json({ error: "payload_too_large" }, 413) });
+const limitBody = bodyLimitOf(MAX_BODY_BYTES);
+const limitEditBody = bodyLimitOf(MAX_EDIT_BODY_BYTES);
+
+/** The request body, or null when it isn't JSON; the size limit's own error passes through. */
+function jsonBody(c: Context): Promise<unknown> {
+	return c.req.json().catch((error: unknown) => {
+		if (error instanceof Error && error.name === "BodyLimitError") throw error;
+		return null;
+	});
+}
+
+/** The body as an object with exactly these keys, else null. */
+function exactKeys(body: unknown, keys: readonly string[]): Record<string, unknown> | null {
+	if (typeof body !== "object" || body === null || Array.isArray(body)) return null;
+	const given = Object.keys(body);
+	if (given.length !== keys.length || !keys.every((key) => given.includes(key))) return null;
+	return body as Record<string, unknown>;
+}
+
+const isId = (value: unknown): value is string => typeof value === "string" && ID.test(value);
+const isIdOrNull = (value: unknown): value is string | null => value === null || isId(value);
 
 // ── settings ────────────────────────────────────────────────────────────────
 
@@ -176,23 +221,10 @@ aiWorklogRouter.put("/ai/worklog/settings", limitBody, async (c) => {
 	if (!isJsonContentType(c.req.header("Content-Type"))) {
 		return c.json({ error: "unsupported_media_type" }, 415);
 	}
-	const body: unknown = await c.req.json().catch((error: unknown) => {
-		if (error instanceof Error && error.name === "BodyLimitError") throw error;
-		return null;
-	});
-	if (typeof body !== "object" || body === null || Array.isArray(body)) {
-		return refuse(c, { error: "invalid_body" });
-	}
-	const keys = Object.keys(body);
-	const { enabled, timezone } = body as Record<string, unknown>;
-	if (
-		keys.length !== 2 ||
-		!keys.includes("enabled") ||
-		!keys.includes("timezone") ||
-		typeof enabled !== "boolean" ||
-		typeof timezone !== "string" ||
-		timezone.length > 64
-	) {
+	const body = exactKeys(await jsonBody(c), ["enabled", "timezone"]);
+	if (!body) return refuse(c, { error: "invalid_body" });
+	const { enabled, timezone } = body;
+	if (typeof enabled !== "boolean" || typeof timezone !== "string" || timezone.length > 64) {
 		return refuse(c, { error: "invalid_body" });
 	}
 	try {
@@ -220,6 +252,8 @@ aiWorklogRouter.get("/ai/worklog/days", async (c) => {
 	if (target instanceof Response) return target;
 	const today = new Date().toISOString().slice(0, 10);
 	const to = c.req.query("to") ?? today;
+	// Judged here because the default `from` is computed from it.
+	if (!isDateString(to)) return refuse(c, { error: "invalid_date" });
 	const from =
 		c.req.query("from") ??
 		new Date(Date.parse(`${to}T00:00:00Z`) - (DEFAULT_LIST_DAYS - 1) * 86_400_000)
@@ -227,7 +261,7 @@ aiWorklogRouter.get("/ai/worklog/days", async (c) => {
 			.slice(0, 10);
 	try {
 		await auditForeignRead(c, caller, target.subject, { list: true });
-		const days = await listWorklogDays(target.subject, from, to);
+		const days = await listWorklogDays(target.subject, from, to, caller.viewer);
 		return c.json({ days });
 	} catch (error) {
 		return refuseWorklog(c, error);
@@ -244,12 +278,184 @@ aiWorklogRouter.get("/ai/worklog/days/:date", async (c) => {
 	const date = c.req.param("date");
 	if (!isDateString(date)) return refuse(c, { error: "invalid_date" });
 	try {
-		await auditForeignRead(c, caller, target.subject, { date });
+		// `includesEdits`: this read can return the person's edited text.
+		await auditForeignRead(c, caller, target.subject, { date, includesEdits: true });
 		const view = await worklogDayView(target.subject, date, caller.viewer);
 		return c.json(view);
 	} catch (error) {
 		return refuseWorklog(c, error);
 	}
+});
+
+aiWorklogRouter.get("/ai/worklog/days/:date/versions/:runId", async (c) => {
+	const gate = await readGates(c);
+	if (gate) return gate;
+	const caller = await personOr(c);
+	if (caller instanceof Response) return caller;
+	const target = targetSubject(c, caller);
+	if (target instanceof Response) return target;
+	const date = c.req.param("date");
+	if (!isDateString(date)) return refuse(c, { error: "invalid_date" });
+	// Checked before the audit line, so nothing malformed is logged.
+	const runId = c.req.param("runId");
+	const editId = c.req.query("edit") ?? null;
+	if (!isId(runId) || !isIdOrNull(editId)) return refuse(c, { error: "invalid_body" });
+	try {
+		await auditForeignRead(c, caller, target.subject, { date, runId, editId });
+		return c.json(await worklogVersionView(target.subject, date, runId, editId, caller.viewer));
+	} catch (error) {
+		return refuseWorklog(c, error);
+	}
+});
+
+// ── saving, choosing and deleting versions ──────────────────────────────────
+
+/** The person changing their own log: never a key, never another person, an admin included. */
+async function writerOr(c: Context): Promise<Caller | Response> {
+	const gate = await readGates(c);
+	if (gate) return gate;
+	const origin = await requireBrowserOriginGate(c, async () => {});
+	if (origin instanceof Response) return origin;
+	const caller = await personOr(c);
+	if (caller instanceof Response) return caller;
+	const asked = c.req.query("subject");
+	const nameless = caller.viewer.mode === "team" && caller.userId === null;
+	if (nameless || (asked !== undefined && asked !== caller.subject)) {
+		return refuse(c, { error: "not_owner" });
+	}
+	return caller;
+}
+
+function overWriteLimit(c: Context, caller: Caller): Response | null {
+	if (tryConsumeWorklogWrite(caller.subject)) return null;
+	return refuse(c, {
+		error: "rate_limited",
+		retryAfterSeconds: worklogWriteRetryAfterSeconds(caller.subject),
+	});
+}
+
+/** An error's class or driver code as a short word, or null: anything else could be text. */
+const logWord = (value: unknown): string | null =>
+	typeof value === "string" && /^[A-Za-z0-9_]{1,64}$/.test(value) ? value : null;
+
+/**
+ * Runs a version write. A database error carries the statement's bound parameters, the person's text among them,
+ * in its message, cause and `params`: only its class and code are logged, and the answer is fixed.
+ */
+async function contained(c: Context, write: () => Promise<Response>): Promise<Response> {
+	try {
+		return await write();
+	} catch (error) {
+		if (error instanceof WorklogError) return refuseWorklog(c, error);
+		const failure = error as { code?: unknown; cause?: { code?: unknown } } | null;
+		console.error(
+			JSON.stringify({
+				kind: "worklog_write_failed",
+				level: "error",
+				class: logWord((error as object | null)?.constructor?.name),
+				code: logWord(failure?.cause?.code) ?? logWord(failure?.code),
+			}),
+		);
+		return c.json({ error: "worklog_write_failed" }, 500);
+	}
+}
+
+aiWorklogRouter.post("/ai/worklog/days/:date/edits", limitEditBody, async (c) => {
+	const caller = await writerOr(c);
+	if (caller instanceof Response) return caller;
+	if (!isJsonContentType(c.req.header("Content-Type"))) {
+		return c.json({ error: "unsupported_media_type" }, 415);
+	}
+	const date = c.req.param("date");
+	if (!isDateString(date)) return refuse(c, { error: "invalid_date" });
+	const limited = overWriteLimit(c, caller);
+	if (limited) return limited;
+	const body = exactKeys(await jsonBody(c), ["runId", "baseToken", "text"]);
+	if (!body) return refuse(c, { error: "invalid_body" });
+	const { runId, baseToken, text } = body;
+	if (!isId(runId) || !isIdOrNull(baseToken) || typeof text !== "string" || text.trim() === "") {
+		return refuse(c, { error: "invalid_body" });
+	}
+	return contained(c, async () => {
+		const saved = await saveWorklogEdit({
+			subject: caller.subject,
+			date,
+			runId,
+			baseToken,
+			text,
+			viewer: caller.viewer,
+		});
+		logAdminAction("worklog_edit_saved", await getRequestActor(c), {
+			date,
+			runId,
+			editId: saved.editId,
+			version: saved.version,
+			chars: text.replace(/\r\n/g, "\n").length,
+			prunedEditId: saved.prunedEditId,
+		});
+		const view = await worklogDayView(caller.subject, date, caller.viewer);
+		return c.json({ ...view, writtenToken: saved.token }, 201);
+	});
+});
+
+aiWorklogRouter.put("/ai/worklog/days/:date/standing", limitBody, async (c) => {
+	const caller = await writerOr(c);
+	if (caller instanceof Response) return caller;
+	if (!isJsonContentType(c.req.header("Content-Type"))) {
+		return c.json({ error: "unsupported_media_type" }, 415);
+	}
+	const date = c.req.param("date");
+	if (!isDateString(date)) return refuse(c, { error: "invalid_date" });
+	const limited = overWriteLimit(c, caller);
+	if (limited) return limited;
+	const body = exactKeys(await jsonBody(c), ["runId", "editId", "baseToken"]);
+	if (!body) return refuse(c, { error: "invalid_body" });
+	const { runId, editId, baseToken } = body;
+	if (!isId(runId) || !isIdOrNull(editId) || !isIdOrNull(baseToken)) {
+		return refuse(c, { error: "invalid_body" });
+	}
+	return contained(c, async () => {
+		const chosen = await chooseWorklogVersion({
+			subject: caller.subject,
+			date,
+			runId,
+			editId,
+			baseToken,
+			viewer: caller.viewer,
+		});
+		logAdminAction("worklog_version_chosen", await getRequestActor(c), { date, runId, editId });
+		const view = await worklogDayView(caller.subject, date, caller.viewer);
+		return c.json({ ...view, writtenToken: chosen.token });
+	});
+});
+
+aiWorklogRouter.delete("/ai/worklog/days/:date/edits/:editId", async (c) => {
+	const caller = await writerOr(c);
+	if (caller instanceof Response) return caller;
+	const date = c.req.param("date");
+	if (!isDateString(date)) return refuse(c, { error: "invalid_date" });
+	const limited = overWriteLimit(c, caller);
+	if (limited) return limited;
+	const editId = c.req.param("editId");
+	const baseToken = c.req.query("baseToken");
+	if (!isId(editId) || !isId(baseToken)) return refuse(c, { error: "invalid_body" });
+	return contained(c, async () => {
+		const removed = await deleteWorklogEdit({
+			subject: caller.subject,
+			date,
+			editId,
+			baseToken: baseToken === NO_TOKEN ? null : baseToken,
+		});
+		logAdminAction("worklog_edit_deleted", await getRequestActor(c), {
+			date,
+			runId: removed.runId,
+			editId,
+			version: removed.version,
+			wasInUse: removed.wasInUse,
+		});
+		const view = await worklogDayView(caller.subject, date, caller.viewer);
+		return c.json({ ...view, writtenToken: removed.token });
+	});
 });
 
 // ── generating a day ────────────────────────────────────────────────────────

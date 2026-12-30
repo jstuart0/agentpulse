@@ -144,6 +144,10 @@ export const aiAnalysisQuota = active.aiAnalysisQuota as typeof sqliteSchema.aiA
 export const aiAnalysisRuns = active.aiAnalysisRuns as typeof sqliteSchema.aiAnalysisRuns;
 export const aiAnalysisRunSessions =
 	active.aiAnalysisRunSessions as typeof sqliteSchema.aiAnalysisRunSessions;
+export const analysisWorklogEdits =
+	active.analysisWorklogEdits as typeof sqliteSchema.analysisWorklogEdits;
+export const analysisWorklogStanding =
+	active.analysisWorklogStanding as typeof sqliteSchema.analysisWorklogStanding;
 export const analysisWorklogSettings =
 	active.analysisWorklogSettings as typeof sqliteSchema.analysisWorklogSettings;
 export const analysisWorklogZones =

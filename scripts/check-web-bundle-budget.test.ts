@@ -48,6 +48,7 @@ describe("checkBudget", () => {
 			"FirstRunLaunchOffer",
 			"SessionUsagePanel",
 			"UsageOverview",
+			"AnalysisPage",
 		]);
 		for (const b of BUDGETS) expect(b.maxGzip).toBeGreaterThan(0);
 	});

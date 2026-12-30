@@ -139,6 +139,8 @@ export const aiAnalysisRunsSqlite = sqliteTable(
 		noSessions: integer("no_sessions", { mode: "boolean" }).notNull().default(false),
 		scheduleKey: text("schedule_key"),
 		priority: integer("priority").notNull().default(1),
+		// Highest work-log edit version ever given out for this run (migration "analysis_worklog_edits").
+		lastEditVersion: integer("last_edit_version").notNull().default(0),
 	},
 	(t) => ({
 		activeSubjectUniq: uniqueIndex(ANALYSIS_ACTIVE_SUBJECT_UNIQUE).on(t.activeSubject),
@@ -196,6 +198,7 @@ export const aiAnalysisRunsPg = pgTable(
 		noSessions: boolean("no_sessions").notNull().default(false),
 		scheduleKey: pgText("schedule_key"),
 		priority: pgInteger("priority").notNull().default(1),
+		lastEditVersion: pgInteger("last_edit_version").notNull().default(0),
 	},
 	(t) => ({
 		activeSubjectUniq: pgUniqueIndex(ANALYSIS_ACTIVE_SUBJECT_UNIQUE).on(t.activeSubject),

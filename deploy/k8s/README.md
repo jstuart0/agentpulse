@@ -1386,6 +1386,37 @@ Every column is added with a constant default or as nullable, so the table is no
 small (at most one active run per person and 90 days of history), so the index builds take no noticeable lock. A
 rollback below this migration leaves the columns and tables in place; drop them by hand.
 
+## Upgrading to migration 0028 (SQLite and Postgres): work-log editing
+
+Migration `0028_analysis_worklog_edits` (AGEN-166) adds two tables, `analysis_worklog_edits` (the saved text) and
+`analysis_worklog_standing` (which version of a day is in use), and one column, `ai_analysis_runs.last_edit_version`,
+with a constant default of 0. The tables are new and empty and the column doesn't rewrite the table, so no lock is
+worth planning around. Legacy SQLite installs get the same objects from the legacy init. Nothing is backfilled, and
+only the server needs upgrading.
+
+Saved edits are a person's own words, stored as typed: not encrypted and not masked. Database backups hold them,
+including edits deleted after the backup was taken.
+
+**Rollback. These steps permanently destroy every saved edit and every choice of version, for every user and every
+day.** A build from before this migration leaves the new tables in place, but it removes a log's content (consent
+withdrawn, a hidden run) without removing its edits, so text would stay in the database after a person withdrew
+consent. The `DELETE` statements are a required part of the rollback:
+
+1. Stop the new build (every replica).
+2. Against the database (`psql`, or `sqlite3` on the SQLite file), run:
+
+   ```sql
+   DELETE FROM analysis_worklog_edits;
+   DELETE FROM analysis_worklog_standing;
+   ```
+
+3. Start the previous build.
+
+The second statement matters too: a choice left pointing at a deleted edit makes the day read as removed after a
+later upgrade. Generated logs are not affected. If the first statement is skipped, upgrading again deletes the edits
+of removed logs on the first retention pass, but they sit in the database until then. The empty tables and the column
+can stay.
+
 ## Moving an existing SQLite install to Drizzle migrate (AGEN-67)
 
 An existing SQLite install boots on the legacy init path by default. `AGENTPULSE_LEGACY_INIT=false` makes it boot

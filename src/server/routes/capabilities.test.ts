@@ -205,6 +205,7 @@ describe("GET /capabilities", () => {
 				claudeStopTurn: true,
 				analysisReports: true,
 				analysisWorklog: true,
+				analysisWorklogEdit: true,
 				forkToolDetail: true,
 				claudeForkMcp: true,
 				claudeForkSubagents: true,

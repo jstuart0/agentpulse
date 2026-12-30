@@ -1,41 +1,28 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
 	WORKLOG_MANUAL_LIMIT,
 	type WorklogDayEntry,
-	type WorklogDayView,
-	type WorklogRefusalCode,
 	type WorklogSettings,
 } from "../../shared/analysis-worklog.js";
-import { ReportBody } from "../components/analysis/ReportBody.js";
+import { LoadError, WorklogDay } from "../components/analysis/WorklogDay.js";
+import { useOwnershipUi } from "../hooks/useOwnershipUi.js";
 import { analysisApi } from "../lib/analysis-api.js";
-import {
-	WORKLOG,
-	WORKLOG_DAY_BODY,
-	WORKLOG_DAY_STATE_LABEL,
-	WORKLOG_REFUSAL_LABEL,
-} from "../lib/analysis-copy.js";
-import { plainErrorMessage } from "../lib/api-errors.js";
+import { WORKLOG, WORKLOG_DAY_STATE_LABEL, WORKLOG_EDIT } from "../lib/analysis-copy.js";
 import { ApiError } from "../lib/api.js";
+import { viewerTag } from "../lib/prompt-draft-keys.js";
+import { createRequestOrder } from "../lib/request-order.js";
+import { changedDrafts, draftsRevision, subscribeDrafts } from "../lib/worklog-draft.js";
+import { useUserStore } from "../stores/user-store.js";
+import { refusalText } from "./worklog-edit-state.js";
 import {
 	WORKLOG_POLL_MS,
 	browserZone,
-	coverageNote,
+	daysWithDrafts,
 	daysWithYesterday,
-	generateState,
 	isKnownZone,
-	lastAttemptNote,
-	shouldPollWorklog,
-	worklogFileName,
 	zoneDraft,
 	zoneWillChange,
 } from "./worklog-view-state.js";
-
-function refusalText(err: unknown): string {
-	if (err instanceof ApiError && err.code && err.code in WORKLOG_REFUSAL_LABEL) {
-		return WORKLOG_REFUSAL_LABEL[err.code as WorklogRefusalCode];
-	}
-	return plainErrorMessage(err);
-}
 
 function zoneChoices(): string[] {
 	const intl = Intl as unknown as { supportedValuesOf?: (key: string) => string[] };
@@ -53,38 +40,45 @@ export function WorklogTab() {
 	const [zone, setZone] = useState("UTC");
 	const [days, setDays] = useState<WorklogDayEntry[] | null>(null);
 	const [selected, setSelected] = useState<string | null>(null);
-	const [view, setView] = useState<WorklogDayView | null>(null);
+	const [focusRequest, setFocusRequest] = useState(0);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [zoneError, setZoneError] = useState<string | null>(null);
 	const [note, setNote] = useState<string | null>(null);
-	const [announcement, setAnnouncement] = useState("");
-	const [focusDay, setFocusDay] = useState(false);
+	const [announcement, setAnnouncement] = useState({ text: "", count: 0 });
 	const alive = useRef(true);
-	const dayHeading = useRef<HTMLHeadingElement>(null);
-	const lastStatus = useRef<string | null>(null);
+	const [daysOrder] = useState(createRequestOrder);
+
+	const team = useOwnershipUi().showTeamCopy;
+	const userId = useUserStore((s) => s.userId);
+	const tag = viewerTag(userId);
+	useSyncExternalStore(subscribeDrafts, draftsRevision, draftsRevision);
+
+	// The count makes the same words twice in a row two announcements.
+	const announce = useCallback(
+		(text: string) => setAnnouncement((a) => ({ text, count: a.count + 1 })),
+		[],
+	);
 
 	const loadDays = useCallback(async () => {
+		const ticket = daysOrder.begin();
 		try {
 			const res = await analysisApi.getWorklogDays();
-			if (alive.current) {
+			if (alive.current && ticket.claim()) {
 				setDays(res.days);
 				setLoadError(null);
 			}
 		} catch (err) {
-			if (alive.current) setLoadError(refusalText(err));
+			if (alive.current && ticket.peek()) setLoadError(refusalText(err));
 		}
-	}, []);
+	}, [daysOrder]);
 
-	const loadDay = useCallback(async (date: string) => {
-		try {
-			const res = await analysisApi.getWorklogDay(date);
-			if (alive.current) setView(res);
-		} catch (err) {
-			if (alive.current) setLoadError(refusalText(err));
-		}
-	}, []);
+	/** After a write: a list read begun before it can't put the old label back. */
+	const reloadDays = useCallback(() => {
+		daysOrder.markApplied();
+		void loadDays();
+	}, [daysOrder, loadDays]);
 
 	const loadSettings = useCallback(() => {
 		analysisApi
@@ -107,45 +101,17 @@ export function WorklogTab() {
 		};
 	}, [loadDays, loadSettings]);
 
+	const pendingDay = (days ?? []).some((d) => d.state === "pending");
 	useEffect(() => {
-		lastStatus.current = null;
-		if (selected) void loadDay(selected);
-		else setView(null);
-	}, [selected, loadDay]);
-
-	useEffect(() => {
-		if (!focusDay || !view || view.date !== selected) return;
-		dayHeading.current?.focus();
-		dayHeading.current?.scrollIntoView?.({ block: "start" });
-		setFocusDay(false);
-	}, [focusDay, view, selected]);
-
-	// What a screen reader hears when the log being written finishes.
-	useEffect(() => {
-		if (!view || view.date !== selected) return;
-		const now = view.latest?.status ?? null;
-		const before = lastStatus.current;
-		lastStatus.current = now;
-		if (before === null || before === now) return;
-		if (now === "succeeded") setAnnouncement(WORKLOG.logReady);
-		if (now === "failed") setAnnouncement(WORKLOG.logFailed);
-	}, [view, selected]);
-
-	const polling = shouldPollWorklog(days ?? [], view);
-	useEffect(() => {
-		if (!polling) return;
-		const timer = setInterval(() => {
-			void loadDays();
-			if (selected) void loadDay(selected);
-		}, WORKLOG_POLL_MS);
+		if (!pendingDay) return;
+		const timer = setInterval(() => void loadDays(), WORKLOG_POLL_MS);
 		return () => clearInterval(timer);
-	}, [polling, selected, loadDays, loadDay]);
+	}, [pendingDay, loadDays]);
 
 	function retryLoads() {
 		setLoadError(null);
 		loadSettings();
 		void loadDays();
-		if (selected) void loadDay(selected);
 	}
 
 	async function save() {
@@ -174,48 +140,12 @@ export function WorklogTab() {
 		}
 	}
 
-	async function generate(date: string) {
-		if (busy || !generation?.ok) return;
-		setBusy(true);
-		setError(null);
-		try {
-			await analysisApi.generateWorklogDay(date);
-			setAnnouncement(WORKLOG.generateStarted);
-			setFocusDay(true);
-			await loadDays();
-			await loadDay(date);
-		} catch (err) {
-			setError(refusalText(err));
-		} finally {
-			setBusy(false);
-		}
-	}
-
-	async function copy(text: string) {
-		try {
-			await navigator.clipboard.writeText(text);
-			setNote(WORKLOG.copied);
-		} catch {
-			setNote(null);
-		}
-	}
-
-	function download(date: string, text: string) {
-		const url = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
-		const link = document.createElement("a");
-		link.href = url;
-		link.download = worklogFileName(date);
-		link.click();
-		URL.revokeObjectURL(url);
-	}
-
 	const zones = zoneChoices();
-	const now = new Date();
-	const listed = days === null ? null : daysWithYesterday(days, settings, now);
-	const generation = selected ? generateState(selected, settings, view, now, busy) : null;
-	const coverage = view ? coverageNote(view) : null;
-	const attemptNote = view ? lastAttemptNote(view) : null;
-	const report = view?.run?.kind === "run" ? view.run : null;
+	const drafted = new Set(changedDrafts(tag).map((d) => d.date));
+	const listed =
+		days === null
+			? null
+			: daysWithDrafts(daysWithYesterday(days, settings, new Date()), [...drafted]);
 
 	return (
 		<div className="space-y-4">
@@ -223,24 +153,11 @@ export function WorklogTab() {
 			<p className="text-[11px] text-muted-foreground">{WORKLOG.spendLine(WORKLOG_MANUAL_LIMIT)}</p>
 
 			<output aria-live="polite" className="sr-only">
-				{announcement}
+				{announcement.text}
+				{announcement.count % 2 === 1 ? "\u00a0" : ""}
 			</output>
 
-			{loadError && (
-				<div
-					role="alert"
-					className="flex flex-wrap items-center gap-2 rounded border border-red-500/30 bg-red-500/10 text-red-800 dark:text-red-300 p-3 text-xs"
-				>
-					<span>{loadError}</span>
-					<button
-						type="button"
-						onClick={retryLoads}
-						className="px-3 py-1 min-h-[44px] md:min-h-0 rounded border border-border bg-background hover:bg-muted text-foreground"
-					>
-						{WORKLOG.retry}
-					</button>
-				</div>
-			)}
+			{loadError && <LoadError message={loadError} onRetry={retryLoads} />}
 			{error && (
 				<div
 					role="alert"
@@ -340,7 +257,7 @@ export function WorklogTab() {
 									type="button"
 									onClick={() => {
 										setSelected(d.date);
-										setFocusDay(true);
+										setFocusRequest((n) => n + 1);
 									}}
 									aria-current={selected === d.date ? "true" : undefined}
 									className={`w-full text-left rounded border px-3 py-2 text-xs hover:bg-muted min-h-[44px] ${
@@ -350,7 +267,8 @@ export function WorklogTab() {
 									<span className="font-medium">{d.date}</span>
 									<span className="text-muted-foreground">
 										{" "}
-										· {WORKLOG_DAY_STATE_LABEL[d.state]}
+										· {d.edited ? WORKLOG_EDIT.editedDay : WORKLOG_DAY_STATE_LABEL[d.state]}
+										{drafted.has(d.date) && ` · ${WORKLOG_EDIT.unsavedMark}`}
 									</span>
 								</button>
 							</li>
@@ -360,98 +278,16 @@ export function WorklogTab() {
 			</section>
 
 			{selected && (
-				<section
-					className="rounded border border-border bg-card p-3 space-y-3"
-					aria-labelledby="wl-day-heading"
-				>
-					<div className="flex flex-wrap items-center justify-between gap-2">
-						<h2
-							id="wl-day-heading"
-							ref={dayHeading}
-							tabIndex={-1}
-							className="text-sm font-medium outline-none"
-						>
-							{WORKLOG.dayHeading(selected)}
-						</h2>
-						{generation &&
-							(generation.ok || generation.reason !== null || generation.generating) && (
-								<button
-									type="button"
-									onClick={() => void generate(selected)}
-									aria-disabled={!generation.ok}
-									aria-describedby={generation.reason ? "wl-generate-reason" : undefined}
-									className="text-xs px-3 py-1 min-h-[44px] md:min-h-0 rounded border border-border hover:bg-muted aria-disabled:opacity-50"
-								>
-									{generation.generating
-										? WORKLOG.generating
-										: view?.state === "none"
-											? WORKLOG.generateFirst
-											: WORKLOG.generateButton}
-								</button>
-							)}
-					</div>
-					{generation?.reason && (
-						<p id="wl-generate-reason" className="text-[11px] text-muted-foreground">
-							{generation.reason}
-						</p>
-					)}
-					{view && (
-						<p className="text-xs">
-							{view.state === "log" ? WORKLOG_DAY_STATE_LABEL.log : WORKLOG_DAY_BODY[view.state]}
-						</p>
-					)}
-					{attemptNote && <p className="text-xs text-red-800 dark:text-red-300">{attemptNote}</p>}
-					{view?.timezone && (
-						<p className="text-[11px] text-muted-foreground">{WORKLOG.dayZone(view.timezone)}</p>
-					)}
-					{view?.markdown && (
-						<div className="flex gap-2">
-							<button
-								type="button"
-								onClick={() => void copy(view.markdown ?? "")}
-								className="text-xs px-3 py-1 min-h-[44px] md:min-h-0 rounded border border-border hover:bg-muted"
-							>
-								{WORKLOG.copyButton}
-							</button>
-							<button
-								type="button"
-								onClick={() => download(view.date, view.markdown ?? "")}
-								className="text-xs px-3 py-1 min-h-[44px] md:min-h-0 rounded border border-border hover:bg-muted"
-							>
-								{WORKLOG.downloadButton}
-							</button>
-						</div>
-					)}
-					{report?.report ? (
-						<ReportBody report={report.report} coverage={report.coverage} />
-					) : (
-						view?.markdown && (
-							<pre className="text-xs whitespace-pre-wrap break-words font-sans">
-								{view.markdown}
-							</pre>
-						)
-					)}
-					{coverage && (
-						<section className="space-y-1">
-							<h3 className="text-sm font-medium">{coverage.heading}</h3>
-							{coverage.sessions.length > 0 && (
-								<>
-									<p className="text-[11px] text-muted-foreground">{coverage.intro}</p>
-									<ul className="text-xs space-y-1">
-										{coverage.sessions.map((s) => (
-											<li key={s.sessionId} className="font-medium">
-												{s.label}
-											</li>
-										))}
-									</ul>
-								</>
-							)}
-							{coverage.mayHaveMore && (
-								<p className="text-[11px] text-muted-foreground">{WORKLOG.mayHaveMore}</p>
-							)}
-						</section>
-					)}
-				</section>
+				<WorklogDay
+					key={`${tag}|${selected}`}
+					date={selected}
+					tag={tag}
+					team={team}
+					settings={settings}
+					focusRequest={focusRequest}
+					announce={announce}
+					onDaysChanged={reloadDays}
+				/>
 			)}
 		</div>
 	);

@@ -21,8 +21,15 @@ const {
 	ANALYSIS_OWNER_TRIGGER_SQLITE,
 	ANALYSIS_OWNER_TRIGGER_STATEMENTS_POSTGRES,
 	ANALYSIS_WORKLOG_DDL_SQLITE,
+	ANALYSIS_WORKLOG_EDITS_DDL_SQLITE,
 } = await import("./analysis-ddl.js");
 
+/** The legacy init's statements for every analysis migration, in order. */
+const LEGACY_STATEMENTS = [
+	...ANALYSIS_DDL_SQLITE,
+	...ANALYSIS_WORKLOG_DDL_SQLITE,
+	...ANALYSIS_WORKLOG_EDITS_DDL_SQLITE,
+];
 const ROOT = resolve(import.meta.dir, "../../../drizzle");
 const TMP = mkdtempSync(join(tmpdir(), "ap-analysis-"));
 afterAll(() => rmSync(TMP, { recursive: true, force: true }));
@@ -130,11 +137,11 @@ describe("SQLite: the Drizzle migration and the legacy init build the same schem
 		legacy.exec(
 			"PRAGMA foreign_keys = ON; CREATE TABLE sessions (session_id TEXT PRIMARY KEY, owner_user_id TEXT);",
 		);
-		for (const statement of [...ANALYSIS_DDL_SQLITE, ...ANALYSIS_WORKLOG_DDL_SQLITE]) {
+		for (const statement of LEGACY_STATEMENTS) {
 			legacy.exec(statement);
 		}
 		// Safe to run again: the init runs on every boot, and treats "duplicate column name" as replayed.
-		for (const statement of [...ANALYSIS_DDL_SQLITE, ...ANALYSIS_WORKLOG_DDL_SQLITE]) {
+		for (const statement of LEGACY_STATEMENTS) {
 			try {
 				legacy.exec(statement);
 			} catch (error) {
