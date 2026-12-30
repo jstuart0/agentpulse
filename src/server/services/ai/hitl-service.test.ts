@@ -131,7 +131,10 @@ describe("hitl-service: watcherOpen reaches open clients", () => {
 		sessionBus.on("session_updated", listener);
 		return {
 			count: () => seen.length,
-			stamped: async () => Promise.all(seen.map((s) => stampWatcherOpen(s))),
+			stamped: async () =>
+				(await Promise.all(seen.map((s) => stampWatcherOpen(s)))) as Array<
+					Session & { watcherOpen?: boolean }
+				>,
 			stop: () => sessionBus.off("session_updated", listener),
 		};
 	}

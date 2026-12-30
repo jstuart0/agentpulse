@@ -1982,3 +1982,46 @@ describe("reading the stored send token does not block the event loop", () => {
 		).toEqual(devices.map((_, i) => `Bearer token-${i}`).sort());
 	}, 60_000);
 });
+
+describe("Live Activity posts for one activity go one at a time, newest last", () => {
+	test("the relay sees the first post, then the newest, never the middle one; another slot is not held up", async () => {
+		let releaseFirst: () => void = () => undefined;
+		const held = new Promise<void>((r) => {
+			releaseFirst = r;
+		});
+		const posted: string[] = [];
+		const poster: RelayPoster = {
+			postAlert: async () => ({ kind: "accepted", pushId: null }),
+			postLiveActivity: async (_token, request) => {
+				const n = (request.contentState as { n: number }).n;
+				posted.push(`${request.slot}:${n}`);
+				if (request.slot === "a" && n === 1) await held;
+				return { kind: "accepted", pushId: null };
+			},
+		};
+		const { service } = makeService(poster);
+		const { device } = await makeDevice();
+		const send = (slot: string, n: number) =>
+			service.sendActivityUpdate(device, {
+				slot,
+				generation: 1,
+				event: "update",
+				contentState: { n },
+			});
+
+		const first = send("a", 1);
+		await new Promise((r) => setTimeout(r, 20));
+		const middle = send("a", 2);
+		const newest = send("a", 3);
+		const other = send("b", 9);
+		await other;
+		// The held post is still in flight; the second slot went through; the middle update is merged away.
+		expect(posted).toEqual(["a:1", "b:9"]);
+		expect(service.stats().activitiesWaiting).toBe(1);
+
+		releaseFirst();
+		await Promise.all([first, middle, newest]);
+		expect(posted).toEqual(["a:1", "b:9", "a:3"]);
+		expect((await middle).status).toBe("sent");
+	});
+});

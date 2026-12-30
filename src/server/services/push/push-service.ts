@@ -258,6 +258,8 @@ export class PushService {
 	// The Live Activity line: one waiting entry per (device, slot), newest wins.
 	private readonly activityWaiting = new Map<string, PendingActivity>();
 	private activityRunning = 0;
+	/** The `device|slot` keys with a delivery in flight: one at a time per activity, so posts reach the relay in order. */
+	private readonly activityInFlight = new Set<string>();
 	private readonly activityBuckets = new LruMap<{ tokens: number; at: number }>(CATEGORY_MAX_KEYS);
 
 	/** Remembers how long the relay asked us to wait, so the next push isn't sent only to be refused again. */
@@ -605,11 +607,14 @@ export class PushService {
 	}
 
 	private pumpActivities(): void {
-		while (this.activityRunning < ACTIVITY_CONCURRENCY) {
-			const next = this.activityWaiting.entries().next();
-			if (next.done) return;
-			const [key, entry] = next.value;
+		// A key with a delivery in flight is skipped, and its next update stays in `activityWaiting`
+		// (where later updates merge into it) until that delivery settles. Other keys run up to the
+		// concurrency limit.
+		for (const [key, entry] of this.activityWaiting) {
+			if (this.activityRunning >= ACTIVITY_CONCURRENCY) return;
+			if (this.activityInFlight.has(key)) continue;
 			this.activityWaiting.delete(key);
+			this.activityInFlight.add(key);
 			this.activityRunning += 1;
 			this.deliverActivity(entry)
 				.catch((err: unknown): ActivityOutcome => {
@@ -624,6 +629,7 @@ export class PushService {
 				})
 				.finally(() => {
 					this.activityRunning -= 1;
+					this.activityInFlight.delete(key);
 					this.pumpActivities();
 				});
 		}

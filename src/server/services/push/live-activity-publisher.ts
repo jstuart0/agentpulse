@@ -27,7 +27,11 @@
  * tracked, and a handler for any other session returns after one map lookup.
  */
 import { and, eq, inArray, isNull } from "drizzle-orm";
-import { getOperationalStatus } from "../../../shared/session-state.js";
+import {
+	type OperationalStatusInput,
+	getAttention,
+	getOperationalStatus,
+} from "../../../shared/session-state.js";
 import type { Session, SessionEvent } from "../../../shared/types.js";
 import { getDb } from "../../db/client.js";
 import { mobileDeviceActivities, sessions } from "../../db/schema/index.js";
@@ -35,6 +39,7 @@ import { withTransaction } from "../../db/with-transaction.js";
 import { observeWsRevalidation } from "../../ws/revalidation.js";
 import { getMode } from "../instance-mode.js";
 import type { SessionBus, SessionUpdateMeta } from "../notifier.js";
+import { openWatcherSessionIds } from "../watcher-open.js";
 import { getEligibleDevice, listEligibleDevices } from "./device-source.js";
 import { IntervalScheduler, type PushScheduler } from "./push-scheduler.js";
 import type { ActivityOutcome, PushService } from "./push-service.js";
@@ -77,7 +82,14 @@ const STATUS_SINCE_MIN = 1_700_000_000;
 const STATUS_SINCE_MAX = 4_102_444_800;
 const TOOL_COUNT_MAX = 1_000_000;
 const FALLBACK_BACKOFF = new Set(["rate_limited", "budget_limited", "queue_full", "unavailable"]);
+/** The relay's refusal of a content state it doesn't know a key of. */
+const INVALID_CONTENT_STATE = "invalid_content_state";
+/** How long a relay that refused the `attention` key is sent states without it (per process, every device). */
+export const LEGACY_RELAY_MS = 60 * 60 * 1000;
 const ROW_FINISHED = new Set(["activity_gone", "device_gone", "unauthorized"]);
+
+/** A send's outcome, and whether it was the relay refusing the `attention` key. */
+type SentOutcome = ActivityOutcome & { keyRefused: boolean };
 
 /** One followed session on one device. */
 export interface LiveActivityRow {
@@ -93,18 +105,26 @@ export interface ActivityStore {
 	endRow(deviceId: string, sessionId: string, atIso: string): Promise<void>;
 }
 
+/** What `getAttention` reports on a waiting session: the part a Live Activity carries. */
+export type ActivityAttention = "blocked" | "yourTurn";
+
 /** What the publisher needs to know about a session. */
 export interface SessionView {
 	ownerUserId: string | null;
 	status: PushSessionStatus;
 	toolCount: number;
 	archived: boolean;
+	/** Why a waiting session waits, judged for the phone's owner as its reader; absent or null when not waiting. */
+	attention?: ActivityAttention | null;
+	watcherOpen?: boolean;
 }
 
 export interface PublisherDeps {
 	service: Pick<PushService, "sendActivityUpdate">;
 	store: ActivityStore;
 	readSession(sessionId: string): Promise<SessionView | null>;
+	/** Whether the session has an open watcher request, read once per live update (one indexed read). */
+	readWatcherOpen?(sessionId: string): Promise<boolean>;
 	eligibleDevices(): Promise<EligibleDevice[]>;
 	eligibleDevice(deviceId: string): Promise<EligibleDevice | null>;
 	/** The current owner of each session, in one query. A session that no longer exists is absent from the answer. */
@@ -138,6 +158,15 @@ interface Tracker {
 	dirty: boolean;
 	lastSentAtMs: number;
 	holdUntilMs: number;
+	/** Why the session waits (only while it does); what `contentState` carries as `attention`. */
+	attention: ActivityAttention | null;
+	watcherOpen: boolean;
+	/** Bumped by every live update before its lookup; a handler whose number is no longer current stops. */
+	updateSeq: number;
+	/** True from the start of a state send until it has reached every device or been replaced by a newer one. */
+	settling: boolean;
+	/** After a relay refused the `attention` key: the first tick at or after this sends the keyless state past the 75 s floor. */
+	retryKeylessAtMs: number | null;
 	rows: Map<string, LiveActivityRow>;
 	/** Consecutive refusals by the relay that say the activity is not there (per device). */
 	rejects: Map<string, number>;
@@ -166,6 +195,8 @@ export class LiveActivityPublisher implements PushScheduler {
 	>();
 	private readonly scheduler: IntervalScheduler;
 	private unobserve: (() => void) | null = null;
+	/** Until when states go out without `attention`, after a relay refused it. */
+	private legacyUntilMs = 0;
 
 	constructor(private readonly deps: PublisherDeps) {
 		this.clock = deps.clock ?? systemClock;
@@ -318,6 +349,7 @@ export class LiveActivityPublisher implements PushScheduler {
 	}
 
 	private async handleUpdated(tracker: Tracker, session: Session): Promise<void> {
+		const seq = ++tracker.updateSeq;
 		const status = (session.operationalStatus ?? tracker.status) as PushSessionStatus;
 		const ownerChanged = tracker.ownerUserId !== (session.ownerUserId ?? null);
 		tracker.ownerUserId = session.ownerUserId ?? null;
@@ -325,13 +357,51 @@ export class LiveActivityPublisher implements PushScheduler {
 
 		if (session.isArchived) return this.finish(tracker, "archived");
 		if (status === "completed") return this.finish(tracker, "completed");
+
+		// The bus session carries no watcher flag, so it is read here, for every live update. Latest wins:
+		// a newer update bumped the sequence while this lookup was away, and it will say what is true.
+		const watcherOpen = await this.lookupWatcherOpen(tracker);
+		if (tracker.updateSeq !== seq) return;
+		tracker.watcherOpen = watcherOpen;
+		const attention = this.attentionOf(
+			session as unknown as OperationalStatusInput,
+			status,
+			watcherOpen,
+		);
+		const changed = status !== tracker.status || attention !== tracker.attention;
 		if (status !== tracker.status) {
 			tracker.status = status;
 			tracker.statusSinceMs = this.clock.now();
-			return this.settleAll(tracker, "update");
 		}
+		tracker.attention = attention;
+		if (changed || tracker.settling) return this.settleAll(tracker, "update", seq);
 		tracker.dirty = true;
 		if (ownerChanged) await this.revalidate(tracker, await this.deps.mode());
+	}
+
+	/** The open-request flag for this session; a lookup that fails keeps what was known before. */
+	private async lookupWatcherOpen(tracker: Tracker): Promise<boolean> {
+		if (!this.deps.readWatcherOpen) return tracker.watcherOpen;
+		try {
+			return await this.deps.readWatcherOpen(tracker.sessionId);
+		} catch (err) {
+			this.logger.warn("live activity watcher lookup failed", {
+				session: tracker.sessionId,
+				error: err instanceof Error ? err.name : "unknown",
+			});
+			return tracker.watcherOpen;
+		}
+	}
+
+	/** What a Live Activity says about why a session waits; the device owner is the session's reader. */
+	private attentionOf(
+		input: OperationalStatusInput,
+		status: PushSessionStatus,
+		watcherOpen: boolean,
+	): ActivityAttention | null {
+		if (status !== "waiting") return null;
+		const attention = getAttention(input, watcherOpen ? "open" : "closed");
+		return attention === "blocked" || attention === "yourTurn" ? attention : null;
 	}
 
 	// ── the pass ────────────────────────────────────────────────────────────
@@ -401,42 +471,76 @@ export class LiveActivityPublisher implements PushScheduler {
 		mode: "solo" | "team",
 		nowMs: number,
 	): Promise<void> {
-		if (!tracker.dirty) return;
-		if (nowMs - tracker.lastSentAtMs < BUCKET_MS || nowMs < tracker.holdUntilMs) return;
-		let holdMs = 0;
+		if (!tracker.dirty || nowMs < tracker.holdUntilMs) return;
+		// A relay's refusal of the `attention` key is retried past the 75 s floor, once the retry time has come.
+		const keylessRetryDue = tracker.retryKeylessAtMs !== null && nowMs >= tracker.retryKeylessAtMs;
+		if (!keylessRetryDue && nowMs - tracker.lastSentAtMs < BUCKET_MS) return;
+		const outcomes: SentOutcome[] = [];
 		for (const row of [...tracker.rows.values()]) {
 			const entry = eligible.get(row.deviceId);
 			if (!entry || !canDeviceReadSession(entry, tracker.ownerUserId, mode)) continue;
-			const outcome = await this.send(tracker, row, entry, "update");
-			if (FALLBACK_BACKOFF.has(outcome.status)) {
-				const hint =
-					"retryAfterSec" in outcome && outcome.retryAfterSec ? outcome.retryAfterSec * 1000 : 0;
-				holdMs = Math.max(holdMs, hint || BACKOFF_MS);
-			}
+			outcomes.push(await this.send(tracker, row, entry, "update"));
 		}
-		if (holdMs > 0) {
-			tracker.holdUntilMs = nowMs + holdMs;
+		this.endPass(tracker, outcomes, nowMs, true);
+	}
+
+	/**
+	 * What a pass of state sends leaves behind. A pass is complete when every eligible device reached a
+	 * terminal outcome (sent, skipped, rejected for any reason but the key, gone); only a retryable one
+	 * (the relay's budget or availability, or its refusal of the key) keeps the state dirty, the hold
+	 * and the floor bypass, so the next pass resends the latest keyless state to everyone.
+	 * A status change (`retriesBackoff` false) is not retried on a plain backoff, as before.
+	 */
+	private endPass(
+		tracker: Tracker,
+		outcomes: SentOutcome[],
+		nowMs: number,
+		retriesBackoff: boolean,
+	): void {
+		const keyRefused = outcomes.some((o) => o.keyRefused);
+		let holdMs = 0;
+		for (const outcome of outcomes) {
+			if (!FALLBACK_BACKOFF.has(outcome.status)) continue;
+			const hint =
+				"retryAfterSec" in outcome && outcome.retryAfterSec ? outcome.retryAfterSec * 1000 : 0;
+			holdMs = Math.max(holdMs, hint || BACKOFF_MS);
+		}
+		if (keyRefused) tracker.retryKeylessAtMs = nowMs + PUBLISHER_INTERVAL_MS;
+		const retry =
+			keyRefused || (holdMs > 0 && (retriesBackoff || tracker.retryKeylessAtMs !== null));
+		if (retry) {
+			tracker.dirty = true;
+			if (holdMs > 0) tracker.holdUntilMs = nowMs + holdMs;
 			return;
 		}
 		tracker.dirty = false;
 		tracker.lastSentAtMs = nowMs;
+		tracker.retryKeylessAtMs = null;
 	}
 
 	// ── sending ─────────────────────────────────────────────────────────────
 
-	/** Sends `event` to every followed device that is still eligible; closes the ones that are not. */
-	private async settleAll(tracker: Tracker, event: "update" | "end"): Promise<void> {
+	/**
+	 * Sends `event` to every followed device that is still eligible; closes the ones that are not. A newer
+	 * live update (`seq` no longer current) stops the send at the next device: it will send the latest state.
+	 */
+	private async settleAll(tracker: Tracker, event: "update" | "end", seq?: number): Promise<void> {
 		const mode = await this.deps.mode();
 		tracker.dirty = false;
 		tracker.lastSentAtMs = this.clock.now();
+		tracker.settling = true;
+		const outcomes: SentOutcome[] = [];
 		for (const row of [...tracker.rows.values()]) {
+			if (seq !== undefined && tracker.updateSeq !== seq) return;
 			const entry = await this.deps.eligibleDevice(row.deviceId);
 			if (!entry || !canDeviceReadSession(entry, tracker.ownerUserId, mode)) {
 				await this.close(tracker, row, entry ?? undefined, mode, this.nowSec());
 			} else {
-				await this.send(tracker, row, entry, event);
+				outcomes.push(await this.send(tracker, row, entry, event));
 			}
 		}
+		tracker.settling = false;
+		if (event === "update") this.endPass(tracker, outcomes, this.clock.now(), false);
 		if (tracker.rows.size === 0) this.trackers.delete(tracker.sessionId);
 	}
 
@@ -460,6 +564,7 @@ export class LiveActivityPublisher implements PushScheduler {
 	/** The session is over for everyone: end each activity and stop tracking. */
 	private async finish(tracker: Tracker, reason: "completed" | "archived"): Promise<void> {
 		this.trackers.delete(tracker.sessionId);
+		tracker.retryKeylessAtMs = null;
 		tracker.status = "completed";
 		tracker.statusSinceMs = this.clock.now();
 		const mode = await this.deps.mode();
@@ -493,17 +598,25 @@ export class LiveActivityPublisher implements PushScheduler {
 		entry: EligibleDevice,
 		event: "update" | "end",
 		options: { dismissalSec?: number; neutral?: boolean } = {},
-	): Promise<ActivityOutcome> {
+	): Promise<SentOutcome> {
 		const nowMs = this.clock.now();
 		advance(tracker, nowMs);
-		const outcome = await this.deps.service.sendActivityUpdate(entry.device, {
+		const contentState = options.neutral ? this.neutralState() : this.contentState(tracker, event);
+		const posted = await this.deps.service.sendActivityUpdate(entry.device, {
 			slot: row.slot,
 			generation: row.generation,
 			event,
-			contentState: options.neutral ? this.neutralState() : this.contentState(tracker),
+			contentState,
 			staleDate: Math.floor(nowMs / 1000) + STALE_AFTER_SEC,
 			...(options.dismissalSec !== undefined ? { dismissalDate: options.dismissalSec } : {}),
 		});
+		// A refusal of the content state for carrying `attention`: the relay predates the key.
+		const keyRefused =
+			"attention" in contentState &&
+			posted.status === "rejected" &&
+			posted.error === INVALID_CONTENT_STATE;
+		if (keyRefused) this.legacyUntilMs = nowMs + LEGACY_RELAY_MS;
+		const outcome: SentOutcome = { ...posted, keyRefused };
 		const refusedAsGone =
 			outcome.status === "rejected" &&
 			outcome.error !== null &&
@@ -536,9 +649,15 @@ export class LiveActivityPublisher implements PushScheduler {
 		};
 	}
 
-	private contentState(tracker: Tracker): Record<string, unknown> {
+	private contentState(tracker: Tracker, event: "update" | "end"): Record<string, unknown> {
+		const carriesAttention =
+			event === "update" &&
+			tracker.status === "waiting" &&
+			tracker.attention !== null &&
+			this.clock.now() >= this.legacyUntilMs;
 		return {
 			status: tracker.status,
+			...(carriesAttention ? { attention: tracker.attention } : {}),
 			statusSince: clamp(
 				Math.floor(tracker.statusSinceMs / 1000),
 				STATUS_SINCE_MIN,
@@ -584,6 +703,11 @@ export class LiveActivityPublisher implements PushScheduler {
 			dirty: false,
 			lastSentAtMs: 0,
 			holdUntilMs: 0,
+			attention: view.attention ?? null,
+			watcherOpen: view.watcherOpen ?? false,
+			updateSeq: 0,
+			settling: false,
+			retryKeylessAtMs: null,
 			rows: new Map(),
 			rejects: new Map(),
 		};
@@ -753,12 +877,23 @@ export async function readSessionView(sessionId: string): Promise<SessionView | 
 		.where(eq(sessions.sessionId, sessionId))
 		.limit(1);
 	if (!row) return null;
+	const status = getOperationalStatus(row);
+	const watcherOpen = (await openWatcherSessionIds([sessionId])).has(sessionId);
+	const attention =
+		status === "waiting" ? getAttention(row, watcherOpen ? "open" : "closed") : null;
 	return {
 		ownerUserId: row.ownerUserId ?? null,
-		status: getOperationalStatus(row),
+		status,
 		toolCount: row.totalToolUses,
 		archived: row.isArchived,
+		watcherOpen,
+		attention: attention === "blocked" || attention === "yourTurn" ? attention : null,
 	};
+}
+
+/** Whether the session has an open watcher request: one indexed read. */
+export async function readSessionWatcherOpen(sessionId: string): Promise<boolean> {
+	return (await openWatcherSessionIds([sessionId])).has(sessionId);
 }
 
 /** Who owns each of these sessions now, in one query. */
@@ -781,6 +916,7 @@ export function createDbLiveActivityPublisher(
 		service,
 		store: new DbActivityStore(),
 		readSession: readSessionView,
+		readWatcherOpen: readSessionWatcherOpen,
 		eligibleDevices: listEligibleDevices,
 		eligibleDevice: async (id) => getEligibleDevice(id),
 		readOwners: readSessionOwners,
