@@ -855,6 +855,8 @@ Telemetry classification defaults:
 - stable production builds report as `self_hosted_real`
 - set `AGENTPULSE_TELEMETRY_MODE=test` or `AGENTPULSE_TELEMETRY_TEST=1` for local/test deployments so they do not pollute real-world usage counts
 
+Layout counts (UI usability campaign): each browser tells its own server which layout (Classic or Current) it is showing, at most once a day, and again when someone switches. The server keeps one row per signed-in person or key (or one for the whole instance with auth off), pruned after 30 days and capped at 10,000 rows. The telemetry ping can carry only counts (`ui_layouts`: how many identities used each layout in the last 30 days and how many switched to Classic), never an identity; that field is off by default (`AGENTPULSE_TELEMETRY_UI_LAYOUTS=on` enables it). `DO_NOT_TRACK=1` or `AGENTPULSE_TELEMETRY=off` stops the collection: the route stores nothing, both tables are emptied at boot and on each retention pass, and the field is removed from the saved last payload. Settings > Telemetry shows the counts, or "Not collected (telemetry is off)".
+
 ## Version check
 
 The server looks for a newer release once a day. It makes one `GET` of a signed release manifest from a fixed HTTPS address (the project's GitHub Pages site). The request carries no cookie, no query string, no custom header, no installation id and no server address, so it says nothing about you beyond what any web request does. A response over 32 KiB, a redirect or a non-HTTPS address is refused. A failed check is silent: it backs off (1 hour, 6 hours, then 24 hours), writes at most one short log line a day, and never changes `/api/v1/health`'s `status`. An airgapped server shows no banner and no error.

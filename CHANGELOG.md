@@ -9,6 +9,7 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ### Upgrade notes
 
+- Migration `0029_ui_layout_reports`, both dialects, applied at boot: new tables `ui_layout_reports` and `ui_layout_counters` (which layout each person or key last used, capped at 10,000 rows and pruned after 30 days, even with event retention off). Only the server needs upgrading. New endpoint `POST /api/v1/ui-layout` (manage-scoped, 10 a minute per caller). The telemetry ping gains an optional counts-only `ui_layouts` field, off by default; `DO_NOT_TRACK=1` or `AGENTPULSE_TELEMETRY=off` stores nothing and empties both tables. Rolling back below it leaves the tables in place.
 - Migration `0028_analysis_worklog_edits`, both dialects, applied at boot: new tables `analysis_worklog_edits` and `analysis_worklog_standing`, and the column `ai_analysis_runs.last_edit_version`. Only the server needs upgrading.
 - Rolling back below it requires deleting the rows of both new tables first, which destroys every saved edit. See [Upgrading to migration 0028](deploy/k8s/README.md#upgrading-to-migration-0028-sqlite-and-postgres-work-log-editing).
 

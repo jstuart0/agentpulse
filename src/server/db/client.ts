@@ -28,6 +28,7 @@ import { SESSION_CHILD_FK_TARGETS } from "./session-child-fks.js";
 import { SESSION_USAGE_DDL_SQLITE } from "./session-usage-ddl.js";
 import { describeLedgerReport, reconcileSqliteMigrationLedger } from "./sqlite-migration-ledger.js";
 import { TRANSCRIPT_CURSORS_DDL_SQLITE } from "./transcript-cursors-ddl.js";
+import { UI_LAYOUT_DDL_SQLITE } from "./ui-layout-ddl.js";
 import { AI_DISPATCH_AUDIT_TRIGGERS_SQLITE, DEDUPE_OPEN_RUNS_SQL } from "./watcher-modes-ddl.js";
 
 // Hand-written DDL shared with drizzle/sqlite/0012 (see watcher-modes-ddl.ts).
@@ -1146,6 +1147,8 @@ async function runLegacySqliteInit(sqlite: Database): Promise<void> {
 		// Migration "analysis_worklog" (AGEN-166): work-log columns on the run table and the two work-log tables.
 		...ANALYSIS_WORKLOG_DDL_SQLITE,
 		...ANALYSIS_WORKLOG_EDITS_DDL_SQLITE,
+		// Migration 0029 (UI usability campaign): which layout each identity reports, and two counters.
+		...UI_LAYOUT_DDL_SQLITE,
 		// Migration 0020 (AGEN-87): Codex approvals and their append-only audit. The
 		// approvals table is born with its cascade FK, so it is not in
 		// rebuildSessionChildFks. Same columns, index names and column order as the

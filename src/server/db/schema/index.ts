@@ -39,6 +39,8 @@ export const events = active.events as typeof sqliteSchema.events;
 // biome-ignore format: dialect-resolved re-exports keep one line each
 export const managedDeliveryReceipts =
 	active.managedDeliveryReceipts as typeof sqliteSchema.managedDeliveryReceipts;
+export const uiLayoutReports = active.uiLayoutReports as typeof sqliteSchema.uiLayoutReports;
+export const uiLayoutCounters = active.uiLayoutCounters as typeof sqliteSchema.uiLayoutCounters;
 export const codexApprovals = active.codexApprovals as typeof sqliteSchema.codexApprovals;
 export const codexApprovalAudit =
 	active.codexApprovalAudit as typeof sqliteSchema.codexApprovalAudit;

@@ -68,6 +68,9 @@ on:
       - "src/server/services/retention-worklog*"
       - "src/server/routes/ai-worklog*"
       - "src/server/routes/worklog-client-flow*"
+      - "src/server/services/ui-layout-reports*"
+      - "src/server/routes/ui-layout*"
+      - "src/server/db/ui-layout*"
       - "src/server/services/session-owner-admin.ts"
       # AGEN-164: usage and cost
       - "src/server/services/session-usage*"
@@ -255,6 +258,10 @@ jobs:
             src/server/services/ai/analysis/worklog-edits.race.test.ts \
             src/server/services/ai/analysis/worklog-draft-render.test.ts \
             src/server/services/ai/analysis/worklog-edits.guard.test.ts \
+            src/server/db/ui-layout-migration.test.ts \
+            src/server/services/ui-layout-reports.test.ts \
+            src/server/services/ui-layout-reports.guard.test.ts \
+            src/server/routes/ui-layout.test.ts \
             src/server/db/analysis-upgrade.test.ts
           bun scripts/check-junit-cases.ts analysis-junit.xml \
             "two concurrent manual generations at count 4 make one run" \
