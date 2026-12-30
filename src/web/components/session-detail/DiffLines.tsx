@@ -58,6 +58,7 @@ export function DiffLines({ lines, limit }: { lines: readonly DiffLine[]; limit:
 					<div
 						// biome-ignore lint/suspicious/noArrayIndexKey: the lines of one diff never reorder
 						key={index}
+						data-diff-line
 						className={`grid grid-cols-[1rem_minmax(0,1fr)] ${TONE[line.kind]}`}
 					>
 						<span className="text-center select-none" aria-hidden="true">

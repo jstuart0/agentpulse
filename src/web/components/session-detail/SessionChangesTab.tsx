@@ -14,6 +14,7 @@ import {
 	buildSections,
 	displayPath,
 	drawFile,
+	editsPastLoaded,
 	fileRowName,
 	fileStatus,
 	lineCountOf,
@@ -21,6 +22,7 @@ import {
 	showMoreEditsLabel,
 	supportNotes,
 } from "./file-changes-view.js";
+import { type Reveal, fileButton, revealFocus } from "./reveal-focus.js";
 import {
 	type FileChangesActions,
 	type FileChangesState,
@@ -331,13 +333,34 @@ export function OpenFile({
 	const edits = useMemo(() => drawFile(row, details), [ids, row.path, details]);
 	const total = lineCountOf(edits);
 	let left = limit;
+	const root = useRef<HTMLDivElement>(null);
+	const reveal = useRef<Reveal | null>(null);
+	useEffect(() => {
+		if (reveal.current && root.current && revealFocus(root.current, reveal.current)) {
+			reveal.current = null;
+		}
+	});
+
+	function hold(next: Reveal) {
+		reveal.current = next;
+		if (root.current) fileButton(root.current)?.focus({ preventScroll: true });
+	}
+
+	/** Asks for edits and makes room to show them; `from` is the first one that will arrive. */
+	function ask(from: number | undefined, load: () => void) {
+		setLimit((held) => Math.max(held, total + FIRST_LINE_LIMIT));
+		if (from !== undefined) hold({ edit: from });
+		load();
+	}
+	const firstUnloaded = () => row.editIds.find((id) => !details.has(id));
+
 	return (
-		<div className="space-y-3">
+		<div ref={root} className="space-y-3">
 			{edits.map((edit) => {
 				// Past the line limit nothing may follow: it would read as next to what is shown.
 				if (left <= 0 && (edit.blocks.length > 0 || edit.missing)) return null;
 				return (
-					<div key={edit.eventId}>
+					<div key={edit.eventId} data-edit={edit.missing ? undefined : edit.eventId}>
 						{edit.heading && (
 							<h3 className="text-xs font-medium text-foreground">{edit.heading}</h3>
 						)}
@@ -364,7 +387,7 @@ export function OpenFile({
 						{edit.missing && !status.loading && !status.failed && (
 							<button
 								type="button"
-								onClick={() => onMore(edit.missing?.from)}
+								onClick={() => ask(edit.missing?.from, () => onMore(edit.missing?.from))}
 								className={cn(BUTTON, "mt-1")}
 							>
 								{edit.missing.button}
@@ -374,7 +397,14 @@ export function OpenFile({
 				);
 			})}
 			{total > limit && (
-				<button type="button" onClick={() => setLimit(limit + MORE_LINES_STEP)} className={BUTTON}>
+				<button
+					type="button"
+					onClick={() => {
+						hold({ line: limit });
+						setLimit(limit + MORE_LINES_STEP);
+					}}
+					className={BUTTON}
+				>
 					{COPY.showMoreLines}
 				</button>
 			)}
@@ -386,13 +416,17 @@ export function OpenFile({
 			{status.failed && (
 				<div role="alert" className="flex flex-wrap items-center gap-2">
 					<p className="text-xs text-foreground">{COPY.loadFailed}</p>
-					<button type="button" onClick={onRetry} className={BUTTON}>
+					<button type="button" onClick={() => ask(firstUnloaded(), onRetry)} className={BUTTON}>
 						{COPY.tryAgain}
 					</button>
 				</div>
 			)}
-			{status.more > 0 && edits.length > 0 && (
-				<button type="button" onClick={() => onMore()} className={BUTTON}>
+			{status.more > 0 && edits.length > 0 && total <= limit && (
+				<button
+					type="button"
+					onClick={() => ask(editsPastLoaded(row.editIds, details)[0], () => onMore())}
+					className={BUTTON}
+				>
 					{showMoreEditsLabel(status.more)}
 				</button>
 			)}

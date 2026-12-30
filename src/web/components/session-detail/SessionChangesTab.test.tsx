@@ -116,6 +116,20 @@ describe("OpenFile", () => {
 		expect(draw({}, new Map([[2, "gone"]]))).toContain(COPY.gone);
 	});
 
+	test("more edits aren't offered while loaded lines are still hidden", () => {
+		const long = Array.from({ length: 300 }, (_, i) => `${i}`).join("\n");
+		const html = draw({ more: 1 }, new Map([[2, detailEdit(2, "", long)]]));
+		expect(html).toContain(">Show more lines</button>");
+		expect(html).not.toContain("more edit");
+	});
+
+	test("each loaded edit and line can be found, to be focused; a gap is not taken for its edit", () => {
+		const html = draw({}, new Map([[3, detailEdit(3)]]));
+		expect(html).toContain('data-edit="3"');
+		expect(html).not.toContain('data-edit="2"');
+		expect(html.match(/data-diff-line/g)).toHaveLength(2);
+	});
+
 	test("file text is drawn as text, 200 lines first", () => {
 		const long = Array.from({ length: 300 }, (_, i) => `<b>${i}.`).join("\n");
 		const html = draw({}, new Map([[2, detailEdit(2, "", long)]]));
