@@ -59,7 +59,7 @@
 		"check:opencode-plugin-embed": "bun scripts/check-opencode-plugin-embed.ts",
 		"check:ownership-guards": "bun scripts/check-ownership-guards.ts",
 		"check:no-exclude-provider-outside-tests": "bun scripts/check-no-exclude-provider-outside-tests.ts",
-		"check:web-bundle-budget": "bun scripts/check-web-bundle-budget.ts",
+		"check:web-bundle-budget": "bun scripts/check-web-bundle-budget.ts && bun scripts/check-web-transfer-budget.ts",
 		"release:prepare": "bun scripts/release/prepare.ts",
 		"release:pin": "bun scripts/release/pin.ts",
 		"check:variant-import-graph": "bun scripts/check-variant-import-graph.ts",
