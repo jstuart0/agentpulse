@@ -204,9 +204,10 @@ describe("the expanded file", () => {
 			[3, "gone"],
 		]);
 		const drawn = drawFile(row, details);
-		expect(drawn.map((e) => e.heading)).toEqual(["Edit 1 of 3", "Edit 3 of 3"]);
+		expect(drawn.map((e) => e.heading)).toEqual(["Edit 1 of 3", null, "Edit 3 of 3"]);
 		expect(drawn[0]?.blocks[0]?.lines.map((l) => l.kind)).toEqual(["remove", "add"]);
-		expect(drawn[1]?.notes).toEqual([COPY.gone]);
+		expect(drawn[1]?.notes).toEqual(["Edit 2 isn't loaded."]);
+		expect(drawn[2]?.notes).toEqual([COPY.gone]);
 	});
 
 	test("one budget covers the whole file", () => {
@@ -286,5 +287,37 @@ describe("what a Copilot session may get wrong", () => {
 		for (const agentType of ["claude_code", "codex_cli", "opencode"]) {
 			expect(notes(agentType)).not.toContain(note);
 		}
+	});
+});
+
+describe("edits missing from the middle of an open file", () => {
+	const editIds = Array.from({ length: 60 }, (_, i) => i + 1);
+	const row = { path: "/repo/a.ts", editIds };
+	const held = (ids: number[]) => new Map(ids.map((id) => [id, detailEdit(id)]));
+	const range = (from: number, to: number) => editIds.slice(from - 1, to);
+
+	test("are named where they belong; edits after the last loaded one are not", () => {
+		const drawn = drawFile(row, held([...range(2, 20), ...range(31, 50)]));
+		expect(drawn.filter((e) => e.missing).map((e) => [e.notes, e.missing?.button])).toEqual([
+			[["Edit 1 isn't loaded."], "Load edit 1"],
+			[["Edits 21 to 30 aren't loaded."], "Load edits 21 to 30"],
+		]);
+		expect(drawn[20]?.missing?.from).toBe(21);
+		expect(drawn[19]?.heading).toBe("Edit 20 of 60");
+		expect(drawn[21]?.heading).toBe("Edit 31 of 60");
+		expect(drawn.at(-1)?.heading).toBe("Edit 50 of 60");
+	});
+
+	test("a long gap is offered a batch at a time", () => {
+		const gap = drawFile(row, held([1, 60])).find((e) => e.missing);
+		expect(gap?.notes).toEqual(["Edits 2 to 59 aren't loaded."]);
+		expect(gap?.missing?.button).toBe("Load edits 2 to 21");
+	});
+
+	test("Show more counts only the edits after the last loaded one", () => {
+		const status = (ids: number[]) =>
+			fileStatus(editIds, { details: held(ids), pending: new Set(), failed: new Set() });
+		expect(status([1, 50]).more).toBe(10);
+		expect(status([1, 60]).more).toBe(0);
 	});
 });

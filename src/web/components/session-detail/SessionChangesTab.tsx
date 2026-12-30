@@ -303,7 +303,7 @@ function File({
 						row={row}
 						details={state.details}
 						status={fileStatus(row.editIds, state)}
-						onMore={() => actions.showMoreEdits(row.key)}
+						onMore={(from) => actions.showMoreEdits(row.key, from)}
 						onRetry={() => actions.retryDetails(row.key)}
 					/>
 				)}
@@ -322,7 +322,7 @@ export function OpenFile({
 	row: FileRow;
 	details: FileChangesState["details"];
 	status: FileStatus;
-	onMore: () => void;
+	onMore: (from?: number) => void;
 	onRetry: () => void;
 }) {
 	const [limit, setLimit] = useState(FIRST_LINE_LIMIT);
@@ -334,7 +334,8 @@ export function OpenFile({
 	return (
 		<div className="space-y-3">
 			{edits.map((edit) => {
-				if (left <= 0 && edit.blocks.length > 0) return null;
+				// Past the line limit nothing may follow: it would read as next to what is shown.
+				if (left <= 0 && (edit.blocks.length > 0 || edit.missing)) return null;
 				return (
 					<div key={edit.eventId}>
 						{edit.heading && (
@@ -360,6 +361,15 @@ export function OpenFile({
 								</div>
 							);
 						})}
+						{edit.missing && !status.loading && !status.failed && (
+							<button
+								type="button"
+								onClick={() => onMore(edit.missing?.from)}
+								className={cn(BUTTON, "mt-1")}
+							>
+								{edit.missing.button}
+							</button>
+						)}
 					</div>
 				);
 			})}
@@ -382,7 +392,7 @@ export function OpenFile({
 				</div>
 			)}
 			{status.more > 0 && edits.length > 0 && (
-				<button type="button" onClick={onMore} className={BUTTON}>
+				<button type="button" onClick={() => onMore()} className={BUTTON}>
 					{showMoreEditsLabel(status.more)}
 				</button>
 			)}

@@ -18,6 +18,7 @@ import {
 	appendOlder,
 	applyRefresh,
 	buildSections,
+	editsPastLoaded,
 	fromPage,
 	promptCount,
 	rekeyOpen,
@@ -285,8 +286,13 @@ export function createFileChangesController(deps: ControllerDeps) {
 			update({ open });
 			fillOpen();
 		},
-		showMoreEdits(key: string) {
-			const left = (rowOf(key)?.editIds ?? []).filter((id) => !state.details.has(id));
+		/** From the named edit on (a gap's button), or else what follows the last loaded one. */
+		showMoreEdits(key: string, from?: number) {
+			const ids = rowOf(key)?.editIds ?? [];
+			const left =
+				from === undefined
+					? editsPastLoaded(ids, state.details)
+					: ids.slice(Math.max(ids.indexOf(from), 0)).filter((id) => !state.details.has(id));
 			for (const id of left.slice(0, EDIT_BATCH)) {
 				deferred.delete(id);
 				wanted.add(id);
@@ -361,7 +367,7 @@ export function useFileChanges(input: FileChangesInput): {
 			showNew: () => controller.current?.showNew(),
 			loadOlder: async () => (await controller.current?.loadOlder()) ?? null,
 			toggle: (key) => controller.current?.toggle(key),
-			showMoreEdits: (key) => controller.current?.showMoreEdits(key),
+			showMoreEdits: (key, from) => controller.current?.showMoreEdits(key, from),
 			retryDetails: (key) => controller.current?.retryDetails(key),
 		}),
 		[],

@@ -318,7 +318,8 @@ describe("useFileChanges: reading", () => {
 		details = async () => {
 			throw new ApiError(500, "no");
 		};
-		await run(() => h.value().actions.showMoreEdits(key));
+		// The one left out is a gap before a loaded edit, so it is asked for by its own button.
+		await run(() => h.value().actions.showMoreEdits(key, 3));
 		expect([...state().failed]).toEqual([3]);
 		details = null;
 		await run(() => h.value().actions.retryDetails(key));
@@ -338,5 +339,22 @@ describe("useFileChanges: reading", () => {
 		expect(detailAsked.map((b) => b.length)).toEqual([20]);
 		await run(() => h.value().actions.showMoreEdits(h.firstKey()));
 		expect(detailAsked.map((b) => b.length)).toEqual([20, 5]);
+	});
+
+	test("loads the edits a gap names, not the ones at the end", async () => {
+		const many = indexPage(
+			[prompt(1)],
+			Array.from({ length: 60 }, (_, i) => edit(100 + i)),
+		);
+		pages = [many];
+		const h = await mount();
+		const key = h.firstKey();
+		await run(() => h.value().actions.toggle(key));
+		await run(() => h.value().actions.showMoreEdits(key, 140));
+		expect(detailAsked.at(-1)).toEqual(Array.from({ length: 20 }, (_, i) => 140 + i));
+		// With no start given it is what follows the last loaded edit: the gap keeps its own button.
+		await run(() => h.value().actions.showMoreEdits(key));
+		expect(detailAsked).toHaveLength(2);
+		expect(h.value().state.details.has(120)).toBe(false);
 	});
 });

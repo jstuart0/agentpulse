@@ -376,6 +376,35 @@ export interface DrawnEdit {
 	heading: string | null;
 	notes: string[];
 	blocks: { note: string | null; lines: DiffLine[] }[];
+	/** Stands for a run of edits that aren't loaded, between or before ones that are. */
+	missing?: { from: number; button: string };
+}
+
+/** The place of a gap in an open file: what isn't loaded there, and the offer to load it. */
+function gapEntry(from: number, first: number, last: number): DrawnEdit {
+	const offered = Math.min(last, first + EDIT_BATCH - 1);
+	return {
+		eventId: from,
+		heading: null,
+		notes: [
+			first === last ? `Edit ${first} isn't loaded.` : `Edits ${first} to ${last} aren't loaded.`,
+		],
+		blocks: [],
+		missing: {
+			from,
+			button: first === offered ? `Load edit ${first}` : `Load edits ${first} to ${offered}`,
+		},
+	};
+}
+
+/** The edits after the last loaded one that aren't loaded: what "Show more edits" would fetch. */
+export function editsPastLoaded(
+	editIds: readonly number[],
+	details: ReadonlyMap<number, EditDetail>,
+): number[] {
+	let end = editIds.length;
+	while (end > 0 && !details.has(editIds[end - 1] as number)) end--;
+	return editIds.slice(end);
 }
 
 function sameFile(change: RecordedFileChange, path: string | null): boolean {
@@ -393,9 +422,16 @@ export function drawFile(
 ): DrawnEdit[] {
 	const total = row.editIds.length;
 	const drawn: DrawnEdit[] = [];
+	// Where the current run of unloaded edits began, if one is open.
+	let gapAt: number | null = null;
 	row.editIds.forEach((eventId, index) => {
 		const detail = details.get(eventId);
-		if (detail === undefined) return;
+		if (detail === undefined) {
+			gapAt ??= index;
+			return;
+		}
+		if (gapAt !== null) drawn.push(gapEntry(row.editIds[gapAt] as number, gapAt + 1, index));
+		gapAt = null;
 		const edit: DrawnEdit = {
 			eventId,
 			heading: total > 1 ? `Edit ${index + 1} of ${total}` : null,
@@ -449,7 +485,7 @@ export const EDIT_BATCH = 20;
 export interface FileStatus {
 	loading: boolean;
 	failed: boolean;
-	/** How many edits "Show more" would ask for; 0 when there is nothing to offer. */
+	/** How many edits "Show more" would ask for after the last loaded one; 0 when there are none. */
 	more: number;
 }
 
@@ -463,6 +499,6 @@ export function fileStatus(
 ): FileStatus {
 	const loading = editIds.some((id) => held.pending.has(id));
 	const failed = editIds.some((id) => held.failed.has(id));
-	const left = editIds.filter((id) => !held.details.has(id)).length;
+	const left = editsPastLoaded(editIds, held.details).length;
 	return { loading, failed, more: loading || failed ? 0 : Math.min(left, EDIT_BATCH) };
 }
