@@ -9,7 +9,6 @@ const {
 	HITL_TTL_MS,
 	claimHitl,
 	expireOverdueHitl,
-	getOpenHitlForProposal,
 	getOpenHitlForSession,
 	listAllOpenHitl,
 	listOpenHitlForSessions,

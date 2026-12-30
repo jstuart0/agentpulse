@@ -7,7 +7,7 @@ import { SCOPE_ALL, getApiKeyLiveStates, getInactiveApiKeyIds } from "../auth/ap
 import type { AuthUser } from "../auth/middleware.js";
 import { resolveEffectiveRole, scopesIncludeManage } from "../auth/route-scope-policy.js";
 import { getDb } from "../db/client.js";
-import { sessions } from "../db/schema/index.js";
+import { sessions, users } from "../db/schema/index.js";
 import { canReadSession } from "../services/authorization.js";
 import { COMPACT_FIELD_MAX_BYTES, compactEvent } from "../services/event-compact.js";
 import { type InstanceMode, getMode } from "../services/instance-mode.js";
@@ -53,6 +53,14 @@ interface WsClient {
 	/** The API key the connection authenticated with, null when it didn't use one. */
 	keyId: string | null;
 	profile: WsProfile;
+	/** The key's scopes (a human, or auth off, carries the wildcard). */
+	scopes: readonly string[];
+	/**
+	 * What decides whether this socket may be told that a session has an open watcher request. A
+	 * restricted socket uses `reader`; every other socket (a manage key, a dashboard user) is resolved
+	 * into this, best effort: null means unresolved, and an unresolved socket is told nothing.
+	 */
+	watcherReader: RestrictedReader | null;
 	/**
 	 * True for a key without manage: it may subscribe only to `sessions` and to
 	 * `session:<id>` channels it can read, never `*`, and in team mode sees only
@@ -94,6 +102,8 @@ export async function handleWsOpen(ws: ServerWebSocket<unknown>): Promise<void> 
 		userId: data?.userId ?? null,
 		keyId: data?.keyId ?? null,
 		profile: data?.profile ?? "web",
+		scopes,
+		watcherReader: null,
 		restricted: !scopesIncludeManage(scopes),
 		reader: null,
 		epoch: 0,
@@ -103,7 +113,10 @@ export async function handleWsOpen(ws: ServerWebSocket<unknown>): Promise<void> 
 	};
 	clients.set(ws, client);
 	console.log(`[ws] Client connected (${clients.size} total)`);
-	if (!client.restricted) return;
+	if (!client.restricted) {
+		await refreshWatcherReaders([client]);
+		return;
+	}
 	try {
 		await refreshRestrictedReaders([client]);
 	} catch (err) {
@@ -290,18 +303,22 @@ export function handleWsClose(ws: ServerWebSocket<unknown>) {
 // `sessions` channel; a restricted socket additionally sees only sessions its
 // reader may read.
 export function broadcast(type: WsMessageType, data: unknown, channel = "sessions") {
-	let full: string | undefined;
-	let mobile: string | undefined;
+	const encoded = new Map<string, string>();
+	const watcherFrame = carriesWatcherOpen(type, data);
 
 	for (const client of clients.values()) {
 		if (!client.channels.has(channel) && !client.channels.has("*")) continue;
-		let message: string;
-		if (client.profile === "mobile") {
-			if (type === "new_event" && channel === "sessions") continue;
-			if (client.restricted && !mayReceive(client, type, data, channel)) continue;
-			message = mobile ??= JSON.stringify({ type, data: shapeForMobile(type, data) });
-		} else {
-			message = full ??= JSON.stringify({ type, data });
+		const mobile = client.profile === "mobile";
+		if (mobile && type === "new_event" && channel === "sessions") continue;
+		if (mobile && client.restricted && !mayReceive(client, type, data, channel)) continue;
+		// `watcherOpen` is stamped once per frame; whether this socket may know it is judged per recipient.
+		const stripWatcher = watcherFrame && !mayReceiveWatcherOpen(client, data);
+		const variant = `${mobile ? "mobile" : "full"}:${stripWatcher ? "bare" : "whole"}`;
+		let message = encoded.get(variant);
+		if (message === undefined) {
+			const body = stripWatcher ? withoutWatcherOpen(data) : data;
+			message = JSON.stringify({ type, data: mobile ? shapeForMobile(type, body) : body });
+			encoded.set(variant, message);
 		}
 		try {
 			client.ws.send(message);
@@ -309,6 +326,30 @@ export function broadcast(type: WsMessageType, data: unknown, channel = "session
 			// Client disconnected, will be cleaned up on close
 		}
 	}
+}
+
+type WatcherFrame = { session: { watcherOpen: boolean; ownerUserId?: string | null } };
+
+/** True for a session frame that carries `watcherOpen`. */
+function carriesWatcherOpen(type: WsMessageType, data: unknown): data is WatcherFrame {
+	if (type !== "session_created" && type !== "session_updated") return false;
+	const session = (data as { session?: { watcherOpen?: unknown } } | null)?.session;
+	return session !== undefined && session !== null && session.watcherOpen !== undefined;
+}
+
+function withoutWatcherOpen(data: WatcherFrame): unknown {
+	const { watcherOpen: _watcherOpen, ...session } = data.session;
+	return { ...data, session };
+}
+
+/**
+ * May this socket be told whether the session has an open watcher request? The inbox's rule
+ * (`canReadSession`), for every kind of socket: a restricted one judges with its reader, any other
+ * with the reader resolved for it. A socket with no reader yet is told nothing, never `false`.
+ */
+function mayReceiveWatcherOpen(client: WsClient, frame: WatcherFrame): boolean {
+	const reader = client.restricted ? client.reader : client.watcherReader;
+	return reader !== null && canReadSession(reader.actor, frame.session);
 }
 
 /** What an `inbox_changed` is about, so a restricted socket is told only about changes it could see. */
@@ -482,6 +523,7 @@ export async function heartbeatTick(): Promise<void> {
 	} catch (err) {
 		logSweepFailure("ws_restricted_sweep_failed", err);
 	}
+	await refreshWatcherReaders([...clients.values()]);
 }
 
 function logSweepFailure(kind: string, err: unknown): void {
@@ -568,6 +610,54 @@ async function refreshRestrictedReaders(targets: WsClient[]): Promise<void> {
 	}
 }
 
+/**
+ * Resolves who each unrestricted socket is acting as, for the `watcherOpen` rule only: a role from the
+ * key's owner or the signed-in user, under the current mode. It never closes a socket; a socket it can't
+ * resolve keeps its last reader (or none) and is told nothing about watcher requests.
+ */
+async function refreshWatcherReaders(targets: WsClient[]): Promise<void> {
+	const plain = targets.filter((client) => !client.restricted);
+	if (plain.length === 0) return;
+	try {
+		const keyIds = [...new Set(plain.flatMap((c) => (c.keyId ? [c.keyId] : [])))];
+		const humanIds = [...new Set(plain.flatMap((c) => (!c.keyId && c.userId ? [c.userId] : [])))];
+		const [keyStates, mode, humanRows] = await Promise.all([
+			getApiKeyLiveStates(keyIds),
+			getMode(),
+			humanIds.length === 0
+				? Promise.resolve([])
+				: getDb()
+						.select({ id: users.id, role: users.role })
+						.from(users)
+						.where(inArray(users.id, humanIds)),
+		]);
+		const humanRoles = new Map(humanRows.map((row) => [row.id, row.role]));
+		for (const client of plain) {
+			const identity: AuthUser = {
+				source: client.keyId ? "api_key" : "local",
+				name: "ws",
+				userId: client.userId,
+				keyId: client.keyId,
+				scopes: [...client.scopes],
+				mustChangePassword: false,
+				displayName: null,
+				ownerRole: client.keyId ? (keyStates.get(client.keyId)?.ownerRole ?? null) : null,
+				role:
+					client.userId && !client.keyId && humanRoles.get(client.userId) === "admin"
+						? "admin"
+						: "user",
+			};
+			const role = await resolveEffectiveRole(identity, mode);
+			client.watcherReader = {
+				actor: { userId: client.userId, label: client.keyId ? "api_key" : "user", role, mode },
+				mode,
+			};
+		}
+	} catch (err) {
+		logSweepFailure("ws_watcher_reader_failed", err);
+	}
+}
+
 async function sweepRestrictedSockets(): Promise<void> {
 	const restricted = [...clients.values()].filter((client) => client.restricted);
 	if (restricted.length === 0) return;
@@ -628,6 +718,32 @@ const initializedBuses = new WeakSet<object>();
 export const WS_ANNOTATE_TIMEOUT_MS = 250;
 /** Most machine lookups allowed in flight at once; past it pushes go out unstamped without asking. */
 export const WS_ANNOTATE_MAX_IN_FLIGHT = 200;
+
+/**
+ * Runs each annotation in turn over the pushed session. One that throws is logged and skipped, so the
+ * others still apply and the row is never sent with a half-written field.
+ */
+export function composeAnnotations(
+	...steps: Array<(session: Session) => Promise<Session>>
+): (session: Session) => Promise<Session> {
+	return async (session) => {
+		let annotated = session;
+		for (const step of steps) {
+			try {
+				annotated = await step(annotated);
+			} catch (err) {
+				console.error(
+					JSON.stringify({
+						kind: "ws_annotate_failed",
+						level: "error",
+						error: err instanceof Error ? err.message : String(err),
+					}),
+				);
+			}
+		}
+		return annotated;
+	};
+}
 
 export interface WsBroadcasterOptions {
 	annotate?: (session: Session) => Promise<Session>;

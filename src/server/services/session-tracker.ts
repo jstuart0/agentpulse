@@ -28,6 +28,7 @@ import {
 	type ActiveOperationalStatus,
 	type OperationalStatusInput,
 	type SessionListTab,
+	getAttention,
 	getOperationalStatus,
 	hasOutstandingPermissionWait,
 	isAlreadyAcknowledged,
@@ -65,7 +66,7 @@ import {
 import { withTransaction } from "../db/with-transaction.js";
 import { createInFlight } from "../util/in-flight.js";
 import { runInOwnTurn } from "../util/own-turn.js";
-import { mayClearAttention } from "./authorization.js";
+import { canReadSession, mayClearAttention, readableByCondition } from "./authorization.js";
 import {
 	EFFECTIVE_MACHINE,
 	MACHINE_JOINED,
@@ -82,6 +83,7 @@ import { loadFailureReasons, permissionWaitCount, toSessionCard } from "./sessio
 import { mapSessionDto } from "./session-dto.js";
 import { listLiveOwnedManagedSessions } from "./session-ownership.js";
 import { parseDbTimestamp } from "./util/db-time.js";
+import { openWatcherCondition, openWatcherSessionIds } from "./watcher-open.js";
 
 /**
  * Rename a session atomically across `sessions` and (when present)
@@ -458,6 +460,13 @@ type SessionListFilters = {
 	 * `operational`.
 	 */
 	tab?: SessionListTab;
+	/**
+	 * Who is asking (S12). Decides which rows may carry `watcherOpen` and whose open watcher requests
+	 * count toward Blocked; it narrows no row set. Omitted = nobody: no watcher component is served.
+	 */
+	viewer?: Actor;
+	/** Only the Blocked sessions (S12): an open permission wait or an open watcher request. Not combined with `status` or `operational`. */
+	attention?: "blocked";
 	/** Working directory contains this text (Ask's "in <directory>"). */
 	cwd?: string;
 	/** Last activity at or after this ISO time. */
@@ -993,11 +1002,15 @@ function filtersKey(filters: SessionListFilters | undefined): string {
 		filters?.cwd || null,
 		filters?.since ?? null,
 		filters?.until ?? null,
+		// What a viewer may read decides the attention counts, so two viewers never share a computation.
+		filters?.viewer
+			? [filters.viewer.mode ?? null, filters.viewer.role ?? null, filters.viewer.userId]
+			: null,
 	]);
 }
 
 /** A live candidate row with the dashboard state the shared classifier gave it. */
-type ClassifiedCandidate = CandidateRow & { operational: ActiveOperationalStatus };
+type ClassifiedCandidate = ClassifiableRow & { operational: ActiveOperationalStatus };
 
 interface ClassifiedCandidates {
 	rows: ClassifiedCandidate[];
@@ -1081,9 +1094,10 @@ async function runScan(
 		: probe.rows;
 	const rows: ClassifiedCandidate[] = [];
 	for (const candidate of candidates) {
-		const operational = getOperationalStatus(toClassifiable(candidate));
+		const classifiable = toClassifiable(candidate);
+		const operational = getOperationalStatus(classifiable);
 		if (operational === "completed") continue;
-		const row = candidate as ClassifiedCandidate;
+		const row = classifiable as ClassifiedCandidate;
 		row.operational = operational;
 		rows.push(row);
 	}
@@ -1129,16 +1143,124 @@ async function getOperationalFilteredIds(
 	filters: SessionListFilters | undefined,
 	limit: number,
 	offset: number,
-): Promise<{ ids: string[]; total: number }> {
-	// truncated is surfaced on getStats (the dashboard's always-on signal);
-	// the filtered list shares the same bounded, logged scan regardless.
-	const { rows } = await classifiedCandidates(filters);
+): Promise<{ ids: string[]; total: number; truncated: boolean }> {
+	const { rows, truncated } = await classifiedCandidates(filters);
 
 	const matched = sortNewestFirst(rows.filter((row) => row.operational === operational));
 
 	return {
 		ids: matched.slice(offset, offset + limit).map((row) => row.sessionId),
 		total: matched.length,
+		truncated,
+	};
+}
+
+// The watcher-held set is read separately from the candidate scan, with a cap of its own, so a
+// flood of idle sessions can't push a held one out and the attention tier is untouched.
+const DEFAULT_WATCHER_HELD_CAP = 5000;
+let watcherHeldCapOverride: number | null = null;
+
+/** Test-only: override the watcher-held cap (null restores the default). */
+export function _setWatcherHeldCapForTest(cap: number | null): void {
+	watcherHeldCapOverride = cap;
+}
+
+let attentionStatsEnabled = true;
+
+/** Test-only: switch the attention part of the stats off, to price it (true restores it). */
+export function _setAttentionStatsForTest(enabled: boolean): void {
+	attentionStatsEnabled = enabled;
+}
+
+/**
+ * The sessions with an open watcher request that this viewer may read, newest first, in the same
+ * columns the candidate scan reads. A single indexed read; the bound is the held cap.
+ */
+async function listWatcherHeldSessions(
+	filters: SessionListFilters,
+	scratchProjectIds: readonly string[],
+	now: Date,
+): Promise<{ rows: CandidateRow[]; truncated: boolean }> {
+	const viewer = filters.viewer;
+	if (!viewer) return { rows: [], truncated: false };
+	const cap = watcherHeldCapOverride ?? DEFAULT_WATCHER_HELD_CAP;
+	const where = and(
+		...operationalCandidateConditions(filters, scratchProjectIds),
+		readableByCondition(viewer),
+		openWatcherCondition(sessions.sessionId, now),
+	) as SQL;
+	const rows = await queryCandidates(
+		sql`WHERE ${where} ORDER BY ${sessions.lastActivityAt} DESC LIMIT ${cap + 1}`,
+	);
+	return { rows: rows.slice(0, cap), truncated: rows.length > cap };
+}
+
+interface AttentionReading {
+	/** The Blocked sessions, by id, with the time that orders them. */
+	blocked: Map<string, string>;
+	yourTurn: number;
+	unknown: number;
+	truncated: boolean;
+}
+
+/**
+ * Blocked / Your turn / Unknown over one candidate scan (S12, D25). A scan row is judged with the
+ * watcher state this viewer may know: open when its id is in the held set, closed when readable and
+ * not, withheld when unreadable. The held set is then unioned in, each member passing through
+ * `getAttention(row, "open")`, so a working, failed or completed session that holds a request drops
+ * out and an acknowledged idle one counts as Blocked.
+ */
+async function readAttention(
+	filters: SessionListFilters,
+	scratchProjectIds: readonly string[],
+	scan: ClassifiedCandidates,
+): Promise<AttentionReading> {
+	const viewer = filters.viewer;
+	const held = await listWatcherHeldSessions(filters, scratchProjectIds, new Date());
+	const heldIds = new Set(held.rows.map((row) => row.sessionId));
+	const reading: AttentionReading = {
+		blocked: new Map(),
+		yourTurn: 0,
+		unknown: 0,
+		truncated: scan.truncated || held.truncated,
+	};
+	const tally = (attention: ReturnType<typeof getAttention>, row: CandidateRow) => {
+		if (attention === "blocked") reading.blocked.set(row.sessionId, row.lastActivityAt);
+		else if (attention === "yourTurn") reading.yourTurn += 1;
+		else if (attention === "unknown") reading.unknown += 1;
+	};
+	const scanned = new Set<string>();
+	for (const row of scan.rows) {
+		scanned.add(row.sessionId);
+		if (row.operational === "working" || row.operational === "error") continue;
+		const open = heldIds.has(row.sessionId);
+		if (row.operational === "idle" && !open) continue;
+		const readable =
+			viewer !== undefined && canReadSession(viewer, { ownerUserId: row.ownerUserId ?? null });
+		tally(getAttention(row, open ? "open" : readable ? "closed" : "withheld"), row);
+	}
+	for (const row of held.rows) {
+		if (!scanned.has(row.sessionId)) tally(getAttention(toClassifiable(row), "open"), row);
+	}
+	return reading;
+}
+
+/** The Blocked sessions of this scope, newest first, paged, with their total. */
+async function getBlockedIds(
+	filters: SessionListFilters,
+	limit: number,
+	offset: number,
+): Promise<{ ids: string[]; total: number; truncated: boolean }> {
+	const scratchProjectIds = await scratchProjectIdsFor(filters);
+	const scan = await classifiedCandidates(filters, scratchProjectIds);
+	const reading = await readAttention(filters, scratchProjectIds, scan);
+	const matched = sortNewestFirst(
+		[...reading.blocked].map(([sessionId, lastActivityAt]) => ({ sessionId, lastActivityAt })),
+	);
+	return {
+		ids: matched.slice(offset, offset + limit).map((row) => row.sessionId),
+		total: matched.length,
+		truncated: reading.truncated,
 	};
 }
 
@@ -1247,19 +1369,22 @@ async function readSessionPage(
 
 	let rows: SessionRowWithMachine[];
 	let total: number;
+	let truncated: boolean | undefined;
 
-	if (filters?.operational) {
+	if (filters?.operational || filters?.attention) {
 		// Candidates' minimal columns, classified, THEN paged — see
 		// getOperationalFilteredIds. The full rows for the page are fetched
 		// separately below (same two-query shape as the non-operational path:
 		// one query to decide the page, one to fetch it).
-		const { ids, total: matchedTotal } = await getOperationalFilteredIds(
-			filters.operational,
-			filters,
-			limit,
-			offset,
-		);
+		const {
+			ids,
+			total: matchedTotal,
+			truncated: scanTruncated,
+		} = filters.operational
+			? await getOperationalFilteredIds(filters.operational, filters, limit, offset)
+			: await getBlockedIds(filters, limit, offset);
 		total = matchedTotal;
+		truncated = scanTruncated;
 		if (ids.length === 0) {
 			rows = [];
 		} else {
@@ -1306,16 +1431,55 @@ async function readSessionPage(
 					.where(inArray(managedSessions.sessionId, pageSessionIds))
 			: [];
 	const managedIds = new Set(managedRows.map((row) => row.sessionId));
-	return { rows, total, managedIds };
+	return {
+		rows,
+		total,
+		managedIds,
+		truncated,
+		watcherOpen: await watcherOpenFor(filters?.viewer, rows),
+	};
+}
+
+/**
+ * `watcherOpen` for the rows this viewer may read, in one statement for the page (none when no row is
+ * readable). A row the viewer can't read has no entry, so its DTO says nothing about a request.
+ */
+async function watcherOpenFor(
+	viewer: Actor | undefined,
+	rows: ReadonlyArray<{ sessionId: string; ownerUserId: string | null }>,
+): Promise<Map<string, boolean>> {
+	const known = new Map<string, boolean>();
+	if (!viewer) return known;
+	const readable = rows.filter((row) =>
+		canReadSession(viewer, { ownerUserId: row.ownerUserId ?? null }),
+	);
+	if (readable.length === 0) return known;
+	const open = await openWatcherSessionIds(readable.map((row) => row.sessionId));
+	for (const row of readable) known.set(row.sessionId, open.has(row.sessionId));
+	return known;
+}
+
+/** What the page carries beyond the rows: the extras of one row, and `truncated` for a classified list. */
+function rowExtras(
+	page: { managedIds: Set<string>; watcherOpen: Map<string, boolean> },
+	sessionId: string,
+) {
+	const watcherOpen = page.watcherOpen.get(sessionId);
+	return {
+		managed: page.managedIds.has(sessionId),
+		...(watcherOpen === undefined ? {} : { watcherOpen }),
+	};
 }
 
 // Get all sessions with optional filters
 export async function getSessions(filters?: SessionListFilters) {
-	const { rows, total, managedIds } = await readSessionPage(filters, SESSION_ROW_WITH_MACHINE);
-	const rowsWithManaged = rows.map((row) =>
-		mapSessionDto(row, { managed: managedIds.has(row.sessionId) }),
-	);
-	return { sessions: rowsWithManaged, total };
+	const page = await readSessionPage(filters, SESSION_ROW_WITH_MACHINE);
+	const rowsWithExtras = page.rows.map((row) => mapSessionDto(row, rowExtras(page, row.sessionId)));
+	return {
+		sessions: rowsWithExtras,
+		total: page.total,
+		...(page.truncated === undefined ? {} : { truncated: page.truncated }),
+	};
 }
 
 /**
@@ -1324,17 +1488,21 @@ export async function getSessions(filters?: SessionListFilters) {
  * it failed.
  */
 export async function getSessionCards(filters?: SessionListFilters) {
-	const { rows, total, managedIds } = await readSessionPage(filters, SESSION_CARD_ROW);
+	const page = await readSessionPage(filters, SESSION_CARD_ROW);
 	const failureReasons = await loadFailureReasons(
-		rows.filter((row) => row.status === "failed").map((row) => row.sessionId),
+		page.rows.filter((row) => row.status === "failed").map((row) => row.sessionId),
 	);
-	const cards = rows.map((row) =>
-		toSessionCard(mapSessionDto(row, { managed: managedIds.has(row.sessionId) }), {
+	const cards = page.rows.map((row) =>
+		toSessionCard(mapSessionDto(row, rowExtras(page, row.sessionId)), {
 			permissionWait: permissionWaitCount(row.metadata),
 			failureReason: failureReasons.get(row.sessionId) ?? null,
 		}),
 	);
-	return { sessions: cards, total };
+	return {
+		sessions: cards,
+		total: page.total,
+		...(page.truncated === undefined ? {} : { truncated: page.truncated }),
+	};
 }
 
 // Get a single session by session_id
@@ -1354,6 +1522,7 @@ export function getStats(options?: {
 	excludeScratch?: boolean;
 	owner?: OwnerScope;
 	host?: HostScope;
+	viewer?: Actor;
 }): Promise<StatsResult> {
 	return statsInFlight(filtersKey(options), () => computeStats(options));
 }
@@ -1364,6 +1533,7 @@ async function computeStats(options?: {
 	excludeScratch?: boolean;
 	owner?: OwnerScope;
 	host?: HostScope;
+	viewer?: Actor;
 }) {
 	// The aggregate and the candidate scan are taken together (see
 	// scanWithTotals), so every number below describes one database state, and a
@@ -1372,6 +1542,7 @@ async function computeStats(options?: {
 		excludeScratch: options?.excludeScratch,
 		owner: options?.owner,
 		host: options?.host,
+		viewer: options?.viewer,
 	};
 	// Looked up once for both queries, so every number below is about the same set.
 	const scratchProjectIds = await scratchProjectIdsFor(filters);
@@ -1392,6 +1563,9 @@ async function computeStats(options?: {
 		error: 0,
 	};
 	for (const row of operationalRows) operational[row.operational] += 1;
+	const attention = attentionStatsEnabled
+		? summarizeAttention(await readAttention(filters, scratchProjectIds, scan))
+		: emptyAttention();
 
 	return {
 		total: totals.total,
@@ -1405,11 +1579,26 @@ async function computeStats(options?: {
 		byAgentType: totals.activeByAgentType,
 		truncated,
 		operational,
+		attention,
 		completedToday: totals.completedToday,
 		failedToday: totals.failedToday,
 		launchesToday: totals.launchesToday,
 		todayStartsAt: totals.todayStart,
 	};
+}
+
+/** What the dashboard counts as Blocked, Your turn and Unknown (S12); `truncated` says a bound was hit. */
+function summarizeAttention(reading: AttentionReading) {
+	return {
+		blocked: reading.blocked.size,
+		yourTurn: reading.yourTurn,
+		unknown: reading.unknown,
+		truncated: reading.truncated,
+	};
+}
+
+function emptyAttention() {
+	return { blocked: 0, yourTurn: 0, unknown: 0, truncated: false };
 }
 
 /** The server's local calendar day, as the instant it began: what every "today" count compares against. */
@@ -1600,6 +1789,7 @@ export function emptyStats(): StatsResult {
 		byAgentType: Object.fromEntries(AGENT_TYPES.map((type) => [type, 0])),
 		truncated: false,
 		operational: { waiting: 0, working: 0, idle: 0, error: 0 },
+		attention: emptyAttention(),
 		completedToday: 0,
 		failedToday: 0,
 		launchesToday: 0,

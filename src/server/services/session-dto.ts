@@ -11,7 +11,13 @@
  * broadcast (ingest.ts, supervisors.ts). No raw row should reach
  * useWebSocket.ts without going through here first.
  */
-import { type OperationalStatus, getOperationalStatus } from "../../shared/session-state.js";
+import {
+	type OperationalStatus,
+	type OperationalStatusInput,
+	type WaitKind,
+	getOperationalStatus,
+	getWaitKind,
+} from "../../shared/session-state.js";
 
 export type NameSource = "user" | "native" | "generated";
 
@@ -42,11 +48,11 @@ interface SessionRowLike {
 	lastUserAcknowledgedAt?: string | null;
 }
 
-function computeOperationalStatus(
+function classifierInput(
 	row: SessionRowLike,
 	metadata: Record<string, unknown>,
-): OperationalStatus {
-	return getOperationalStatus({
+): OperationalStatusInput {
+	return {
 		status: row.status ?? "active",
 		isWorking: row.isWorking ?? false,
 		isArchived: row.isArchived ?? false,
@@ -55,7 +61,7 @@ function computeOperationalStatus(
 		metadata,
 		lastAgentTurnCompletedAt: row.lastAgentTurnCompletedAt ?? null,
 		lastUserAcknowledgedAt: row.lastUserAcknowledgedAt ?? null,
-	});
+	};
 }
 
 export function deriveOwnerKind(
@@ -100,6 +106,8 @@ export function mapSessionDto<
 		nativeName: string | null;
 		ownerKind: OwnerKind;
 		operationalStatus: OperationalStatus;
+		/** Why the session waits; present only when it does, from the row's own columns. */
+		waitKind?: WaitKind;
 		forkedFromSessionId?: string;
 		forkPermissionBranch?: "ask" | "restricted";
 	} {
@@ -116,7 +124,9 @@ export function mapSessionDto<
 
 	const nativeName = typeof metadata.nativeName === "string" ? metadata.nativeName : null;
 	const ownerKind = deriveOwnerKind(row);
-	const operationalStatus = computeOperationalStatus(row, metadata);
+	const input = classifierInput(row, metadata);
+	const operationalStatus = getOperationalStatus(input);
+	const waitKind = getWaitKind(input);
 
 	// ingestKeyId never leaves the server — removed here, not just
 	// left undefined, so it's absent from the serialized JSON too.
@@ -135,6 +145,7 @@ export function mapSessionDto<
 		nativeName,
 		ownerKind,
 		operationalStatus,
+		...(waitKind ? { waitKind } : {}),
 		...forkFieldsOf(metadata),
 	} as Omit<T, "ingestKeyId"> &
 		E & {
@@ -142,6 +153,7 @@ export function mapSessionDto<
 			nativeName: string | null;
 			ownerKind: OwnerKind;
 			operationalStatus: OperationalStatus;
+			waitKind?: WaitKind;
 			forkedFromSessionId?: string;
 			forkPermissionBranch?: "ask" | "restricted";
 		};
