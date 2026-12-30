@@ -1,5 +1,6 @@
 import "../lib/watcher-api-errors.js";
 import { useCallback, useEffect, useState } from "react";
+import { AiGatedPage } from "../components/AiGatedPage.js";
 import { LabsBadge } from "../components/LabsBadge.js";
 import { SkeletonCardList } from "../components/SkeletonCard.js";
 import { ActionRequestCard } from "../components/inbox/ActionRequestCard.js";
@@ -49,6 +50,15 @@ const KIND_META: Record<InboxWorkItem["kind"], { shortLabel: string; longLabel: 
  * server-side read model and renders each kind with its own card layout.
  */
 export function InboxPage() {
+	const [reads, setReads] = useState(0);
+	return (
+		<AiGatedPage page="inbox" title="Operator inbox" onRetry={() => setReads((n) => n + 1)}>
+			{() => <InboxView key={reads} />}
+		</AiGatedPage>
+	);
+}
+
+function InboxView() {
 	const [inbox, setInbox] = useState<Inbox | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);

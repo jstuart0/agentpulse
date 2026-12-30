@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { AiGatedPage } from "../components/AiGatedPage.js";
 import { DigestSessionRow } from "../components/DigestSessionRow.js";
 import { LabsBadge } from "../components/LabsBadge.js";
 import { SkeletonCard, SkeletonCardList } from "../components/SkeletonCard.js";
@@ -13,6 +14,15 @@ import { formatTimeAgo } from "../lib/utils.js";
  * grouped by working directory with health/activity rollups.
  */
 export function DigestPage() {
+	const [reads, setReads] = useState(0);
+	return (
+		<AiGatedPage page="digest" title="Project digest" onRetry={() => setReads((n) => n + 1)}>
+			{() => <DigestView key={reads} />}
+		</AiGatedPage>
+	);
+}
+
+function DigestView() {
 	const [digest, setDigest] = useState<Digest | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
