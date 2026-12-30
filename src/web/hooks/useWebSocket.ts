@@ -32,6 +32,9 @@ function sendNotification(title: string, body?: string) {
 
 /** Sessions remembered from the live frames, which arrive whether or not the list shows them. */
 const KNOWN_SESSIONS_LIMIT = 500;
+/** A request opened this long before the tab hid still counts as new: server and browser clocks differ a little. */
+const BASELINE_SKEW_MS = 1000;
+
 /** Inbox reads for watcher requests are at most this often per tab. */
 export const INBOX_READ_MIN_GAP_MS = 2000;
 let inboxReadGapMs = INBOX_READ_MIN_GAP_MS;
@@ -91,9 +94,10 @@ export function useWebSocket(enabled = true) {
 		inFlight: boolean;
 		trailing: boolean;
 		lastReadAt: number;
-		baselined: boolean;
+		/** When the tab went hidden, until the read that follows has recorded what was already open. */
+		baselineAt: number | null;
 		timer: ReturnType<typeof setTimeout> | undefined;
-	}>({ inFlight: false, trailing: false, lastReadAt: 0, baselined: true, timer: undefined });
+	}>({ inFlight: false, trailing: false, lastReadAt: 0, baselineAt: null, timer: undefined });
 	// Count of consecutive WS failures with no successful open between
 	// them. After a few in a row we assume the SSO session expired and
 	// ask the app to reload (top-level nav completes the reauth dance).
@@ -129,16 +133,20 @@ export function useWebSocket(enabled = true) {
 	 * A baseline read only records the ids, so a request that opened while the tab was visible isn't announced
 	 * when the tab hides.
 	 */
-	const readWatcherRequests = useCallback(async (announce: boolean) => {
+	const readWatcherRequests = useCallback(async (baselineAt: number | null) => {
 		const inbox = await request<Inbox>("/ai/inbox?kinds=hitl&limit=20", undefined, {
 			background: true,
 		}).catch(() => null);
 		if (!inbox) return;
 		const items = inbox.items.filter((item) => item.kind === "hitl");
 		const fresh = new Set(blockedRef.current.unseenWatcherIds(items.map((item) => item.id)));
-		if (!announce || !document.hidden) return;
+		if (!document.hidden) return;
+		// A baseline read only records what was open before the tab hid (with a second of clock skew leaning
+		// toward announcing); a request opened at or after that moment, even during this read, is announced.
+		const cutoff = baselineAt === null ? null : baselineAt - BASELINE_SKEW_MS;
 		for (const item of items) {
 			if (!fresh.has(item.id)) continue;
+			if (cutoff !== null && !(Date.parse(item.openedAt) >= cutoff)) continue;
 			const note = blockedNotification(
 				"watcher",
 				{
@@ -175,9 +183,9 @@ export function useWebSocket(enabled = true) {
 		}
 		gate.inFlight = true;
 		gate.lastReadAt = Date.now();
-		const announce = gate.baselined;
-		gate.baselined = true;
-		void readWatcherRequests(announce).finally(() => {
+		const baselineAt = gate.baselineAt;
+		gate.baselineAt = null;
+		void readWatcherRequests(baselineAt).finally(() => {
 			gate.inFlight = false;
 			if (gate.trailing) {
 				gate.trailing = false;
@@ -189,7 +197,7 @@ export function useWebSocket(enabled = true) {
 	/** The tab went hidden (or loaded hidden): the next read records what is already open instead of announcing it. */
 	const baselineWatcherRequests = useCallback(() => {
 		if (!document.hidden) return;
-		inboxReadRef.current.baselined = false;
+		inboxReadRef.current.baselineAt = Date.now();
 		requestInboxRead();
 	}, [requestInboxRead]);
 

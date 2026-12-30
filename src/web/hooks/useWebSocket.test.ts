@@ -626,6 +626,18 @@ describe("a session that needs the person: a hidden tab hears it, on by default"
 		expect(notifications.map((n) => n.title)).toEqual(["name-s-2 needs your reply"]);
 	});
 
+	test("a request that opens during the baseline read is announced; one open before the tab hid is not", async () => {
+		setDocumentHidden(false);
+		// The baseline read answers with a request opened an hour ago and one that opened just after the tab hid.
+		server.inbox = [
+			{ ...hitl("h-before", "s-1"), openedAt: new Date(Date.now() - 3_600_000).toISOString() },
+			{ ...hitl("h-during", "s-2"), openedAt: new Date(Date.now() + 50).toISOString() },
+		];
+		await act(async () => fireVisibilityChange(true));
+		await flush();
+		expect(notifications.map((n) => n.title)).toEqual(["name-s-2 needs your reply"]);
+	});
+
 	test("a visible tab, or a tab without notification permission, reads nothing", async () => {
 		setDocumentHidden(false);
 		await deliver(socket, inboxChanged);
