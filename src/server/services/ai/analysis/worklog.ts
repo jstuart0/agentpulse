@@ -2,12 +2,14 @@
  * The daily work log service (AGEN-166): settings and zone history, the day's candidate sessions, creating a run
  * for a date (scheduled or asked for), and the day view. A work-log run is an analysis run with a date: the same
  * executor, slot, quota and tombstone rules as a report (`runs-store.ts`), plus `kind`, `worklog_date`,
- * `schedule_key` and `priority`. Nothing here calls a model or the network.
+ * `schedule_key` and `priority`. A day may also have saved versions (`worklog-edits.ts`), and the person's choice
+ * among them decides what the day shows. Nothing here calls a model or the network.
  *
  * Writers of `analysis_worklog_settings`: this module and `user-management.ts` (`disableWorklogForUser`).
  */
 import { and, desc, eq, gte, inArray, like, lte, sql } from "drizzle-orm";
 import type {
+	AnalysisRunResponse,
 	AnalysisRunStatus,
 	AnalysisScopeSession,
 } from "../../../../shared/analysis-report.js";
@@ -19,11 +21,15 @@ import {
 	type WorklogDayEntry,
 	type WorklogDayState,
 	type WorklogDayView,
+	type WorklogNewerRun,
 	type WorklogOverCapSession,
 	type WorklogSettings,
+	type WorklogVersionEntry,
+	type WorklogVersionView,
 } from "../../../../shared/analysis-worklog.js";
 import { getDb } from "../../../db/client.js";
 import {
+	aiAnalysisRunSessions,
 	aiAnalysisRuns,
 	analysisWorklogSettings,
 	analysisWorklogZones,
@@ -45,32 +51,24 @@ import {
 	zoneInForce,
 } from "./day-window.js";
 import {
+	type RunRow,
 	type RunViewer,
 	buildRunView,
 	createNoSessionsRun,
 	createRun,
 	hiddenExpression,
+	ownersOf,
+	ownsRun,
 	readHidden,
+	runVisibility,
 	subjectOf,
 } from "./runs-store.js";
 import { resolveWindowRange } from "./scope.js";
-import { renderWorklogMarkdown } from "./worklog-render.js";
+import { type Standing, listEdits, readStanding, readVisibleEdit } from "./worklog-edits.js";
+import { WorklogError, type WorklogErrorCode } from "./worklog-error.js";
+import { renderWorklogDraft, renderWorklogMarkdown } from "./worklog-render.js";
 
-export type WorklogErrorCode =
-	| "worklog_disabled"
-	| "invalid_timezone"
-	| "invalid_date"
-	| "worklog_date_not_allowed"
-	| "worklog_manual_limit"
-	| "run_in_progress"
-	| "daily_run_limit"
-	| "busy";
-
-export class WorklogError extends Error {
-	constructor(readonly code: WorklogErrorCode) {
-		super(code);
-	}
-}
+export { WorklogError, type WorklogErrorCode };
 
 /** The log's subject: `user:<id>` for a signed-in person, `local` with auth off. */
 export function worklogSubject(userId: string | null): string {
@@ -359,9 +357,11 @@ interface DayRunRow {
 	date: string;
 	noSessions: boolean;
 	errorCode: string | null;
-	purged: boolean;
+	purgedAt: string | null;
 	hidden: boolean;
 	createdAt: string;
+	requestedByUserId: string | null;
+	requestedByKeyId: string | null;
 }
 
 const truthy = (v: unknown) => v === true || v === 1 || v === "1" || v === "t";
@@ -376,6 +376,8 @@ async function runsInRange(subject: string, from: string, to: string): Promise<D
 			errorCode: aiAnalysisRuns.lastErrorCode,
 			purgedAt: aiAnalysisRuns.purgedAt,
 			createdAt: aiAnalysisRuns.createdAt,
+			requestedByUserId: aiAnalysisRuns.requestedByUserId,
+			requestedByKeyId: aiAnalysisRuns.requestedByKeyId,
 			hidden: hiddenExpression,
 		})
 		.from(aiAnalysisRuns)
@@ -394,19 +396,28 @@ async function runsInRange(subject: string, from: string, to: string): Promise<D
 		date: r.date ?? "",
 		noSessions: truthy(r.noSessions),
 		errorCode: r.errorCode ?? null,
-		purged: r.purgedAt !== null,
+		purgedAt: r.purgedAt,
 		hidden: truthy(r.hidden),
 		createdAt: r.createdAt,
+		requestedByUserId: r.requestedByUserId,
+		requestedByKeyId: r.requestedByKeyId,
 	}));
 }
 
-/** The W9 rule over one date's runs, newest first. */
+/** A finished log over sessions: the only kind of run that can be shown, edited or chosen. */
+const isLog = (r: DayRunRow) => r.status === "succeeded" && !r.noSessions;
+
+/**
+ * The W9 rule over one date's runs, newest first. A chosen log decides while its run exists, even when a newer
+ * one does; with no choice the newest log decides. Never an older log in place of a removed one.
+ */
 function judgeDay(
 	runs: readonly DayRunRow[],
+	standing: Standing | null,
 ): Omit<WorklogDayEntry, "date"> & { chosen: DayRunRow | null } {
-	const real = runs.find((r) => r.status === "succeeded" && !r.noSessions);
+	const real = runs.find((r) => r.id === standing?.runId && isLog(r)) ?? runs.find(isLog);
 	if (real) {
-		const state: WorklogDayState = real.purged || real.hidden ? "tombstone" : "log";
+		const state: WorklogDayState = real.purgedAt !== null || real.hidden ? "tombstone" : "log";
 		return { state, runId: real.id, status: real.status, errorCode: null, chosen: real };
 	}
 	const empty = runs.find((r) => r.status === "succeeded" && r.noSessions);
@@ -441,11 +452,51 @@ function judgeDay(
 	return { state: "none", runId: null, status: null, errorCode: null, chosen: null };
 }
 
-/** The dates in `[from, to]` that have a log or an attempt, in one statement; up to 31 days. */
+/** The session ids each of these runs links to: what the hide rule reads. */
+async function linkedSessions(runIds: readonly string[]): Promise<Map<string, string[]>> {
+	const out = new Map<string, string[]>();
+	if (runIds.length === 0) return out;
+	const links = await getDb()
+		.select({ runId: aiAnalysisRunSessions.runId, sessionId: aiAnalysisRunSessions.sessionId })
+		.from(aiAnalysisRunSessions)
+		.where(inArray(aiAnalysisRunSessions.runId, [...runIds]));
+	for (const link of links) {
+		const list = out.get(link.runId) ?? [];
+		list.push(link.sessionId);
+		out.set(link.runId, list);
+	}
+	return out;
+}
+
+/** Whether each of these runs may be shown to the viewer. A run that isn't theirs is absent from the map. */
+async function shownRuns(
+	runs: readonly DayRunRow[],
+	viewer: RunViewer,
+): Promise<Map<string, boolean>> {
+	const own = runs.filter((r) => ownsRun(viewer, r));
+	const links = await linkedSessions(own.map((r) => r.id));
+	const owners = await ownersOf([...new Set([...links.values()].flat())]);
+	return new Map(
+		own.map((r) => [
+			r.id,
+			runVisibility(
+				{ purgedAt: r.purgedAt, hidden: r.hidden, sessionIds: links.get(r.id) ?? [] },
+				viewer,
+				owners,
+			) === "run",
+		]),
+	);
+}
+
+/**
+ * The dates in `[from, to]` that have a log or an attempt; up to 31 days, in at most four statements. A date
+ * reads here as it does when opened by the same viewer.
+ */
 export async function listWorklogDays(
 	subject: string,
 	from: string,
 	to: string,
+	viewer: RunViewer,
 ): Promise<WorklogDayEntry[]> {
 	if (!isDateString(from) || !isDateString(to) || from > to) throw new WorklogError("invalid_date");
 	const span = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000 + 1;
@@ -456,10 +507,25 @@ export async function listWorklogDays(
 		list.push(run);
 		byDate.set(run.date, list);
 	}
-	return [...byDate.entries()]
-		.map(([date, runs]) => {
-			const { chosen: _chosen, ...entry } = judgeDay(runs);
-			return { date, ...entry };
+	const standings = await readStanding(subject, from, to);
+	const days = [...byDate.entries()].map(([date, runs]) => {
+		const standing = standings.get(date) ?? null;
+		return { date, standing, ...judgeDay(runs, standing) };
+	});
+	const shown = await shownRuns(
+		days.flatMap((d) => (d.chosen && isLog(d.chosen) ? [d.chosen] : [])),
+		viewer,
+	);
+	return days
+		.map(({ date, standing, chosen, ...entry }): WorklogDayEntry => {
+			if (!chosen || !isLog(chosen)) return { date, ...entry };
+			const visible = shown.get(chosen.id);
+			if (visible === undefined) {
+				return { date, state: "none", runId: null, status: null, errorCode: null };
+			}
+			const pinned = standing?.runId === chosen.id ? standing : null;
+			if (!visible || pinned?.editMissing) return { date, ...entry, state: "tombstone" };
+			return { date, ...entry, ...(pinned?.editId ? { edited: true } : {}) };
 		})
 		.sort((a, b) => (a.date < b.date ? 1 : -1));
 }
@@ -488,7 +554,111 @@ async function labelsOf(
 		.map((r) => ({ sessionId: r.sessionId, label: r.label?.trim() || r.sessionId.slice(0, 8) }));
 }
 
-/** One day for a viewer (W9): the newest log with sessions, its tombstone, "no sessions", or "no log". */
+/** A day or a version the viewer may change: their own, by a person the server can name. */
+function isOwnDay(subject: string, viewer: RunViewer): boolean {
+	if (viewer.mode === "team" && viewer.userId === null) return false;
+	return subject === worklogSubject(viewer.userId);
+}
+
+type ShownRun = Extract<AnalysisRunResponse, { kind: "run" }>;
+
+/** Everything a generated log renders to for one viewer. */
+async function renderLog(view: ShownRun, date: string, viewer: RunViewer) {
+	const report = view.report;
+	if (!report) return null;
+	const covered = new Set(view.scope.map((s) => s.sessionId));
+	const overCapIds = view.excludedSessionIds.filter((id) => !covered.has(id));
+	const overCap = await labelsOf(overCapIds, viewer);
+	const mayHaveMore = overCapIds.length >= WORKLOG_CANDIDATE_LIMIT - WORKLOG_MAX_SESSIONS;
+	const included = view.coverage?.sessions.filter((s) => s.included).length ?? view.scope.length;
+	return {
+		overCap,
+		mayHaveMore,
+		markdown: renderWorklogMarkdown({
+			date,
+			report,
+			includedSessionCount: included,
+			overCap,
+			mayHaveMore,
+		}),
+		draftText: renderWorklogDraft({ date, report }),
+	};
+}
+
+async function readRunRow(runId: string): Promise<RunRow | null> {
+	const [row] = await getDb()
+		.select()
+		.from(aiAnalysisRuns)
+		.where(eq(aiAnalysisRuns.id, runId))
+		.limit(1);
+	return (row as RunRow | undefined) ?? null;
+}
+
+/** The tombstone for a run whose edit could not be read: nothing else loaded for it may be returned. */
+async function removedView(row: RunRow, viewer: RunViewer): Promise<AnalysisRunResponse | null> {
+	return buildRunView((await readRunRow(row.id)) ?? row, viewer, true);
+}
+
+const generatedEntry = (
+	run: { id: string; createdAt: string },
+	inUse: boolean,
+	removed: boolean,
+): WorklogVersionEntry => ({
+	runId: run.id,
+	editId: null,
+	version: null,
+	createdAt: run.createdAt,
+	inUse,
+	removed,
+});
+
+/** The date's generated logs, newest first, each followed by its saved versions; a removed one stands alone. */
+async function versionList(
+	logs: readonly DayRunRow[],
+	shown: ReadonlyMap<string, boolean>,
+	inUse: { runId: string | null; editId: string | null },
+): Promise<WorklogVersionEntry[]> {
+	const edits = await listEdits(logs.filter((r) => shown.get(r.id)).map((r) => r.id));
+	return logs.flatMap((run) => {
+		const visible = shown.get(run.id);
+		if (visible === undefined) return [];
+		const chosenRun = run.id === inUse.runId;
+		if (!visible) return [generatedEntry(run, chosenRun, true)];
+		return [
+			generatedEntry(run, chosenRun && inUse.editId === null, false),
+			...edits
+				.filter((e) => e.runId === run.id)
+				.map((e) => ({
+					runId: run.id,
+					editId: e.id,
+					version: e.version,
+					createdAt: e.createdAt,
+					inUse: chosenRun && inUse.editId === e.id,
+					removed: false,
+				})),
+		];
+	});
+}
+
+/** A generated log newer than the chosen one: the newest that can be shown, else the newest removed one. */
+function newerThan(
+	logs: readonly DayRunRow[],
+	chosenRunId: string,
+	shown: ReadonlyMap<string, boolean>,
+): WorklogNewerRun | null {
+	const newer = logs.slice(
+		0,
+		logs.findIndex((r) => r.id === chosenRunId),
+	);
+	const visible = newer.find((r) => shown.get(r.id));
+	const run = visible ?? newer.find((r) => shown.has(r.id));
+	return run ? { runId: run.id, createdAt: run.createdAt, removed: !visible } : null;
+}
+
+/**
+ * One day for a viewer (W9): the version in use (a saved edit, or a generated log), its tombstone, "no
+ * sessions", or "no log".
+ */
 export async function worklogDayView(
 	subject: string,
 	date: string,
@@ -498,50 +668,121 @@ export async function worklogDayView(
 	const zones = await readZones(subject);
 	const timezone = zoneForDate(zones, date);
 	const runs = await runsInRange(subject, date, date);
-	const judged = judgeDay(runs);
+	const standing = (await readStanding(subject, date, date)).get(date) ?? null;
+	const judged = judgeDay(runs, standing);
 	const latest = runs[0] ? { status: runs[0].status, errorCode: runs[0].errorCode } : null;
 	const manualUsed = await countKeyed(subject, date, "manual");
-	const base = {
+	const base: Omit<WorklogDayView, "state"> = {
 		date,
 		timezone,
 		latest,
 		manualUsed,
 		manualLimit: WORKLOG_MANUAL_LIMIT,
-		overCap: [] as WorklogOverCapSession[],
+		overCap: [],
 		mayHaveMore: false,
-		markdown: null as string | null,
-		run: null as WorklogDayView["run"],
+		markdown: null,
+		run: null,
+		choiceToken: standing?.token ?? null,
+		canEdit: false,
+		edit: null,
+		draftText: null,
+		newer: null,
+		versions: [],
 	};
 	if (judged.state !== "log" && judged.state !== "tombstone") {
 		return { ...base, state: judged.state };
 	}
-	const [row] = await getDb()
-		.select()
-		.from(aiAnalysisRuns)
-		.where(eq(aiAnalysisRuns.id, judged.runId ?? ""))
-		.limit(1);
+	const row = await readRunRow(judged.runId ?? "");
 	if (!row) return { ...base, state: "none" };
 	const view = await buildRunView(row, viewer, await readHidden(row.id));
 	if (!view) return { ...base, state: "none" };
-	if (view.kind === "tombstone") return { ...base, state: "tombstone", run: view };
-	if (!view.report) return { ...base, state: "failed", run: view };
-	const covered = new Set(view.scope.map((s) => s.sessionId));
-	const overCapIds = view.excludedSessionIds.filter((id) => !covered.has(id));
-	const overCap = await labelsOf(overCapIds, viewer);
-	const mayHaveMore = overCapIds.length >= WORKLOG_CANDIDATE_LIMIT - WORKLOG_MAX_SESSIONS;
-	const included = view.coverage?.sessions.filter((s) => s.included).length ?? view.scope.length;
-	return {
-		...base,
+	const logs = runs.filter(isLog);
+	const shown = await shownRuns(logs, viewer);
+	const pinned = standing?.runId === row.id ? standing : null;
+	const versions = await versionList(logs, shown, {
+		runId: row.id,
+		editId: pinned?.editId ?? null,
+	});
+	const newer = pinned ? newerThan(logs, row.id, shown) : null;
+	const around = { ...base, versions, newer };
+	if (view.kind === "tombstone") return { ...around, state: "tombstone", run: view };
+	const rendered = await renderLog(view, date, viewer);
+	if (!rendered) return { ...around, state: "failed", run: view };
+	const log: WorklogDayView = {
+		...around,
+		...rendered,
 		state: "log",
 		run: view,
-		overCap,
-		mayHaveMore,
-		markdown: renderWorklogMarkdown({
-			date,
-			report: view.report,
-			includedSessionCount: included,
-			overCap,
-			mayHaveMore,
+		canEdit: isOwnDay(subject, viewer),
+	};
+	if (!pinned?.editId) return log;
+	// Last, so that its consent condition covers everything answered with the text.
+	const edit = await readVisibleEdit(row.id, pinned.editId);
+	if (edit) return { ...log, edit, draftText: edit.text };
+	return {
+		...base,
+		state: "tombstone",
+		run: await removedView(row, viewer),
+		newer,
+		versions: versions.flatMap((v) => {
+			if (v.runId !== row.id) return [v];
+			return v.editId === null ? [{ ...v, inUse: true, removed: true }] : [];
 		}),
 	};
+}
+
+/**
+ * One version opened from the list: a generated log, or one of its edits. The run must be this subject's log for
+ * this date and the edit must be that run's; anything else is `worklog_version_not_found`.
+ */
+export async function worklogVersionView(
+	subject: string,
+	date: string,
+	runId: string,
+	editId: string | null,
+	viewer: RunViewer,
+): Promise<WorklogVersionView> {
+	if (!isDateString(date)) throw new WorklogError("invalid_date");
+	const [row] = await getDb()
+		.select()
+		.from(aiAnalysisRuns)
+		.where(
+			and(
+				eq(aiAnalysisRuns.id, runId),
+				eq(aiAnalysisRuns.subject, subject),
+				eq(aiAnalysisRuns.kind, "worklog"),
+				eq(aiAnalysisRuns.worklogDate, date),
+			),
+		)
+		.limit(1);
+	const missing = () => new WorklogError("worklog_version_not_found");
+	if (!row || row.status !== "succeeded" || row.noSessions) throw missing();
+	if (editId !== null && !(await listEdits([runId])).some((e) => e.id === editId)) throw missing();
+	const view = await buildRunView(row as RunRow, viewer, await readHidden(runId));
+	if (!view) throw missing();
+	const standing = (await readStanding(subject, date, date)).get(date);
+	const nothing = {
+		date,
+		markdown: null,
+		edit: null,
+		draftText: null,
+		canEdit: false,
+		choiceToken: standing?.token ?? null,
+	};
+	if (view.kind === "tombstone") return { ...nothing, run: view };
+	const rendered = await renderLog(view, date, viewer);
+	if (!rendered) throw missing();
+	const version: WorklogVersionView = {
+		...nothing,
+		run: view,
+		markdown: rendered.markdown,
+		draftText: rendered.draftText,
+		canEdit: isOwnDay(subject, viewer),
+	};
+	if (editId === null) return version;
+	const edit = await readVisibleEdit(runId, editId);
+	if (edit) return { ...version, edit, draftText: edit.text };
+	const removed = await removedView(row as RunRow, viewer);
+	if (!removed) throw missing();
+	return { ...nothing, run: removed };
 }

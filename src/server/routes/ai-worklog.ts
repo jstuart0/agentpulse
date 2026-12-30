@@ -74,6 +74,10 @@ const STATUS: Partial<Record<WorklogRefusalBody["error"], ContentfulStatusCode>>
 	shutting_down: 503,
 	busy: 503,
 	bad_origin: 403,
+	worklog_version_conflict: 409,
+	worklog_version_gone: 409,
+	worklog_version_not_found: 404,
+	worklog_text_too_long: 400,
 };
 
 function refuse(c: Context, body: WorklogRefusalBody) {
@@ -227,7 +231,7 @@ aiWorklogRouter.get("/ai/worklog/days", async (c) => {
 			.slice(0, 10);
 	try {
 		await auditForeignRead(c, caller, target.subject, { list: true });
-		const days = await listWorklogDays(target.subject, from, to);
+		const days = await listWorklogDays(target.subject, from, to, caller.viewer);
 		return c.json({ days });
 	} catch (error) {
 		return refuseWorklog(c, error);

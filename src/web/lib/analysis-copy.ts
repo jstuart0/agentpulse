@@ -260,4 +260,9 @@ export const WORKLOG_REFUSAL_LABEL: Record<WorklogRefusalCode, string> = {
 	rate_limited: "Too many requests. Wait a moment and try again.",
 	shutting_down: "The server is restarting. Try again in a moment.",
 	bad_origin: "This request came from another site and was refused.",
+	worklog_version_conflict:
+		"The versions of this log changed after you opened it, so nothing was changed.",
+	worklog_version_gone: "This log was removed, so it can't be changed.",
+	worklog_version_not_found: "That version no longer exists.",
+	worklog_text_too_long: "That text is too long. The limit is 64,000 characters.",
 };
