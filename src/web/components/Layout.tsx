@@ -16,6 +16,7 @@ import { drawerItems, navItemCurrent } from "../lib/nav-items.js";
 import { cn } from "../lib/utils.js";
 import { useConnectionStore } from "../stores/connection-store.js";
 import { useLabsStore } from "../stores/labs-store.js";
+import { listRailsSidebar, useSessionListStore } from "../stores/session-list-store.js";
 import { useUiVariantStore } from "../stores/ui-variant-store.js";
 import { useUserStore } from "../stores/user-store.js";
 import { DbSplitWarningBanner } from "./DbSplitWarningBanner.js";
@@ -29,6 +30,18 @@ import { UpdateNotices } from "./UpdateNotices.js";
 // The Current layout's open-session row loads only for people who chose it.
 const OpenSessionsRow = lazy(() =>
 	import("./current/OpenSessionsRow.js").then((m) => ({ default: m.OpenSessionsRow })),
+);
+
+// The session list beside session pages (Current only): the button row and the list load on demand.
+const SessionListBar = lazy(() =>
+	import("./current/session-list/SessionListChrome.js").then((m) => ({
+		default: m.SessionListBar,
+	})),
+);
+const SessionListPane = lazy(() =>
+	import("./current/session-list/SessionListChrome.js").then((m) => ({
+		default: m.SessionListPane,
+	})),
 );
 
 const SIDEBAR_STORAGE_KEY = "agentpulse.sidebarCollapsed";
@@ -114,6 +127,11 @@ export function Layout() {
 		labsFlags === null || labsFlags.inbox !== false,
 		location.pathname === "/inbox",
 	);
+
+	// The Current layout's session list sits beside session pages; drawn inline it folds this sidebar to its icon rail.
+	const onSessionPage = currentLayout && location.pathname.startsWith("/sessions/");
+	const autoRailed = useSessionListStore((s) => onSessionPage && listRailsSidebar(s));
+	const railed = sidebarCollapsed || autoRailed;
 
 	const menuButtonRef = useRef<HTMLButtonElement>(null);
 	const firstNavItemRef = useRef<HTMLAnchorElement>(null);
@@ -354,30 +372,26 @@ export function Layout() {
 			<aside
 				className={cn(
 					"hidden md:flex flex-shrink-0 border-r border-border bg-card/50 flex-col transition-[width] duration-200",
-					sidebarCollapsed ? "w-[56px]" : "w-[220px]",
+					railed ? "w-[56px]" : "w-[220px]",
 				)}
 			>
 				{/* Brand + collapse toggle */}
 				<div
 					className={cn(
 						"border-b border-border flex items-center",
-						sidebarCollapsed ? "px-2 py-4 justify-center" : "px-4 py-5 justify-between gap-2",
+						railed ? "px-2 py-4 justify-center" : "px-4 py-5 justify-between gap-2",
 					)}
 				>
-					<div className={cn("flex items-center min-w-0", sidebarCollapsed ? "" : "gap-2.5")}>
+					<div className={cn("flex items-center min-w-0", railed ? "" : "gap-2.5")}>
 						<div
 							className={cn(
 								"rounded-xl flex items-center justify-center overflow-hidden glow-primary-sm flex-shrink-0",
-								sidebarCollapsed ? "w-8 h-8" : "w-9 h-9",
+								railed ? "w-8 h-8" : "w-9 h-9",
 							)}
 						>
-							<img
-								src={brandIcon}
-								alt=""
-								className={cn(sidebarCollapsed ? "w-8 h-8" : "w-9 h-9")}
-							/>
+							<img src={brandIcon} alt="" className={cn(railed ? "w-8 h-8" : "w-9 h-9")} />
 						</div>
-						{!sidebarCollapsed && (
+						{!railed && (
 							<div className="min-w-0">
 								<span className="text-[13px] font-bold tracking-tight text-foreground">
 									AgentPulse
@@ -390,7 +404,7 @@ export function Layout() {
 							</div>
 						)}
 					</div>
-					{!sidebarCollapsed && (
+					{!railed && (
 						<button
 							type="button"
 							onClick={() => setSidebarCollapsed(true)}
@@ -411,7 +425,7 @@ export function Layout() {
 					)}
 				</div>
 
-				{sidebarCollapsed && (
+				{railed && !autoRailed && (
 					<button
 						type="button"
 						onClick={() => setSidebarCollapsed(false)}
@@ -432,16 +446,16 @@ export function Layout() {
 				)}
 
 				{/* Navigation */}
-				<nav className={cn("flex-1 py-3 space-y-0.5", sidebarCollapsed ? "px-2" : "px-2")}>
+				<nav className={cn("flex-1 py-3 space-y-0.5", railed ? "px-2" : "px-2")}>
 					{visibleNavItems.map((item) => (
 						<Link
 							key={item.to}
 							to={item.to}
 							aria-current={navItemCurrent(item.to, location.pathname) ? "page" : undefined}
-							title={sidebarCollapsed ? item.label : undefined}
+							title={railed ? item.label : undefined}
 							className={cn(
 								"group flex items-center rounded-lg text-[13px] font-medium transition-all duration-200",
-								sidebarCollapsed ? "justify-center p-2" : "gap-3 px-3 py-2",
+								railed ? "justify-center p-2" : "gap-3 px-3 py-2",
 								navItemCurrent(item.to, location.pathname)
 									? "bg-primary/10 text-primary border border-primary/15"
 									: "text-muted-foreground hover:text-foreground hover:bg-accent/50 border border-transparent",
@@ -456,7 +470,7 @@ export function Layout() {
 							>
 								<path strokeLinecap="round" strokeLinejoin="round" d={item.icon} />
 							</svg>
-							{!sidebarCollapsed && (
+							{!railed && (
 								<>
 									<span className="flex-1">{item.label}</span>
 									{item.to === "/inbox" && inboxIndicator && (
@@ -470,7 +484,7 @@ export function Layout() {
 				</nav>
 
 				{/* Footer */}
-				{!sidebarCollapsed && (
+				{!railed && (
 					<div className="px-4 py-3 border-t border-border">
 						<p className="text-[10px] font-mono text-muted-foreground/60 tracking-wide uppercase">
 							Open Source &middot; MIT
@@ -478,6 +492,12 @@ export function Layout() {
 					</div>
 				)}
 			</aside>
+
+			{onSessionPage && (
+				<Suspense fallback={null}>
+					<SessionListPane />
+				</Suspense>
+			)}
 
 			{/* Main column: top bar (Admin + User) + tabs strip + scrollable content */}
 			<div className="flex flex-col flex-1 min-w-0 mt-14 md:mt-0">
@@ -490,6 +510,11 @@ export function Layout() {
 					</Suspense>
 				) : (
 					<SessionTabs />
+				)}
+				{onSessionPage && (
+					<Suspense fallback={null}>
+						<SessionListBar />
+					</Suspense>
 				)}
 				{introPending && <LayoutIntroSlot />}
 				<main className="flex-1 overflow-x-hidden overflow-y-auto bg-dots">

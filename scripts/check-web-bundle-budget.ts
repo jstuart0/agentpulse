@@ -84,6 +84,9 @@
  * clipboard fallback) gave AnalysisPage a budget: 10,038 before, 16,985 with it. Naming versions, the on-screen
  * confirmation of a write and the editor's conflict and removed states brought it to 17,489; reading an open day
  * again (on focus and every 30 s) and the write tokens brought it to 17,966.
+ * AGEN-188 phase 4 step 0 and H6 (the last-layout hint that stops a Classic viewer's flash of Current; the session list's
+ * store, feeds and slots) measured index 124,400 (+556 on 123,844), SessionDetailPage 41,725 (+32 on 41,693, shared
+ * modules shifting between chunks) and CurrentSessionHeader 4,803; limits moved to 124,700, 41,800 and 4,900.
  * The dialog must not be in index: `DIALOG_MARKERS` below are strings only the dialog chunk may carry.
  * AGEN-183 phase 1 (a real line diff in the tool block: the Myers diff, the shared diff renderer and the hidden
  * character markers) measured SessionDetailPage 40,107 (+1,353 on a base build of 38,754). The limit moved to
@@ -119,7 +122,7 @@ export interface Finding {
 }
 
 export const BUDGETS: Budget[] = [
-	{ chunk: "SessionDetailPage", maxGzip: 41_700, measured: 41_337 },
+	{ chunk: "SessionDetailPage", maxGzip: 41_800, measured: 41_725 },
 	{ chunk: "SessionSummaryTab", maxGzip: 12_500, measured: 11_582 },
 	{ chunk: "SessionChangesTab", maxGzip: 8_200, measured: 7_901 },
 	{ chunk: "CodexApprovalCard", maxGzip: 15_300, measured: 15_022 },
@@ -128,7 +131,7 @@ export const BUDGETS: Budget[] = [
 	// boundaries (about 104 bytes measured at 3184653e: 27,175 on main, 27,304 with usage) plus a small allowance;
 	// the usage code itself lives in the UsageOverview chunk.
 	{ chunk: "DashboardPage", maxGzip: 28_400, measured: 28_076 },
-	{ chunk: "index", maxGzip: 124_100, measured: 123_839 },
+	{ chunk: "index", maxGzip: 124_700, measured: 124_400 },
 	{ chunk: "SetupPage", maxGzip: 10_300, measured: 9_774 },
 	{ chunk: "OpenCodePluginFiles", maxGzip: 24_000, measured: 23_905 },
 	{ chunk: "NewSessionDialog", maxGzip: 10_800, measured: 9_912 },
@@ -146,7 +149,7 @@ export const BUDGETS: Budget[] = [
 	// failure summary (only for a session that has a failure to name). The session page grew about 450 bytes (the layout
 	// seam, three lazy boundaries, the failure predicate and the panel attributes); the limit moved to 41,700.
 	{ chunk: "Tabs", maxGzip: 1_100, measured: 1_029 },
-	{ chunk: "CurrentSessionHeader", maxGzip: 4_800, measured: 4_680 },
+	{ chunk: "CurrentSessionHeader", maxGzip: 4_900, measured: 4_803 },
 	// Phase 2 review finding 4: a failed tool call names its command and first error line (about 330 bytes of text building).
 	{ chunk: "FailureSummary", maxGzip: 1_500, measured: 1_402 },
 	{ chunk: "OpenSessionsRow", maxGzip: 650, measured: 595 },
@@ -157,6 +160,10 @@ export const BUDGETS: Budget[] = [
 	// to 124,100 (measured + about 300).
 	{ chunk: "LayoutIntroBanner", maxGzip: 850, measured: 782 },
 	{ chunk: "layoutIntro", maxGzip: 270, measured: 246 },
+	// AGEN-188 phase 4 (H6): the session list beside session pages is one lazy chunk (the bar, the pane, the
+	// controller, the model and the panel), loaded only for the Current layout on a session page. The entry
+	// carries the list's small store, the live-row and gone-session feeds and two lazy slots in Layout.
+	{ chunk: "SessionListChrome", maxGzip: 5_500, measured: 5_150 },
 ];
 
 /** Text only the New session dialog may carry: finding it in the entry or dashboard chunk means it went eager. */

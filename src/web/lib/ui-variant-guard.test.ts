@@ -22,6 +22,7 @@ const ALLOWED = new Set([
 	"pages/DashboardPage.tsx",
 	"components/PageHeading.tsx",
 	"components/Layout.tsx",
+	"components/current/session-list/nav-prefs.ts",
 	"components/session-detail/SessionHeader.tsx",
 ]);
 /** A module that exposes the layout: its path, its store, or its reporter. */

@@ -31,12 +31,16 @@ export const COHORT_KEY_PREFIX = "agentpulse.layoutCohort.";
 export const INTRO_SEEN_KEY_PREFIX = "agentpulse.layoutIntroSeen.";
 export const REPORTED_AT_KEY_PREFIX = "agentpulse.layoutReportedAt.";
 
+/** Current-layout navigation preferences (the session list folded, the pinned row): per viewer, part of the rollout. */
+export const LAYOUT_NAV_KEY_PREFIX = "agentpulse.layoutNav.";
+
 /** The rollout's own keys: they never count as "this browser was already in use". */
 const ROLLOUT_PREFIXES = [
 	VARIANT_KEY_PREFIX,
 	COHORT_KEY_PREFIX,
 	INTRO_SEEN_KEY_PREFIX,
 	REPORTED_AT_KEY_PREFIX,
+	LAYOUT_NAV_KEY_PREFIX,
 ];
 /** The theme key is `agentpulse-theme` (a hyphen): every first load writes it, so it never matches `agentpulse.`. */
 export function isRolloutKey(key: string): boolean {

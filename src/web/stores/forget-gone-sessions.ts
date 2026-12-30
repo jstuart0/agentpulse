@@ -4,6 +4,14 @@ import { useTabsStore } from "./tabs-store.js";
 /** Sessions whose tab was closed because the server said they are gone, in this page load: a later look at one knows it was confirmed. */
 const forgotten = new Set<string>();
 
+const goneListeners = new Set<(ids: string[]) => void>();
+
+/** Readers that keep rows of their own (the session list beside session pages) drop a session the server says is gone. */
+export function onSessionsGone(listener: (ids: string[]) => void): () => void {
+	goneListeners.add(listener);
+	return () => goneListeners.delete(listener);
+}
+
 /** The server says these sessions no longer exist: close their tabs and drop their cached rows. */
 export function forgetGoneSessions(ids: string[]): { closedTabs: number } {
 	if (ids.length === 0) return { closedTabs: 0 };
@@ -12,6 +20,7 @@ export function forgetGoneSessions(ids: string[]): { closedTabs: number } {
 	const before = useTabsStore.getState().tabs.length;
 	useTabsStore.getState().closeMany(ids);
 	useSessionStore.getState().removeSessions(ids);
+	for (const listener of goneListeners) listener(ids);
 	return { closedTabs: before - useTabsStore.getState().tabs.length };
 }
 

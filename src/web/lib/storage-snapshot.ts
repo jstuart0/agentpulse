@@ -9,7 +9,8 @@
  * The rule is spelled out here and not imported from `ui-variant.ts` so the entry chunk stays small; a test holds
  * the two equal.
  */
-const ROLLOUT = /^agentpulse\.(uiVariant|layoutCohort|layoutIntroSeen|layoutReportedAt)\./;
+const ROLLOUT =
+	/^agentpulse\.(uiVariant|layoutCohort|layoutIntroSeen|layoutReportedAt|layoutNav)\./;
 
 export function isPreexistingKey(key: string): boolean {
 	return key.startsWith("agentpulse.") && !ROLLOUT.test(key);
