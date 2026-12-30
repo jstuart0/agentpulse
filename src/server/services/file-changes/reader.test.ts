@@ -381,6 +381,16 @@ describe("results", () => {
 	const RESPONSES: [string, string | null, "applied" | "failed" | "unconfirmed"][] = [
 		["plain text", OK, "applied"],
 		["a wrapped plain text", `Exit code: 0\nOutput:\n${OK}`, "applied"],
+		["the freeform preamble", `Exit code: 0\nWall time: 0.1 seconds\nOutput:\n${OK}`, "applied"],
+		[
+			"the exec preamble",
+			`Chunk ID: a1f3\nWall time: 0.0312 seconds\nProcess exited with code 0\nOriginal token count: 12\nOutput:\n${OK}`,
+			"applied",
+		],
+		["a cut-output preamble", `Exit code: 0\nTotal output lines: 900\nOutput:\n\n${OK}`, "applied"],
+		["a failing preamble", `Exit code: 1\nWall time: 0 seconds\nOutput:\n${OK}`, "failed"],
+		["the line after other output", `patch rejected\n${OK}`, "unconfirmed"],
+		["the line quoted after the preamble", `Exit code: 0\nOutput:\nerror: expected\n${OK}`, "unconfirmed"],
 		["{output}", JSON.stringify({ output: OK, metadata: { exit_code: 0 } }), "applied"],
 		["{stdout}", JSON.stringify({ stdout: OK }), "applied"],
 		[

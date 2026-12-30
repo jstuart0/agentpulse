@@ -80,7 +80,19 @@ const POST_EVENTS = ["PostToolUse", "PostToolUseFailure"] as const;
 /** Tools whose Post row proves nothing on its own: the response has to say it worked. */
 const PATCH_TOOLS = ["apply_patch", "patch"] as const;
 const SUCCESS_TEXT = "Success. Updated the following files:";
-const SUCCESS_LINE = /^Success\. Updated the following files:/m;
+/** What Codex writes above a tool's own output, in either of its two shell formats. */
+const CODEX_PREAMBLE = [
+	/^Exit code: (-?\d+)$/,
+	/^Process exited with code (-?\d+)$/,
+	/^Chunk ID: \S+$/,
+	/^Wall time:? [\d.]+ seconds$/,
+	/^Total output lines: \d+$/,
+	/^Original token count: \d+$/,
+	/^Output:$/,
+	/^$/,
+];
+/** More than the longest preamble. */
+const PREAMBLE_LINES = 8;
 /** How far over the limit a stored value may be and still have its text measured on Postgres. */
 const STORED_SLACK_BYTES = 1024;
 
@@ -104,7 +116,26 @@ function resultOf(
 	if (!needsProof(agentType, toolName)) return "applied";
 	const { text, exitCode } = readResponse(response);
 	if (exitCode !== null && exitCode !== 0) return "failed";
-	return SUCCESS_LINE.test(text) ? "applied" : "unconfirmed";
+	return patchOutcome(text);
+}
+
+/**
+ * The success line counts only as the first line of the tool's own output: further down it may be a file
+ * or an error quoting it.
+ */
+function patchOutcome(text: string): FileChangeResult {
+	let at = 0;
+	for (let i = 0; i <= PREAMBLE_LINES && at < text.length; i++) {
+		const newline = text.indexOf("\n", at);
+		const line = text.slice(at, newline === -1 ? text.length : newline).replace(/\r$/, "");
+		if (line.startsWith(SUCCESS_TEXT)) return "applied";
+		const known = CODEX_PREAMBLE.map((pattern) => pattern.exec(line)).find((match) => match);
+		if (!known) break;
+		if (known[1] !== undefined && Number(known[1]) !== 0) return "failed";
+		if (newline === -1) break;
+		at = newline + 1;
+	}
+	return "unconfirmed";
 }
 
 // ── statements ───────────────────────────────────────────────────────────────
