@@ -241,6 +241,14 @@ export const CAPABILITY_FEATURES: readonly CapabilityFeature[] = [
 		proof: { kind: "route", method: "POST", path: "/update/check" },
 		value: true,
 	},
+	{
+		// S12 (append-only registry): session rows carry `waitKind` and `watcherOpen`, `GET /sessions?attention=blocked`
+		// lists the Blocked set, and `stats.attention` counts it. What a caller may see is per row (an absent
+		// `watcherOpen` means unknown), so this says the server can, not that this caller gets every part.
+		name: "sessionAttention",
+		proof: { kind: "route", method: "GET", path: "/sessions" },
+		value: true,
+	},
 ];
 
 /** What the availability checks may look at; read once per request. */

@@ -14,7 +14,7 @@
  * action-request executors run them with the approving human as the actor.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { Actor } from "../auth/actor.js";
 import "../db/__test_db.js";
 import { resetIdentityState } from "../test-utils/identity-reset.js";
@@ -40,7 +40,9 @@ const {
 	assertCanRenameSession,
 	assertCanRevokeKey,
 	assertCanViewKey,
+	canReadSession,
 	mayClearAttention,
+	readableByCondition,
 } = await import("./authorization.js");
 const { createActionRequest, getActionRequest, resolveActionRequest } = await import(
 	"./ai/action-requests-service.js"
@@ -435,5 +437,93 @@ describe("AI action requests carry the approving human", () => {
 		expect((await approve(req.id, f.admin)).ok).toBe(true);
 		expect(await sessionExists("az-bulk-mine")).toBe(false);
 		expect(await sessionExists("az-bulk-theirs")).toBe(false);
+	});
+});
+
+// ── The reader boundary as a predicate ────────────────────────────────────────
+
+describe("readableByCondition", () => {
+	const OWNED = [
+		{ id: "rb-mine", ownerUserId: "u-me" },
+		{ id: "rb-theirs", ownerUserId: "u-them" },
+		{ id: "rb-unowned", ownerUserId: null },
+	] as const;
+
+	const actors: Array<{ name: string; actor: Actor; readable: string[] }> = [
+		{
+			name: "solo, any member",
+			actor: { userId: "u-me", label: "user", role: "member", mode: "solo" },
+			readable: ["rb-mine", "rb-theirs", "rb-unowned"],
+		},
+		{
+			name: "team admin",
+			actor: { userId: "u-admin", label: "user", role: "admin", mode: "team" },
+			readable: ["rb-mine", "rb-theirs", "rb-unowned"],
+		},
+		{
+			name: "team owner",
+			actor: { userId: "u-me", label: "user", role: "member", mode: "team" },
+			readable: ["rb-mine", "rb-unowned"],
+		},
+		{
+			name: "team, another member",
+			actor: { userId: "u-other", label: "user", role: "member", mode: "team" },
+			readable: ["rb-unowned"],
+		},
+		{
+			name: "team, unowned and anonymous",
+			actor: { userId: null, label: "anonymous", role: "member", mode: "team" },
+			readable: [],
+		},
+		{
+			name: "mode unknown is judged as team",
+			actor: { userId: "u-me", label: "user", role: "member" },
+			readable: ["rb-mine", "rb-unowned"],
+		},
+		{
+			name: "role none reads nothing, solo included",
+			actor: { userId: "u-me", label: "supervisor", role: "none", mode: "solo" },
+			readable: [],
+		},
+	];
+
+	test("agrees with canReadSession for solo, admin, owner, other member, unowned, anonymous and role none", async () => {
+		for (const row of OWNED) {
+			await getDb()
+				.insert(sessions)
+				.values({ sessionId: row.id, agentType: "claude_code", ownerUserId: row.ownerUserId });
+		}
+		for (const { name, actor, readable } of actors) {
+			const found = await getDb()
+				.select({ id: sessions.sessionId })
+				.from(sessions)
+				.where(
+					and(
+						inArray(
+							sessions.sessionId,
+							OWNED.map((r) => r.id),
+						),
+						readableByCondition(actor),
+					),
+				);
+			const bySql = found.map((r) => r.id).sort();
+			const byRule = OWNED.filter((r) => canReadSession(actor, { ownerUserId: r.ownerUserId }))
+				.map((r) => r.id)
+				.sort();
+			expect({ name, bySql }).toEqual({ name, bySql: byRule });
+			expect({ name, bySql }).toEqual({ name, bySql: [...readable].sort() });
+		}
+	});
+
+	test("another member's owned session is not readable", async () => {
+		await getDb()
+			.insert(sessions)
+			.values({ sessionId: "rb-b-owned", agentType: "claude_code", ownerUserId: "u-b" });
+		const a: Actor = { userId: "u-a", label: "user", role: "member", mode: "team" };
+		const found = await getDb()
+			.select({ id: sessions.sessionId })
+			.from(sessions)
+			.where(and(eq(sessions.sessionId, "rb-b-owned"), readableByCondition(a)));
+		expect(found).toEqual([]);
 	});
 });
