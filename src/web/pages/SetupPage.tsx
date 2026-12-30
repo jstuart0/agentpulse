@@ -4,6 +4,7 @@ import { AGENT_METADATA, isObservedOnly } from "../../shared/constants.js";
 import { buildCodexHooksFile, buildCopilotHooksFile } from "../../shared/hook-command.js";
 import type { ApiKeyInfo } from "../../shared/types.js";
 import { ExcludeDirectoriesCard } from "../components/ExcludeDirectoriesCard.js";
+import { PageHeading } from "../components/PageHeading.js";
 import { useCopyFeedback } from "../hooks/useCopyFeedback.js";
 import { useOwnershipUi } from "../hooks/useOwnershipUi.js";
 import { describeApiError, keyCreationErrorMessage } from "../lib/api-errors.js";
@@ -299,7 +300,9 @@ export function SetupPage() {
 
 	return (
 		<div className="p-3 md:p-6 max-w-3xl">
-			<h1 className="text-xl md:text-2xl font-bold text-foreground mb-2">Setup</h1>
+			<PageHeading page="setup" className="text-xl md:text-2xl font-bold text-foreground mb-2">
+				Setup
+			</PageHeading>
 			<p className="text-sm text-muted-foreground mb-6">
 				Configure your AI agents to report their activity to AgentPulse.
 			</p>

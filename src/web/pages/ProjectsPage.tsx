@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Project, ProjectInput } from "../../shared/types.js";
 import { CleanupWorkareaModal } from "../components/CleanupWorkareaModal.js";
+import { PageHeading } from "../components/PageHeading.js";
 import { ProjectCard } from "../components/projects/ProjectCard.js";
 import { ProjectForm } from "../components/projects/ProjectForm.js";
 import { api } from "../lib/api.js";
@@ -106,7 +107,9 @@ export function ProjectsPage() {
 			<div className="mx-auto max-w-5xl">
 				<div className="flex items-center justify-between mb-6">
 					<div>
-						<h1 className="text-xl font-semibold text-foreground">Projects</h1>
+						<PageHeading page="projects" className="text-xl font-semibold text-foreground">
+							Projects
+						</PageHeading>
 						<p className="text-sm text-muted-foreground mt-0.5">
 							Group sessions by working directory.
 						</p>

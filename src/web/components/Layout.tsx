@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import brandIcon from "../assets/agentpulse-icon.svg";
 import { useOwnershipUi } from "../hooks/useOwnershipUi.js";
 import { useSignOut } from "../hooks/useSignOut.js";
@@ -8,9 +8,10 @@ import { useUpdateSync } from "../hooks/useUpdateSync.js";
 import { isAiDisabledError } from "../lib/api-errors.js";
 import { type InboxWorkItem, type LabsFlag, api } from "../lib/api.js";
 import { isAnyDialogOpen } from "../lib/dialog-open.js";
+import { WS_DOT_LABELS } from "../lib/display-text.js";
 import { formatProviderLabel } from "../lib/formatProviderLabel.js";
 import { readInboxViewed, writeInboxViewed } from "../lib/inbox-viewed.js";
-import { drawerItems } from "../lib/nav-items.js";
+import { drawerItems, navItemCurrent } from "../lib/nav-items.js";
 import { cn } from "../lib/utils.js";
 import { useConnectionStore } from "../stores/connection-store.js";
 import { useLabsStore } from "../stores/labs-store.js";
@@ -37,13 +38,12 @@ type NavItem = {
 	labsFlag?: LabsFlag;
 };
 
-const navItems: NavItem[] = [
+export const navItems: NavItem[] = [
 	{
 		to: "/",
 		label: "Dashboard",
 		icon: "M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6",
 	},
-	{ to: "/sessions", label: "Sessions", icon: "M4 6h16M4 10h16M4 14h16M4 18h16" },
 	{
 		to: "/search",
 		label: "Search",
@@ -195,9 +195,6 @@ export function Layout() {
 						<span className="text-sm font-semibold tracking-tight text-foreground truncate">
 							AgentPulse
 						</span>
-						<span className="text-[9px] font-mono text-primary/60 bg-primary/8 px-1 py-0.5 rounded">
-							CMD
-						</span>
 					</div>
 				</div>
 				{/* Mobile WS state dot — mirrors the desktop WsStatusChip color semantics */}
@@ -275,20 +272,18 @@ export function Layout() {
 							)}
 
 							{visibleNavItems.map((item, index) => (
-								<NavLink
+								<Link
 									key={item.to}
 									to={item.to}
-									end={item.to === "/"}
+									aria-current={navItemCurrent(item.to, location.pathname) ? "page" : undefined}
 									ref={index === 0 ? firstNavItemRef : undefined}
 									onClick={() => setMobileMenuOpen(false)}
-									className={({ isActive }) =>
-										cn(
-											"flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all",
-											isActive
-												? "bg-primary/10 text-primary glow-primary-sm"
-												: "text-muted-foreground hover:text-foreground hover:bg-accent/50",
-										)
-									}
+									className={cn(
+										"flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all",
+										navItemCurrent(item.to, location.pathname)
+											? "bg-primary/10 text-primary glow-primary-sm"
+											: "text-muted-foreground hover:text-foreground hover:bg-accent/50",
+									)}
 								>
 									<svg
 										className="w-4 h-4 flex-shrink-0"
@@ -304,7 +299,7 @@ export function Layout() {
 										<InboxNavPills total={inboxIndicator.total} hasNew={inboxIndicator.hasNew} />
 									)}
 									{item.labsFlag && <LabsBadge />}
-								</NavLink>
+								</Link>
 							))}
 
 							<div className="mt-2 pt-2 border-t border-border/70 space-y-0.5">
@@ -428,20 +423,18 @@ export function Layout() {
 				{/* Navigation */}
 				<nav className={cn("flex-1 py-3 space-y-0.5", sidebarCollapsed ? "px-2" : "px-2")}>
 					{visibleNavItems.map((item) => (
-						<NavLink
+						<Link
 							key={item.to}
 							to={item.to}
-							end={item.to === "/"}
+							aria-current={navItemCurrent(item.to, location.pathname) ? "page" : undefined}
 							title={sidebarCollapsed ? item.label : undefined}
-							className={({ isActive }) =>
-								cn(
-									"group flex items-center rounded-lg text-[13px] font-medium transition-all duration-200",
-									sidebarCollapsed ? "justify-center p-2" : "gap-3 px-3 py-2",
-									isActive
-										? "bg-primary/10 text-primary border border-primary/15"
-										: "text-muted-foreground hover:text-foreground hover:bg-accent/50 border border-transparent",
-								)
-							}
+							className={cn(
+								"group flex items-center rounded-lg text-[13px] font-medium transition-all duration-200",
+								sidebarCollapsed ? "justify-center p-2" : "gap-3 px-3 py-2",
+								navItemCurrent(item.to, location.pathname)
+									? "bg-primary/10 text-primary border border-primary/15"
+									: "text-muted-foreground hover:text-foreground hover:bg-accent/50 border border-transparent",
+							)}
 						>
 							<svg
 								className="w-[15px] h-[15px] flex-shrink-0 transition-colors"
@@ -461,7 +454,7 @@ export function Layout() {
 									{item.labsFlag && <LabsBadge />}
 								</>
 							)}
-						</NavLink>
+						</Link>
 					))}
 				</nav>
 
@@ -491,7 +484,7 @@ export function Layout() {
 
 /**
  * 6px colored dot surfacing WS connection state on mobile (M5 / U-H1-mobile).
- * No tooltip — touch targets can't hover; the color alone signals degradation.
+ * The state is also named (accessible name and tooltip), so it is not signalled by color alone.
  */
 function MobileWsDot() {
 	const wsState = useConnectionStore((s) => s.wsState);
@@ -503,8 +496,10 @@ function MobileWsDot() {
 				: "bg-red-400/70";
 	return (
 		<span
+			role="img"
+			aria-label={WS_DOT_LABELS[wsState]}
+			title={WS_DOT_LABELS[wsState]}
 			className={`ml-auto w-1.5 h-1.5 rounded-full flex-shrink-0 ${colorClass}`}
-			aria-hidden="true"
 		/>
 	);
 }

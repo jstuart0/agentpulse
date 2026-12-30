@@ -1,5 +1,3 @@
-import type { Session } from "../../../shared/types.js";
-import { hasPendingCodexApproval } from "../../lib/codex-approval-wait.js";
 import { type WorkspaceTabId, tabBadgeAccessibleName } from "../../lib/session-summary-core.js";
 import { WorkspaceTabButton } from "./SharedControls.js";
 
@@ -8,20 +6,11 @@ export interface WorkspaceTabBarProps {
 	active: WorkspaceTabId | null;
 	onSelect: (tab: WorkspaceTabId) => void;
 	instructionsLabel: string;
-	isWorking: boolean;
 	hasLaunch: boolean;
 	aiTabEnabled: boolean;
 	summaryAvailable: boolean;
 	/** The word on the Summary tab while a summary is being made. */
 	summaryBadge: string | null;
-}
-
-/**
- * Whether the Activity tab says "Working". While Codex waits on an approval the badge says it is waiting
- * (a state is said once), so the tab doesn't claim the opposite.
- */
-export function activityTabWorking(session: Pick<Session, "isWorking" | "metadata">): boolean {
-	return session.isWorking && !hasPendingCodexApproval(session);
 }
 
 export function workspaceTabButtonId(tab: WorkspaceTabId): string {
@@ -59,7 +48,7 @@ export function WorkspaceTabBar(props: WorkspaceTabBarProps) {
 					props.summaryBadge,
 					tabBadgeAccessibleName(props.summaryBadge as "Summarizing" | "New" | null),
 				)}
-			{tab("activity", "Activity", props.isWorking ? "Working" : null)}
+			{tab("activity", "Activity")}
 			{tab("changes", "Changes")}
 			{tab("notes", "Notes")}
 			{tab("instructions", props.instructionsLabel)}

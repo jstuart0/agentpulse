@@ -28,7 +28,7 @@ describe("insecureCookiesNoticeText", () => {
 
 	test("the Settings page mounts it under the heading, outside the local-account branch", () => {
 		const source = readFileSync(join(import.meta.dir, "../pages/SettingsPage.tsx"), "utf8");
-		const heading = source.indexOf("<h1");
+		const heading = source.indexOf("<PageHeading");
 		const notice = source.indexOf("<InsecureCookiesNotice");
 		const sections = source.indexOf("settingsSectionOrder(ui.showTeamCopy)");
 		const branch = source.indexOf("isLocalAccount &&");

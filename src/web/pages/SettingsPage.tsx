@@ -6,6 +6,7 @@ import { HostUpdateNotice } from "../components/HostUpdateNotice.js";
 import { InsecureCookiesNotice } from "../components/InsecureCookiesNotice.js";
 import { LabsBadge } from "../components/LabsBadge.js";
 import { LayoutSwitchPanelSlot } from "../components/LayoutSwitchSlot.js";
+import { PageHeading } from "../components/PageHeading.js";
 import { AccountPanel } from "../components/settings/AccountPanel.js";
 import { AdminSettingsGroup } from "../components/settings/AdminSettingsGroup.js";
 import { AiSettingsPanel } from "../components/settings/AiSettingsPanel.js";
@@ -652,7 +653,9 @@ export function SettingsPage() {
 
 	return (
 		<div className="p-3 md:p-6 max-w-3xl">
-			<h1 className="text-xl md:text-2xl font-bold text-foreground mb-2">Settings</h1>
+			<PageHeading page="settings" className="text-xl md:text-2xl font-bold text-foreground mb-2">
+				Settings
+			</PageHeading>
 			<p className="text-sm text-muted-foreground mb-6">
 				Manage API keys, appearance, and dashboard configuration.
 			</p>

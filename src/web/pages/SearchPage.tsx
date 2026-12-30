@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AGENT_METADATA, AGENT_TYPES } from "../../shared/constants.js";
 import type { AgentType } from "../../shared/types.js";
+import { PageHeading } from "../components/PageHeading.js";
 import { plainErrorMessage } from "../lib/api-errors.js";
 import { api } from "../lib/api.js";
 import { evidenceHref } from "../lib/event-deep-link.js";
@@ -102,7 +103,9 @@ export function SearchPage() {
 
 	return (
 		<div className="p-4 md:p-6 max-w-5xl mx-auto">
-			<h1 className="text-xl md:text-2xl font-bold text-foreground">Search</h1>
+			<PageHeading page="search" className="text-xl md:text-2xl font-bold text-foreground">
+				Search
+			</PageHeading>
 			<p className="text-xs text-muted-foreground mt-1 mb-4">
 				Full-text search across session metadata and every meaningful event (user prompts, assistant
 				messages, AI reports, HITL proposals). Ranked by relevance.

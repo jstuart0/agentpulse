@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { AGENT_METADATA } from "../../shared/constants.js";
 import { type OperationalStatus, getOperationalStatus } from "../../shared/session-state.js";
 import type { AgentType, ControlAction, Session, SessionEvent } from "../../shared/types.js";
+import { StatusBadge } from "../components/StatusBadge.js";
 import { ActivityTimeline } from "../components/session-detail/ActivityTimeline.js";
 import { ControlHistory } from "../components/session-detail/ControlHistory.js";
 import {
@@ -71,6 +72,7 @@ import {
 	hasPendingCodexApproval,
 	showsApprovalCard,
 } from "../lib/codex-approval-wait.js";
+import { formatWhen } from "../lib/display-text.js";
 import { EVENT_LOAD_FAILED_COPY } from "../lib/event-deep-link.js";
 import { focusLandingAfterRender } from "../lib/focus-landing.js";
 import { forkInfo, forkSourceOf } from "../lib/fork-session.js";
@@ -954,8 +956,11 @@ export function SessionDetailPage() {
 							label="Agent"
 							value={AGENT_METADATA[session.agentType as AgentType]?.label ?? session.agentType}
 						/>
-						<SummaryField label="Started" value={session.startedAt} />
-						<SummaryField label="Status" value={session.status} />
+						<SummaryField label="Started" value={formatWhen(session.startedAt)} />
+						<SummaryField
+							label="Status"
+							value={<StatusBadge status={opStatus as OperationalStatus} />}
+						/>
 						{showOwnerFields && (
 							<SummaryField
 								label="Owner"

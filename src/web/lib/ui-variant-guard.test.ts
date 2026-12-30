@@ -17,6 +17,7 @@ const ALLOWED = new Set([
 	"stores/ui-variant-store.ts",
 	"hooks/useLayoutReporting.ts",
 	"components/LayoutSwitch.tsx",
+	"components/PageHeading.tsx",
 ]);
 /** A module that exposes the layout: its path, its store, or its reporter. */
 const READS_LAYOUT =

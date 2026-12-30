@@ -76,6 +76,10 @@
  * DashboardPage 30,318 against 123,800 and 27,200; lazy loading, a sign-out that reaches the dialog's memory by a
  * window event instead of an import, and preload lists that name the dialog's chunk only for the dialog's own import
  * brought them to index 123,784 (base 123,757) and DashboardPage 27,175 (base 26,306) without moving either limit.
+ * AGEN-188 phase 1 (the Low batch and M5/H4 on the dashboard: the phone card's labelled menu button and its action list,
+ * the page heading that goes screen-reader-only in the Current layout, the plural/date helpers) took DashboardPage from 27,304 to
+ * 27,624 (+320) with the menu's open row already a lazy chunk (CardMenuPanel); the limit moved to 27,800. Index and every
+ * other budgeted chunk stayed under their limits unmoved.
  * AGEN-166 (editing the work log: the editor, the version list, the day's flows and their copy, and the shared
  * clipboard fallback) gave AnalysisPage a budget: 10,038 before, 16,985 with it. Naming versions, the on-screen
  * confirmation of a write and the editor's conflict and removed states brought it to 17,489; reading an open day
@@ -123,7 +127,7 @@ export const BUDGETS: Budget[] = [
 	// AGEN-164: +200 over the quick-launch limit (27,200). It pays for the usage overview and the card chip lazy
 	// boundaries (about 104 bytes measured at 3184653e: 27,175 on main, 27,304 with usage) plus a small allowance;
 	// the usage code itself lives in the UsageOverview chunk.
-	{ chunk: "DashboardPage", maxGzip: 27_400, measured: 27_304 },
+	{ chunk: "DashboardPage", maxGzip: 27_800, measured: 27_624 },
 	{ chunk: "index", maxGzip: 123_800, measured: 123_674 },
 	{ chunk: "SetupPage", maxGzip: 10_300, measured: 9_774 },
 	{ chunk: "OpenCodePluginFiles", maxGzip: 24_000, measured: 23_905 },

@@ -10,6 +10,7 @@ import { useNotificationPermission, useWebSocket } from "./hooks/useWebSocket.js
 import { api } from "./lib/api.js";
 import { deriveAppGate } from "./lib/app-gate.js";
 import { useToastPosition } from "./lib/dialog-open.js";
+import { sessionsRedirectTarget } from "./lib/nav-items.js";
 import { applyTheme, getStoredTheme, themeToApply } from "./lib/theme.js";
 import { useAiStatusStore } from "./stores/ai-status-store.js";
 import { useDbFingerprintStore } from "./stores/db-fingerprint-store.js";
@@ -118,6 +119,12 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 		return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
 	}
 	return <>{children}</>;
+}
+
+/** `/sessions` was the dashboard under a second name: it goes to `/`, keeping any query or fragment. */
+function SessionsRedirect() {
+	const location = useLocation();
+	return <Navigate to={sessionsRedirectTarget(location)} replace />;
 }
 
 function RouteFallback() {
@@ -240,7 +247,7 @@ export function App() {
 						}
 					>
 						<Route path="/" element={<DashboardPage />} />
-						<Route path="/sessions" element={<DashboardPage />} />
+						<Route path="/sessions" element={<SessionsRedirect />} />
 						<Route path="/sessions/:sessionId" element={<SessionDetailPage />} />
 						<Route path="/templates" element={<TemplatesPage />} />
 						<Route path="/projects" element={<ProjectsPage />} />

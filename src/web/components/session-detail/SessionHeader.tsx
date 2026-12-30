@@ -7,6 +7,7 @@ import type { AgentType, Session, SessionEvent } from "../../../shared/types.js"
 import { useCopyFeedback } from "../../hooks/useCopyFeedback.js";
 import { useOwnershipUi } from "../../hooks/useOwnershipUi.js";
 import { useSummaryAvailability } from "../../hooks/useSummaryAvailable.js";
+import { toolCountLabel } from "../../lib/display-text.js";
 import { isFork } from "../../lib/fork-session.js";
 import type { OwnerChipModel } from "../../lib/owner-chip.js";
 import {
@@ -30,7 +31,7 @@ import { InlineRename } from "./InlineRename.js";
 import { SessionOverflowMenu } from "./SessionOverflowMenu.js";
 import { FilterToggle, ModeButton, ScrollJumpControls } from "./SharedControls.js";
 import type { TimelineMode } from "./TimelineView.js";
-import { WorkspaceTabBar, activityTabWorking } from "./WorkspaceTabBar.js";
+import { WorkspaceTabBar } from "./WorkspaceTabBar.js";
 import { buildExportMarkdown } from "./export-markdown.js";
 import { forkToolsReason } from "./fork-status-view.js";
 import { controlBlockedReason } from "./host-control-view.js";
@@ -331,7 +332,9 @@ export function SessionHeader(props: SessionHeaderProps) {
 							</svg>
 						</button>
 						{forkSession ? null : (
-							<span className="text-xs text-muted-foreground">{session.totalToolUses} tools</span>
+							<span className="text-xs text-muted-foreground">
+								{toolCountLabel(session.totalToolUses)}
+							</span>
 						)}
 						<AgentTypeBadge agentType={session.agentType} />
 					</div>
@@ -394,7 +397,6 @@ export function SessionHeader(props: SessionHeaderProps) {
 					instructionsLabel={
 						AGENT_METADATA[session.agentType as AgentType]?.instructionsFile ?? "CLAUDE.md"
 					}
-					isWorking={activityTabWorking(session)}
 					hasLaunch={Boolean(session.managedSession?.launchRequestId)}
 					aiTabEnabled={aiTabEnabled}
 					summaryAvailable={summaryAvailable}

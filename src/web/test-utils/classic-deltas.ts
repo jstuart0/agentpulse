@@ -30,4 +30,120 @@ export function expectedClassicMarkup(golden: string, baseline: string): string 
 	return text;
 }
 
-export const ALLOWED_CLASSIC_DELTAS: readonly ClassicDelta[] = [];
+/** A whole line of the golden (the `readable()` form puts one element start per line), with its newline. */
+function dropLines(golden: string, pattern: RegExp): string {
+	return golden
+		.split("\n")
+		.filter((line) => !pattern.test(line))
+		.join("\n");
+}
+
+const WORKING_PILL =
+	/^<span class="rounded-full px-1\.5 py-0\.5 text-\[10px\] [^"]*">Working<\/span>$/;
+
+/** H2: the Activity tab no longer spells "Working"; the operational badge is the one place a state is said. */
+const activityPillDeltas = [
+	"session-activity-header",
+	"session-changes-header",
+	"session-instructions-header",
+	"session-notes-header",
+	"session-overview-header",
+].map(
+	(golden): ClassicDelta => ({
+		id: `H2-activity-pill:${golden}`,
+		golden,
+		reason:
+			"H2: the Activity tab's raw-isWorking 'Working' pill is removed; the status badge says the state once.",
+		apply: (text) => dropLines(text, WORKING_PILL),
+	}),
+);
+
+const MOBILE_ACTIONS_BLOCK =
+	/<div class="flex md:hidden items-center gap-0\.5">\n[\s\S]*?\n<\/div>\n/g;
+
+const CARD_MENU_BUTTON_CLASS =
+	"md:hidden flex min-h-[44px] min-w-[44px] items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+function cardMenuButton(name: string, sessionId: string): string {
+	return [
+		`<button type="button" aria-label="More actions for ${name}" aria-expanded="false" aria-controls="card-menu-${sessionId}" title="More actions" class="${CARD_MENU_BUTTON_CLASS}">`,
+		'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-ellipsis h-4 w-4" aria-hidden="true">',
+		'<circle cx="12" cy="12" r="1">',
+		"</circle>",
+		'<circle cx="19" cy="12" r="1">',
+		"</circle>",
+		'<circle cx="5" cy="12" r="1">',
+		"</circle>",
+		"</svg>",
+		"</button>",
+		"",
+	].join("\n");
+}
+
+/** The golden sessions that show a card menu, in the order the grid draws them. */
+const GRID_MENU_CARDS: Array<[string, string]> = [
+	["quiet-harbor", "s-waiting"],
+	["broken-compass", "s-failed"],
+	["swift-falcon", "s-working"],
+	["amber-lantern", "s-codex"],
+];
+
+export const ALLOWED_CLASSIC_DELTAS: readonly ClassicDelta[] = [
+	...activityPillDeltas,
+	{
+		id: "Low-card-menu",
+		golden: "dashboard-grid",
+		reason:
+			"Low batch: the four mobile icon buttons (no names, three of them unlabelled) become one labelled '...' menu button that opens a row of named actions.",
+		apply: (text) => {
+			let i = 0;
+			return text.replace(MOBILE_ACTIONS_BLOCK, () => {
+				const [name, id] = GRID_MENU_CARDS[i++] ?? ["", ""];
+				return cardMenuButton(name, id);
+			});
+		},
+	},
+	{
+		id: "Low-filter-label",
+		golden: "dashboard",
+		reason:
+			"Low batch: the list filter says 'Filter sessions' (it filters the loaded list, it is not the Search page) and has an accessible name.",
+		apply: (text) =>
+			text.replace(
+				'<input type="text" placeholder="Search sessions..."',
+				'<input type="text" aria-label="Filter sessions" placeholder="Filter sessions..."',
+			),
+	},
+	{
+		id: "Low-cmd-label",
+		golden: "shell",
+		reason: "Low batch: the mobile bar's meaningless 'CMD' tag is removed.",
+		apply: (text) =>
+			dropLines(
+				text,
+				/^<span class="text-\[9px\] font-mono text-primary\/60 bg-primary\/8 px-1 py-0\.5 rounded">CMD<\/span>$/,
+			),
+	},
+	{
+		id: "Low-connection-dot",
+		golden: "shell",
+		reason:
+			"Low batch: the connection dot is named ('Reconnecting to live updates') instead of hidden from assistive tech.",
+		apply: (text) =>
+			text.replace(
+				'<span class="ml-auto w-1.5 h-1.5 rounded-full flex-shrink-0 bg-amber-400 ws-reconnect-pulse" aria-hidden="true">',
+				'<span role="img" aria-label="Reconnecting to live updates" title="Reconnecting to live updates" class="ml-auto w-1.5 h-1.5 rounded-full flex-shrink-0 bg-amber-400 ws-reconnect-pulse">',
+			),
+	},
+	{
+		id: "H4-no-sessions-nav-item",
+		golden: "shell",
+		reason:
+			"H4: /sessions was the dashboard under a second name; the Sessions nav item is removed and the route redirects to /.",
+		apply: (text) =>
+			text.replace(
+				/<a class="[^"]*" href="\/sessions" data-discover="true">\n<svg[^\n]*\n<path[^\n]*\n<\/path>\n<\/svg>\n<span class="flex-1">Sessions<\/span>\n<\/a>\n/,
+				"",
+			),
+	},
+];

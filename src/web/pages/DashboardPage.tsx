@@ -21,6 +21,7 @@ import { FirstRunWelcome } from "../components/FirstRunWelcome.js";
 import { LazyNewSessionDialog, PendingLaunchReminder } from "../components/LazyNewSessionDialog.js";
 import { LazyUsageOverview } from "../components/LazyUsage.js";
 import { OwnerSelect } from "../components/OwnerSelect.js";
+import { PageHeading } from "../components/PageHeading.js";
 import { ScopeSwitch } from "../components/ScopeSwitch.js";
 import { SelectedSessionActions } from "../components/SelectedSessionActions.js";
 import { SessionGrid } from "../components/SessionGrid.js";
@@ -685,13 +686,14 @@ export function DashboardPage() {
 		return (
 			<div className="p-3 md:p-6 max-w-3xl">
 				<div className="mb-4">
-					<h1
+					<PageHeading
+						page="dashboard"
 						id="dashboard-heading"
 						tabIndex={-1}
 						className="text-xl md:text-2xl font-bold text-foreground focus:outline-none"
 					>
 						Dashboard
-					</h1>
+					</PageHeading>
 					<p className="text-sm text-muted-foreground mt-0.5">
 						No sessions yet — follow the steps below to wire up your first agent.
 					</p>
@@ -786,14 +788,15 @@ export function DashboardPage() {
 			>
 				<div>
 					<div className="flex items-start justify-between gap-3">
-						<h1
+						<PageHeading
+							page="dashboard"
 							ref={headingRef}
 							id="dashboard-heading"
 							tabIndex={-1}
 							className="text-xl md:text-2xl font-bold text-foreground focus:outline-none"
 						>
 							Dashboard
-						</h1>
+						</PageHeading>
 						<button
 							type="button"
 							onClick={() => setNewSessionOpen(true)}
@@ -1093,7 +1096,8 @@ export function DashboardPage() {
 									type="text"
 									value={search}
 									onChange={(e) => setSearch(e.target.value)}
-									placeholder="Search sessions..."
+									aria-label="Filter sessions"
+									placeholder="Filter sessions..."
 									className="w-full rounded-md border border-input bg-background pl-8 pr-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
 								/>
 								{search && (

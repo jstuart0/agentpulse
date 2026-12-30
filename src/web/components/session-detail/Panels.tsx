@@ -6,6 +6,7 @@ import type { AgentType, LaunchRequest, Session } from "../../../shared/types.js
 import { useOwnershipUi } from "../../hooks/useOwnershipUi.js";
 import { describeApiError } from "../../lib/api-errors.js";
 import { api } from "../../lib/api.js";
+import { formatWhen } from "../../lib/display-text.js";
 import { MarkdownContent } from "../MarkdownContent.js";
 import { ModeButton, ScrollJumpControls } from "./SharedControls.js";
 import { notesPanelState } from "./notes-panel-state.js";
@@ -277,7 +278,8 @@ export function SummaryField({
 	action,
 }: {
 	label: string;
-	value: string | null | undefined;
+	/** Text, or an element such as the operational badge. */
+	value: ReactNode;
 	mono?: boolean;
 	/** A control that changes this field (a "Change owner" button), shown under the value. */
 	action?: ReactNode;
@@ -364,7 +366,7 @@ export function EmbeddedLaunchPanel({
 			</div>
 
 			<div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-				<SummaryField label="Created" value={launch.createdAt} />
+				<SummaryField label="Created" value={formatWhen(launch.createdAt)} />
 				<SummaryField label="Host" value={launch.resolvedSupervisorId} mono />
 				<SummaryField label="PID" value={launch.pid != null ? String(launch.pid) : null} mono />
 				<SummaryField label="Validation" value={launch.validationSummary} />

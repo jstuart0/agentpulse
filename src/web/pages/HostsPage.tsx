@@ -6,6 +6,7 @@ import { HostOutboxNotice } from "../components/HostOutboxNotice.js";
 import { HostOwnerDialog } from "../components/HostOwnerDialog.js";
 import { HostRateLimits } from "../components/HostRateLimits.js";
 import { HostUpdateNotice } from "../components/HostUpdateNotice.js";
+import { PageHeading } from "../components/PageHeading.js";
 import { useCopyFeedback } from "../hooks/useCopyFeedback.js";
 import { useHostsClock } from "../hooks/useHostsClock.js";
 import { useNoteUnknownOwners } from "../hooks/useNoteUnknownOwners.js";
@@ -208,9 +209,13 @@ export function HostsPage() {
 			<div className="max-w-6xl space-y-6">
 				<div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
 					<div>
-						<h1 id="hosts-heading" className="text-xl md:text-2xl font-bold text-foreground">
+						<PageHeading
+							page="hosts"
+							id="hosts-heading"
+							className="text-xl md:text-2xl font-bold text-foreground"
+						>
 							Hosts
-						</h1>
+						</PageHeading>
 						<p className="mt-1 text-sm text-muted-foreground">
 							Connected supervisors, their capabilities, and their trusted roots.
 						</p>

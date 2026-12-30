@@ -9,7 +9,6 @@ import type { Availability } from "../../lib/session-summary-view.js";
 import {
 	WorkspaceTabBar,
 	type WorkspaceTabBarProps,
-	activityTabWorking,
 	workspaceTabButtonId,
 } from "./WorkspaceTabBar.js";
 
@@ -17,7 +16,6 @@ const BASE: WorkspaceTabBarProps = {
 	active: "activity",
 	onSelect: () => {},
 	instructionsLabel: "CLAUDE.md",
-	isWorking: false,
 	hasLaunch: true,
 	aiTabEnabled: true,
 	summaryAvailable: true,
@@ -94,14 +92,11 @@ describe("WorkspaceTabBar", () => {
 	});
 });
 
-describe("activityTabWorking", () => {
-	test("Working on the Activity tab, except while Codex waits on an approval (the badge says waiting)", () => {
-		const approval = { permissionWait: { ids: ["approval:a1"] } };
-		expect(activityTabWorking({ isWorking: true, metadata: {} })).toBe(true);
-		expect(activityTabWorking({ isWorking: false, metadata: {} })).toBe(false);
-		expect(activityTabWorking({ isWorking: true, metadata: approval })).toBe(false);
-		expect(
-			activityTabWorking({ isWorking: true, metadata: { permissionWait: { ids: ["toolu_1"] } } }),
-		).toBe(true);
+describe("no state word on a tab", () => {
+	test("the Activity tab carries no Working pill, whatever the session is doing (the header badge says it once)", () => {
+		const html = render();
+		expect(html).not.toMatch(/working/i);
+		expect(labels(html)).toContain("Activity");
+		expect(html).toMatch(/<span>Activity<\/span><\/button>/);
 	});
 });
