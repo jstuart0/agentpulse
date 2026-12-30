@@ -21,7 +21,7 @@ const VARIANT_LABEL: Record<UiVariant, string> = {
 const CLASSIC_REMOVAL_POLICY =
 	"Classic stays available as a choice for now. If it is ever removed, this page will say so well ahead of time.";
 
-function useSwitch() {
+export function useLayoutSwitch() {
 	const variant = useUiVariantStore((s) => s.variant);
 	const choose = useUiVariantStore((s) => s.choose);
 	const other: UiVariant = variant === "classic" ? "current" : "classic";
@@ -49,7 +49,7 @@ function useSwitch() {
 
 /** Settings > Appearance: both layouts, the one in use marked, and the removal policy. */
 export function LayoutSwitchPanel() {
-	const { variant, apply } = useSwitch();
+	const { variant, apply } = useLayoutSwitch();
 	return (
 		<div className="mt-4 border-t border-border pt-4" data-testid="layout-switch">
 			<p className="text-sm text-foreground">Layout</p>
@@ -117,7 +117,7 @@ function LayoutUseCounts() {
 
 /** The mobile drawer's switch: one button naming the layout it would switch to. */
 export function LayoutSwitchDrawerButton({ onDone }: { onDone?: () => void }) {
-	const { other, apply } = useSwitch();
+	const { other, apply } = useLayoutSwitch();
 	return (
 		<button
 			type="button"

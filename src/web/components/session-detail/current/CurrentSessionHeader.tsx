@@ -50,15 +50,10 @@ const ACK_TONE: Record<string, string> = {
  * the page's: this file only draws them.
  */
 export function CurrentSessionHeader(props: SessionHeaderProps & { view: HeaderView }) {
-	const {
-		session,
-		displayName,
-		view,
-		ackAction,
-		headerRef,
-		stopTurn = null,
-		stopping = false,
-	} = props;
+	const { session, displayName, view, headerRef, stopTurn = null, stopping = false } = props;
+	// Opening the session marked it seen already this visit: no second "Mark as seen" for the same thing.
+	const ackAction =
+		props.autoAcknowledged && props.ackAction?.kind === "mark_seen" ? null : props.ackAction;
 	const navigate = useNavigate();
 	const note = props.permissionWaitNote || props.notOwnerNote;
 	const ackTone = ackAction ? (ACK_TONE[ackAction.kind] ?? ACK_TONE.default) : "";

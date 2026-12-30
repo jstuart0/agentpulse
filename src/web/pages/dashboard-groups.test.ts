@@ -712,3 +712,44 @@ describe("unlistedMachineCount: the cut notice never contradicts the page", () =
 		expect(unlistedMachineCount(1, [g("x"), g("y"), g("z")], [])).toBe(0);
 	});
 });
+
+describe("the Current layout's grouped cards", () => {
+	const none = { showAll: null, showAllHost: null };
+	test("a card leaves out what its header says; user grouping leaves out nothing", async () => {
+		const { cardDropFor } = await import("./dashboard-groups.js");
+		expect(["project", "agent", "machine", "user"].map((g) => cardDropFor(g as never))).toEqual([
+			"project",
+			"agent",
+			"machine",
+			null,
+		]);
+	});
+	test("a group of one with nothing to act on is a row; a group with an action keeps its header", async () => {
+		const { isRowGroup } = await import("./dashboard-groups.js");
+		expect(isRowGroup(1, none)).toBe(true);
+		expect(isRowGroup(2, none)).toBe(false);
+		expect(isRowGroup(0, none)).toBe(false);
+		expect(
+			isRowGroup(1, { showAll: { ownerId: "u", label: "x", ariaLabel: "x" }, showAllHost: null }),
+		).toBe(false);
+		expect(
+			isRowGroup(1, { showAll: null, showAllHost: { host: "h", label: "x", ariaLabel: "x" } }),
+		).toBe(false);
+	});
+	test("consecutive row groups join one block and nothing is reordered", async () => {
+		const { segmentGroups } = await import("./dashboard-groups.js");
+		const seg = segmentGroups([
+			{ group: "a", row: true },
+			{ group: "b", row: true },
+			{ group: "c", row: false },
+			{ group: "d", row: true },
+			{ group: "e", row: false },
+		]);
+		expect(seg).toEqual([
+			{ kind: "rows", groups: ["a", "b"] },
+			{ kind: "group", group: "c" },
+			{ kind: "rows", groups: ["d"] },
+			{ kind: "group", group: "e" },
+		]);
+	});
+});

@@ -71,6 +71,8 @@ export interface SessionHeaderProps {
 	mayStop?: boolean;
 	/** The one acknowledge-family action available right now (AGEN), or null when none applies (see permissionWaitNote/notOwnerNote for why). */
 	ackAction: { kind: AckActionKind; forOwnerName?: string | null; onClick: () => void } | null;
+	/** The Current layout's header leaves out "Mark as seen" once opening the session has already marked it seen this visit (an Undo brings it back). */
+	autoAcknowledged?: boolean;
 	/** Set when a WAITING session is blocked on an outstanding permission prompt — no button can clear it (deriveAckAction). */
 	permissionWaitNote?: string | null;
 	/** Set when the viewer isn't the session's owner. */

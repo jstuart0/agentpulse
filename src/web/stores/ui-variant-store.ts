@@ -6,6 +6,7 @@
 import { create } from "zustand";
 import { hadPreexistingPreferences } from "../lib/storage-snapshot.js";
 import {
+	DEFAULT_UI_VARIANT,
 	type KeyValueStorage,
 	type LayoutCohort,
 	type UiVariant,
@@ -31,6 +32,8 @@ interface UiVariantState {
 	variant: UiVariant;
 	chosen: boolean;
 	cohort: LayoutCohort;
+	/** True while the one-time "the default layout changed" strip is due; decided by the boot work, cleared by choosing or dismissing. */
+	introPending: boolean;
 	/** Resolves for a viewer (and writes the cohort marker, once, when absent). */
 	adopt: (userId: string | null) => void;
 	/** Stores the viewer's choice; false when storage refused (the choice then lasts until reload). */
@@ -41,9 +44,10 @@ interface UiVariantState {
 
 export const useUiVariantStore = create<UiVariantState>((set, get) => ({
 	viewer: null,
-	variant: "classic",
+	variant: DEFAULT_UI_VARIANT,
 	chosen: false,
 	cohort: "fresh",
+	introPending: false,
 	adopt: (userId) => {
 		const viewer = viewerKey(userId);
 		const store = storage();
@@ -54,7 +58,7 @@ export const useUiVariantStore = create<UiVariantState>((set, get) => ({
 		const { viewer, cohort } = get();
 		if (viewer === null) return false;
 		const stored = writeStoredVariant(storage(), viewer, variant);
-		set({ variant, chosen: true, cohort });
+		set({ variant, chosen: true, cohort, introPending: false });
 		return stored;
 	},
 	refresh: () => {
@@ -72,5 +76,11 @@ export const useUiVariantStore = create<UiVariantState>((set, get) => ({
 
 /** Test only. */
 export function resetUiVariantStoreForTests(): void {
-	useUiVariantStore.setState({ viewer: null, variant: "classic", chosen: false, cohort: "fresh" });
+	useUiVariantStore.setState({
+		viewer: null,
+		variant: DEFAULT_UI_VARIANT,
+		chosen: false,
+		cohort: "fresh",
+		introPending: false,
+	});
 }

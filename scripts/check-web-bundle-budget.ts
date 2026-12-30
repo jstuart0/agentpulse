@@ -127,8 +127,8 @@ export const BUDGETS: Budget[] = [
 	// AGEN-164: +200 over the quick-launch limit (27,200). It pays for the usage overview and the card chip lazy
 	// boundaries (about 104 bytes measured at 3184653e: 27,175 on main, 27,304 with usage) plus a small allowance;
 	// the usage code itself lives in the UsageOverview chunk.
-	{ chunk: "DashboardPage", maxGzip: 27_800, measured: 27_624 },
-	{ chunk: "index", maxGzip: 123_800, measured: 123_674 },
+	{ chunk: "DashboardPage", maxGzip: 28_400, measured: 28_076 },
+	{ chunk: "index", maxGzip: 124_100, measured: 123_839 },
 	{ chunk: "SetupPage", maxGzip: 10_300, measured: 9_774 },
 	{ chunk: "OpenCodePluginFiles", maxGzip: 24_000, measured: 23_905 },
 	{ chunk: "NewSessionDialog", maxGzip: 10_800, measured: 9_912 },
@@ -140,7 +140,7 @@ export const BUDGETS: Budget[] = [
 	// AGEN-188 phase 0: the layout switch and its boot work are lazy chunks; the entry carries the load snapshot, the
 	// hook that asks for the boot work and two slots (index grew about 540 bytes, under its limit).
 	{ chunk: "LayoutSwitch", maxGzip: 1_308, measured: 1_189 },
-	{ chunk: "layoutBoot", maxGzip: 352, measured: 320 },
+	{ chunk: "layoutBoot", maxGzip: 400, measured: 376 },
 	// AGEN-188 phase 2: the shared tab list (a chunk both layouts and the dashboard share), and the Current-only
 	// pieces, each loaded only for what needs it: the header with its tab bar and toolbar, the open-session row, and the
 	// failure summary (only for a session that has a failure to name). The session page grew about 450 bytes (the layout
@@ -149,6 +149,13 @@ export const BUDGETS: Budget[] = [
 	{ chunk: "CurrentSessionHeader", maxGzip: 4_800, measured: 4_680 },
 	{ chunk: "FailureSummary", maxGzip: 1_150, measured: 1_072 },
 	{ chunk: "OpenSessionsRow", maxGzip: 650, measured: 595 },
+	// AGEN-188 phase 3 (the release flip): the one-time "the default layout changed" strip and the small rules
+	// it shares with the boot work (a separate chunk, so the boot chunk and the strip load it once). The dashboard grew
+	// about 450 bytes (the Current summary, the grouped-card drop and row treatment, the usage toggle, the Total
+	// note) and index about 165 (the store's flag and the strip's slot): DashboardPage moved to 28,400 and index
+	// to 124,100 (measured + about 300).
+	{ chunk: "LayoutIntroBanner", maxGzip: 850, measured: 782 },
+	{ chunk: "layoutIntro", maxGzip: 270, measured: 246 },
 ];
 
 /** Text only the New session dialog may carry: finding it in the entry or dashboard chunk means it went eager. */

@@ -23,6 +23,7 @@ import {
 	getSessionMode,
 	projectColor,
 } from "../lib/utils.js";
+import type { CardDrop } from "../pages/dashboard-groups.js";
 import {
 	UNDO_WINDOW_MS,
 	ackActionLabel,
@@ -55,9 +56,22 @@ interface SessionCardProps {
 	intelligence?: SessionIntelligence | null;
 	/** Team mode: who owns it. Absent where the cards are already about one owner, and in solo. */
 	ownerChip?: OwnerChipModel | null;
+	/** The Current layout: the field the group header above this card already says (the card leaves it out). Absent: the card says everything. */
+	drop?: CardDrop;
+	/** The Current layout: a compact row for a group of one (no path, no task line). */
+	dense?: boolean;
+	/** The Current layout: a waiting card has no "Mark as seen" button; opening the session and "Mark all as seen" do it. */
+	hideMarkSeen?: boolean;
 }
 
-export function SessionCard({ session, intelligence, ownerChip }: SessionCardProps) {
+export function SessionCard({
+	session,
+	intelligence,
+	ownerChip,
+	drop = null,
+	dense = false,
+	hideMarkSeen = false,
+}: SessionCardProps) {
 	const intelligenceEnabled = useLabsStore((s) => s.isEnabled("intelligenceBadges"));
 	const navigate = useNavigate();
 	const removeSession = useSessionStore((s) => s.removeSession);
@@ -127,6 +141,18 @@ export function SessionCard({ session, intelligence, ownerChip }: SessionCardPro
 	const linkedProject = useProjectsStore((s) => s.getById(session.projectId));
 	const isScratch = (linkedProject?.tags ?? []).includes("scratch");
 	const hostLabel = sessionHostLabel(session);
+	// The Current layout's grouped cards leave out what their header says; a card with nothing else under that
+	// line draws no line at all. A card with no `drop` (Classic, a flat grid) always draws it.
+	const metaRow =
+		drop === null ||
+		Boolean(
+			ownerChip ||
+				(drop !== "project" && !dense) ||
+				(hostLabel && drop !== "machine") ||
+				session.gitBranch ||
+				linkedProject ||
+				isScratch,
+		);
 	const opStatus = getOperationalStatus(session);
 	// Dimmed (60% opacity) treatment is for operationally COMPLETED sessions
 	// (including an acknowledged failure) and archived ones — never for an
@@ -370,7 +396,7 @@ export function SessionCard({ session, intelligence, ownerChip }: SessionCardPro
 					? { backgroundColor: color.bg, borderColor: color.border }
 					: undefined
 			}
-			className={`group relative cursor-pointer overflow-hidden rounded-lg border bg-card p-3 md:p-4 pl-4 md:pl-5 transition-all hover:border-primary/50 hover:shadow-lg hover:shadow-primary/5 ${
+			className={`group relative cursor-pointer overflow-hidden rounded-lg border bg-card ${dense ? "p-2.5 md:py-2.5 md:pr-4" : "p-3 md:p-4"} pl-4 md:pl-5 transition-all hover:border-primary/50 hover:shadow-lg hover:shadow-primary/5 ${
 				session.isPinned ? "border-amber-500/30 bg-amber-500/[0.02]" : "border-border"
 			} ${isScratch ? "border-dashed" : ""} ${isDimmed ? "opacity-60 hover:opacity-100" : ""}`}
 		>
@@ -594,7 +620,7 @@ export function SessionCard({ session, intelligence, ownerChip }: SessionCardPro
 						Undo
 					</button>
 				</div>
-			) : ackAction.kind === "mark_seen" ? (
+			) : ackAction.kind === "mark_seen" && !hideMarkSeen ? (
 				<button
 					type="button"
 					onClick={(e) => handleAcknowledge(e, "seen")}
@@ -635,52 +661,66 @@ export function SessionCard({ session, intelligence, ownerChip }: SessionCardPro
 			) : null}
 
 			{/* Project + branch */}
-			<div className="mb-2">
-				<div className="flex items-center justify-between gap-2">
-					<h3
-						className="min-w-0 text-sm font-semibold truncate text-foreground group-hover:text-primary transition-colors"
-						title={projectName.length > 24 ? projectName : undefined}
-					>
-						{projectName}
-					</h3>
-					{ownerChip && <OwnerChip chip={ownerChip} />}
-				</div>
-				<div className="flex flex-wrap items-center gap-2 mt-0.5">
-					{/* On mobile the project heading above already shows the folder name;
-					    the full path is too long for small screens. Show it on md+. */}
-					<p
-						className="hidden md:block text-xs text-muted-foreground truncate"
-						title={session.cwd || ""}
-					>
-						{session.cwd}
-					</p>
-					{hostLabel && (
-						<SessionHostTag label={hostLabel} className="hidden md:inline-flex max-w-[10rem]" />
-					)}
-					{session.gitBranch && (
-						<span className="flex-shrink-0 text-[10px] font-mono text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded px-1.5 py-0">
-							{session.gitBranch}
-						</span>
-					)}
-					{linkedProject && (
-						<span className="flex-shrink-0 text-[10px] font-medium text-blue-700 dark:text-blue-400 bg-blue-500/10 border border-blue-500/20 rounded px-1.5 py-0">
-							{linkedProject.name}
-						</span>
-					)}
-					{isScratch && (
-						<span
-							title="Scratch workspace — created by AgentPulse for an Ask task"
-							className="flex-shrink-0 text-[10px] font-medium text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded px-1.5 py-0"
+			{metaRow && (
+				<div className="mb-2">
+					{(drop !== "project" || ownerChip) && (
+						<div
+							className={
+								drop === "project"
+									? "flex items-center justify-end gap-2"
+									: "flex items-center justify-between gap-2"
+							}
 						>
-							scratch
-						</span>
+							{drop !== "project" && (
+								<h3
+									className="min-w-0 text-sm font-semibold truncate text-foreground group-hover:text-primary transition-colors"
+									title={projectName.length > 24 ? projectName : undefined}
+								>
+									{projectName}
+								</h3>
+							)}
+							{ownerChip && <OwnerChip chip={ownerChip} />}
+						</div>
 					)}
+					<div className="flex flex-wrap items-center gap-2 mt-0.5">
+						{/* On mobile the project heading above already shows the folder name;
+						    the full path is too long for small screens. Show it on md+. */}
+						{drop !== "project" && !dense && (
+							<p
+								className="hidden md:block text-xs text-muted-foreground truncate"
+								title={session.cwd || ""}
+							>
+								{session.cwd}
+							</p>
+						)}
+						{hostLabel && drop !== "machine" && (
+							<SessionHostTag label={hostLabel} className="hidden md:inline-flex max-w-[10rem]" />
+						)}
+						{session.gitBranch && (
+							<span className="flex-shrink-0 text-[10px] font-mono text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded px-1.5 py-0">
+								{session.gitBranch}
+							</span>
+						)}
+						{linkedProject && (
+							<span className="flex-shrink-0 text-[10px] font-medium text-blue-700 dark:text-blue-400 bg-blue-500/10 border border-blue-500/20 rounded px-1.5 py-0">
+								{linkedProject.name}
+							</span>
+						)}
+						{isScratch && (
+							<span
+								title="Scratch workspace — created by AgentPulse for an Ask task"
+								className="flex-shrink-0 text-[10px] font-medium text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded px-1.5 py-0"
+							>
+								scratch
+							</span>
+						)}
+					</div>
 				</div>
-			</div>
+			)}
 
 			{/* Agent type + mode + intelligence + duration + tools */}
 			<div className="flex items-center gap-2">
-				<AgentTypeBadge agentType={session.agentType} />
+				{drop !== "agent" && <AgentTypeBadge agentType={session.agentType} />}
 				<span
 					title={`Session mode: ${modeStyle.label}`}
 					className={`flex-shrink-0 text-[10px] font-mono rounded border px-1.5 py-0 ${modeStyle.chipClass}`}
@@ -703,7 +743,7 @@ export function SessionCard({ session, intelligence, ownerChip }: SessionCardPro
 			</div>
 
 			{/* Current task */}
-			{session.currentTask && (
+			{session.currentTask && !dense && (
 				<p className="text-xs text-foreground/70 truncate mt-2">{session.currentTask}</p>
 			)}
 		</div>

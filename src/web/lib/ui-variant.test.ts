@@ -41,14 +41,14 @@ const brokenStorage = {
 };
 
 describe("resolveUiVariant", () => {
-	test("no prefs: the default (Classic in this phase), not chosen, fresh", () => {
+	test("no prefs: the default (Current), not chosen, fresh", () => {
 		const s = new FakeStorage();
 		const r = resolveUiVariant({
 			stored: readStoredVariant(s, "anon"),
 			cohort: readCohort(s, "anon"),
 		});
 		expect(r).toEqual({ variant: DEFAULT_UI_VARIANT, chosen: false, cohort: "fresh" });
-		expect(DEFAULT_UI_VARIANT).toBe("classic");
+		expect(DEFAULT_UI_VARIANT).toBe("current");
 	});
 
 	test("a stored choice wins over the default, whatever the cohort", () => {

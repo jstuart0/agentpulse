@@ -195,6 +195,9 @@ function flashEvent(eventId: number): boolean {
 	const el = document.getElementById(`event-${eventId}`);
 	if (!el) return false;
 	el.scrollIntoView({ behavior: "smooth", block: "center" });
+	// A keyboard or screen-reader user who followed "Show in activity" lands on the row, not on a link that has gone.
+	el.tabIndex = -1;
+	el.focus({ preventScroll: true });
 	el.classList.add("event-flash");
 	setTimeout(() => el.classList.remove("event-flash"), 2200);
 	return true;
@@ -421,6 +424,15 @@ export function SessionDetailPage() {
 	const noteUnknownUser = useUsersStore((s) => s.noteUnknown);
 	const applySessionUpdate = useSessionStore((s) => s.applySessionUpdate);
 	const ackedTurnKeyRef = useRef<string | null>(null);
+	// This visit's auto-acknowledge (M8): "ran" hides the Current header's "Mark as seen"; an Undo ("undone")
+	// shows it again and keeps auto-acknowledge from running again until the person leaves the session.
+	const [autoAck, setAutoAck] = useState<"none" | "ran" | "undone">("none");
+	const autoAckUndoneRef = useRef(false);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new session is a new visit
+	useEffect(() => {
+		autoAckUndoneRef.current = false;
+		setAutoAck("none");
+	}, [sessionId]);
 	const sessionRef = useRef<Session | null>(session);
 	useEffect(() => {
 		sessionRef.current = session;
@@ -473,6 +485,8 @@ export function SessionDetailPage() {
 				toast.error("Couldn't undo");
 				return;
 			}
+			autoAckUndoneRef.current = true;
+			setAutoAck("undone");
 			const current = sessionRef.current;
 			if (current && current.sessionId === sessionId) {
 				const stamped = { ...current, lastUserAcknowledgedAt: null };
@@ -511,6 +525,7 @@ export function SessionDetailPage() {
 					setSession(stamped);
 					workspace.markApplied();
 					applySessionUpdate(stamped);
+					setAutoAck("ran");
 					setLiveAnnouncement("Marked as seen");
 					toast.success("Marked as seen", {
 						action: { label: "Undo", onClick: () => void undoAutoAck() },
@@ -534,7 +549,7 @@ export function SessionDetailPage() {
 				canAcknowledge: canAck,
 				tabVisible,
 				dwellMs,
-				alreadyAckedThisTurn: ackedTurnKeyRef.current === ackKey,
+				alreadyAckedThisTurn: ackedTurnKeyRef.current === ackKey || autoAckUndoneRef.current,
 			});
 			if (should) {
 				fire();
@@ -882,6 +897,7 @@ export function SessionDetailPage() {
 				}}
 				mayStop={mayChangeSession}
 				ackAction={ackAction}
+				autoAcknowledged={autoAck === "ran"}
 				headerRef={headerRef}
 				permissionWaitNote={
 					hasPendingCodexApproval(session) ? null : ackDerivation.permissionWaitNote

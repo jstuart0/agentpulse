@@ -13,17 +13,20 @@ const ALLOWED = new Set([
 	"lib/storage-snapshot.ts",
 	"lib/layout-report.ts",
 	"lib/layoutBoot.ts",
+	"lib/layoutIntro.ts",
 	"main.tsx",
 	"stores/ui-variant-store.ts",
 	"hooks/useLayoutReporting.ts",
 	"components/LayoutSwitch.tsx",
+	"components/LayoutIntroBanner.tsx",
+	"pages/DashboardPage.tsx",
 	"components/PageHeading.tsx",
 	"components/Layout.tsx",
 	"components/session-detail/SessionHeader.tsx",
 ]);
 /** A module that exposes the layout: its path, its store, or its reporter. */
 const READS_LAYOUT =
-	/["'][^"']*\b(?:ui-variant|ui-variant-store|storage-snapshot|layout-report|layoutBoot)\.js["']/;
+	/["'][^"']*\b(?:ui-variant|ui-variant-store|storage-snapshot|layout-report|layoutBoot|layoutIntro)\.js["']/;
 const NAMES_LAYOUT = /\buseUiVariantStore\b|\bresolveUiVariant\b|\bagentpulse\.uiVariant\b/;
 
 function sourceFiles(dir: string): string[] {

@@ -20,7 +20,7 @@ import { useUiVariantStore } from "../stores/ui-variant-store.js";
 import { useUserStore } from "../stores/user-store.js";
 import { DbSplitWarningBanner } from "./DbSplitWarningBanner.js";
 import { LabsBadge } from "./LabsBadge.js";
-import { LayoutSwitchDrawerSlot } from "./LayoutSwitchSlot.js";
+import { LayoutIntroSlot, LayoutSwitchDrawerSlot } from "./LayoutSwitchSlot.js";
 import { SessionTabs } from "./SessionTabs.js";
 import { TopBar } from "./TopBar.js";
 import { UpdateBadge } from "./UpdateBadge.js";
@@ -100,6 +100,7 @@ export function Layout() {
 	// Mounted here, not in either strip, so a restored tab for a deleted session closes whichever layout is shown.
 	useRestoredTabsCheck();
 	const currentLayout = useUiVariantStore((s) => s.variant === "current");
+	const introPending = useUiVariantStore((s) => s.introPending);
 	const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 	const [sidebarCollapsed, setSidebarCollapsed] = useState(loadSidebarCollapsed);
 	const labsFlags = useLabsStore((s) => s.flags);
@@ -490,6 +491,7 @@ export function Layout() {
 				) : (
 					<SessionTabs />
 				)}
+				{introPending && <LayoutIntroSlot />}
 				<main className="flex-1 overflow-x-hidden overflow-y-auto bg-dots">
 					<Outlet />
 				</main>

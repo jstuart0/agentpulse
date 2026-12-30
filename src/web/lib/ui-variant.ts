@@ -14,8 +14,11 @@
 export type UiVariant = "classic" | "current";
 export type LayoutCohort = "existing" | "fresh";
 
-/** Classic stays the default until a later phase flips it for the people it applies to. */
-export const DEFAULT_UI_VARIANT: UiVariant = "classic";
+/**
+ * The layout a viewer sees when they haven't chosen one. Flipped to Current in the release that holds the session
+ * page and dashboard phases (AGEN-188 phase 3). A stored choice always wins, so a viewer who picked Classic keeps it.
+ */
+export const DEFAULT_UI_VARIANT: UiVariant = "current";
 
 export const VARIANT_KEY_PREFIX = "agentpulse.uiVariant.";
 export const COHORT_KEY_PREFIX = "agentpulse.layoutCohort.";
@@ -134,7 +137,7 @@ export interface ResolvedVariant {
 	cohort: LayoutCohort;
 }
 
-/** The layout in effect: the viewer's stored choice, else the default. (The cohort decides the default in a later phase.) */
+/** The layout in effect: the viewer's stored choice, else the default. The cohort never changes the layout, only whether the intro strip shows (`layoutIntro.ts`). */
 export function resolveUiVariant(input: {
 	stored: UiVariant | null;
 	cohort: LayoutCohort;

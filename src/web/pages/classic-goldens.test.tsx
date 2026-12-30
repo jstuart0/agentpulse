@@ -34,6 +34,7 @@ import { resetAiStatusStore, useAiStatusStore } from "../stores/ai-status-store.
 import { useLabsStore } from "../stores/labs-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useTabsStore } from "../stores/tabs-store.js";
+import { useUiVariantStore } from "../stores/ui-variant-store.js";
 import { useUserStore } from "../stores/user-store.js";
 import { ALLOWED_CLASSIC_DELTAS } from "../test-utils/classic-deltas.js";
 import { detailEdit, edit, indexPage, prompt, summary } from "../test-utils/file-changes.js";
@@ -51,8 +52,16 @@ import { SettingsPage } from "./SettingsPage.js";
 
 installGoldenEnvironment();
 
+const realInitial = {
+	variant: useUiVariantStore.getInitialState().variant,
+	chosen: useUiVariantStore.getInitialState().chosen,
+};
 let undo: () => void;
 beforeEach(() => {
+	// Current is the default now; these goldens are the Classic layout's. A static render reads the store's
+	// *initial* state (the server snapshot), so that is what is switched.
+	useUiVariantStore.setState({ variant: "classic", chosen: true });
+	Object.assign(useUiVariantStore.getInitialState(), { variant: "classic", chosen: true });
 	undo = followLiveState(
 		useUserStore,
 		useLabsStore,
@@ -97,6 +106,7 @@ beforeEach(() => {
 	});
 });
 afterEach(() => {
+	Object.assign(useUiVariantStore.getInitialState(), realInitial);
 	undo();
 	resetAiStatusStore();
 });

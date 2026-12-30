@@ -50,6 +50,7 @@ import { canAcknowledgeSession, cn, formatDuration } from "../lib/utils.js";
 import { useConnectionStore } from "../stores/connection-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useUiPrefsStore } from "../stores/ui-prefs-store.js";
+import { useUiVariantStore } from "../stores/ui-variant-store.js";
 import { useUserStore } from "../stores/user-store.js";
 import { useUsersStore } from "../stores/users-store.js";
 import {
@@ -58,6 +59,7 @@ import {
 	liveStripText,
 	tabBadgeCount,
 	tabHint,
+	totalSessionsSub,
 } from "./dashboard-counts.js";
 import {
 	dashboardEmptyState,
@@ -140,6 +142,9 @@ const LIVE_REFRESH_MAX_WAIT_MS = 5000;
 export function DashboardPage() {
 	const navigate = useNavigate();
 	const ui = useOwnershipUi();
+	// The Current layout (UI usability campaign): the status cards are the one summary and apply on Active only,
+	// other stats sit behind "Show usage", grouped cards drop the grouped field, and a waiting card has no button.
+	const currentLayout = useUiVariantStore((s) => s.variant === "current");
 	const showScratch = useUiPrefsStore((s) => s.showScratch);
 	const setShowScratch = useUiPrefsStore((s) => s.setShowScratch);
 
@@ -776,6 +781,134 @@ export function DashboardPage() {
 		focusList();
 	};
 
+	const tabsEl = (
+		<Tabs
+			idPrefix="dashboard"
+			label="Session lists"
+			active={filter}
+			onSelect={selectTab}
+			className="flex gap-1 bg-muted rounded-lg p-1 overflow-x-auto scrollbar-none"
+			tabClassName={(selected) =>
+				`shrink-0 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+					selected
+						? "bg-background text-foreground shadow-sm"
+						: "text-muted-foreground hover:text-foreground"
+				}`
+			}
+			tabs={["active", "completed", "archived", "all"].map((f) => {
+				// The server's tab counts, correct beyond whatever page is loaded.
+				// Undefined (stats not here yet) hides the badge: a zero would be a claim.
+				const count = tabBadgeCount(f, stats, null);
+				return {
+					id: f,
+					title: tabHint(f) ?? undefined,
+					content: (
+						<>
+							{f.charAt(0).toUpperCase() + f.slice(1)}
+							{count !== undefined && count > 0 && (
+								<span
+									className={cn(
+										"ml-1.5 inline-flex items-center justify-center min-w-[1.25rem] h-[1.125rem] rounded-full text-[10px] font-medium px-1 tabular-nums",
+										filter === f ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground",
+									)}
+								>
+									{count}
+								</span>
+							)}
+						</>
+					),
+				};
+			})}
+		/>
+	);
+	const hintEl = tabHint(filter) && <p className="-mt-1 text-xs text-hint">{tabHint(filter)}</p>;
+	const searchEl = (
+		<div className="flex flex-wrap items-center gap-3">
+			<div className="relative w-full min-w-0 md:w-auto md:min-w-[9rem] md:max-w-xs md:flex-1 md:basis-44">
+				<svg
+					aria-hidden="true"
+					className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground"
+					fill="none"
+					viewBox="0 0 24 24"
+					stroke="currentColor"
+				>
+					<path
+						strokeLinecap="round"
+						strokeLinejoin="round"
+						strokeWidth={2}
+						d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
+					/>
+				</svg>
+				<input
+					type="text"
+					value={search}
+					onChange={(e) => setSearch(e.target.value)}
+					aria-label="Filter sessions"
+					placeholder="Filter sessions..."
+					className="w-full rounded-md border border-input bg-background pl-8 pr-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+				/>
+				{search && (
+					<button
+						type="button"
+						onClick={() => setSearch("")}
+						className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+					>
+						<svg
+							className="w-3 h-3"
+							aria-hidden="true"
+							fill="none"
+							viewBox="0 0 24 24"
+							stroke="currentColor"
+						>
+							<path
+								strokeLinecap="round"
+								strokeLinejoin="round"
+								strokeWidth={2}
+								d="M6 18L18 6M6 6l12 12"
+							/>
+						</svg>
+						<span className="sr-only">Clear search</span>
+					</button>
+				)}
+			</div>
+			{viewControlsVisible({
+				team: ui.showGroupBy,
+				machineControl,
+				groupBy,
+			}) ? (
+				<DashboardViewControls
+					groupBy={groupByNow}
+					groupOptions={groupByOptions({ team: ui.showGroupBy, machineControl })}
+					onGroupByChange={setGroupBy}
+					machine={
+						machineControl
+							? {
+									host,
+									options: machineOptions(machineStats.groups, host, {
+										tab: filter,
+										statusFilter: filter === "active" ? statusFilter : null,
+										groupsTruncated: machineStats.groupsTruncated,
+										otherMachines: machineStats.otherMachines,
+									}),
+									onChange: chooseMachine,
+									selectRef: machineSelectRef,
+								}
+							: null
+					}
+					showScratch={showScratch}
+					onShowScratchChange={setShowScratch}
+					scratchHidden={stats?.scratchHidden ?? 0}
+				/>
+			) : (
+				<ScratchToggle
+					showScratch={showScratch}
+					onChange={setShowScratch}
+					scratchHidden={stats?.scratchHidden ?? 0}
+				/>
+			)}
+		</div>
+	);
+
 	return (
 		<div className="p-3 md:p-6">
 			{/* Header. Under Mine | Everyone the subtitle says what the switch does, and the
@@ -878,7 +1011,9 @@ export function DashboardPage() {
 					{refreshDelayed && (
 						<output className="mb-2 block text-xs text-hint">Updates are delayed. Retrying…</output>
 					)}
-					{scope && <LazyUsageOverview scope={scope} viewerUserId={viewerUserId} />}
+					{scope && !currentLayout && (
+						<LazyUsageOverview scope={scope} viewerUserId={viewerUserId} />
+					)}
 					<ConnectMachineCard suppress={emptyState?.actions.includes("setup") ?? false} />
 
 					{host !== HOST_ALL && (
@@ -900,94 +1035,111 @@ export function DashboardPage() {
 						</p>
 					)}
 
-					{/* Operational status cards — the four states every active session is
-			    in exactly one of, counted over the full active set. Clicking a card
-			    is a single-select filter on the grid below; click again to clear.
-			    Phone widths: these come first, before the informational tiles. */}
-					<div className="flex items-center justify-between gap-2 mb-2">
-						<StatusHelpPopover open={helpOpen} onOpenChange={setHelpOpen} kind={viewKindNow} />
-						{/* Team phones: the read-only tiles sit behind this toggle, on the help row, so the cards start sooner. Solo keeps it below the cards, where it always was. */}
-						{teamLayout && (
-							<button
-								type="button"
-								onClick={() => setMoreStatsOpen((v) => !v)}
-								aria-expanded={moreStatsOpen}
-								className="md:hidden min-h-[44px] flex items-center text-xs font-medium text-hint hover:text-foreground"
-							>
-								{moreStatsOpen ? "Hide stats" : "More stats"}
-							</button>
-						)}
-					</div>
-					<div
-						className={
-							teamLayout
-								? "grid grid-cols-4 gap-2 md:grid-cols-2 md:gap-4 xl:grid-cols-4 mb-2"
-								: "grid grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4 mb-2"
-						}
-					>
-						{ACTIVE_OPERATIONAL_STATUSES.map((status) => (
-							<StatCard
-								compact={teamLayout}
-								key={status}
-								label={STATUS_CARD_LABEL[status]}
-								value={displayCount(stats ? counts[status] : null)}
-								title={stateHelp(viewKindNow, status)}
-								tone={STATUS_CARD_TONE[status]}
-								selected={statusFilter === status}
-								onClick={() => toggleStatusFilter(status)}
-							/>
-						))}
-					</div>
-					{stats?.truncated && (
-						<p className="text-[11px] text-amber-800 dark:text-amber-400 mb-2">
-							Counts may be under-reported — the session backlog is larger than this view can fully
-							scan.
-						</p>
-					)}
-					{othersActive > 0 && !emptyState?.actions.includes("viewEveryone") && (
-						<p className="mb-2 text-xs text-hint">
-							{teamLineText(othersActive, host)}{" "}
-							<button
-								type="button"
-								onClick={viewEveryone}
-								className="min-h-[44px] rounded font-medium text-primary underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-0"
-							>
-								View everyone
-							</button>
-						</p>
-					)}
-
-					{markableTargets.length > 0 && (
-						<div className="mb-3 md:mb-4">
-							<button
-								type="button"
-								onClick={handleMarkAllWaitingAsSeen}
-								disabled={markingAll || undoingAll}
-								aria-label={markAllLabel}
-								className="min-h-[44px] md:min-h-0 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-							>
-								{markAllProgress ? (
-									markAllProgressText(markAllProgress.done, markAllProgress.total)
-								) : teamLayout ? (
-									<>
-										<span className="md:hidden">{markAllLabel.replace(/ \(.*\)$/, "")}</span>
-										<span className="hidden md:inline">{markAllLabel}</span>
-									</>
-								) : (
-									markAllLabel
-								)}
-							</button>
+					{currentLayout && (
+						<div className="flex flex-col gap-3 mb-3">
+							{tabsEl}
+							{hintEl}
 						</div>
 					)}
 
-					{!teamLayout && (
+					{(!currentLayout || filter === "active") && (
+						<>
+							{/* Operational status cards — the four states every active session is
+			    in exactly one of, counted over the full active set. Clicking a card
+			    is a single-select filter on the grid below; click again to clear.
+			    Phone widths: these come first, before the informational tiles. */}
+							<div className="flex items-center justify-between gap-2 mb-2">
+								<StatusHelpPopover open={helpOpen} onOpenChange={setHelpOpen} kind={viewKindNow} />
+								{/* Team phones: the read-only tiles sit behind this toggle, on the help row, so the cards start sooner. Solo keeps it below the cards, where it always was. */}
+								{teamLayout && !currentLayout && (
+									<button
+										type="button"
+										onClick={() => setMoreStatsOpen((v) => !v)}
+										aria-expanded={moreStatsOpen}
+										className="md:hidden min-h-[44px] flex items-center text-xs font-medium text-hint hover:text-foreground"
+									>
+										{moreStatsOpen ? "Hide stats" : "More stats"}
+									</button>
+								)}
+							</div>
+							<div
+								className={
+									teamLayout
+										? "grid grid-cols-4 gap-2 md:grid-cols-2 md:gap-4 xl:grid-cols-4 mb-2"
+										: "grid grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4 mb-2"
+								}
+							>
+								{ACTIVE_OPERATIONAL_STATUSES.map((status) => (
+									<StatCard
+										compact={teamLayout}
+										key={status}
+										label={STATUS_CARD_LABEL[status]}
+										value={displayCount(stats ? counts[status] : null)}
+										title={stateHelp(viewKindNow, status)}
+										tone={STATUS_CARD_TONE[status]}
+										selected={statusFilter === status}
+										onClick={() => toggleStatusFilter(status)}
+									/>
+								))}
+							</div>
+							{stats?.truncated && (
+								<p className="text-[11px] text-amber-800 dark:text-amber-400 mb-2">
+									Counts may be under-reported — the session backlog is larger than this view can
+									fully scan.
+								</p>
+							)}
+							{othersActive > 0 && !emptyState?.actions.includes("viewEveryone") && (
+								<p className="mb-2 text-xs text-hint">
+									{teamLineText(othersActive, host)}{" "}
+									<button
+										type="button"
+										onClick={viewEveryone}
+										className="min-h-[44px] rounded font-medium text-primary underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-0"
+									>
+										View everyone
+									</button>
+								</p>
+							)}
+
+							{markableTargets.length > 0 && (
+								<div className="mb-3 md:mb-4">
+									<button
+										type="button"
+										onClick={handleMarkAllWaitingAsSeen}
+										disabled={markingAll || undoingAll}
+										aria-label={markAllLabel}
+										className="min-h-[44px] md:min-h-0 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+									>
+										{markAllProgress ? (
+											markAllProgressText(markAllProgress.done, markAllProgress.total)
+										) : teamLayout ? (
+											<>
+												<span className="md:hidden">{markAllLabel.replace(/ \(.*\)$/, "")}</span>
+												<span className="hidden md:inline">{markAllLabel}</span>
+											</>
+										) : (
+											markAllLabel
+										)}
+									</button>
+								</div>
+							)}
+						</>
+					)}
+
+					{(!teamLayout || currentLayout) && (
 						<button
 							type="button"
 							onClick={() => setMoreStatsOpen((v) => !v)}
 							aria-expanded={moreStatsOpen}
-							className="md:hidden mb-2 min-h-[44px] flex items-center text-xs font-medium text-muted-foreground hover:text-foreground"
+							className={`${currentLayout ? "" : "md:hidden "}mb-2 min-h-[44px] flex items-center text-xs font-medium text-muted-foreground hover:text-foreground`}
 						>
-							{moreStatsOpen ? "Hide stats" : "More stats"}
+							{currentLayout
+								? moreStatsOpen
+									? "Hide usage"
+									: "Show usage"
+								: moreStatsOpen
+									? "Hide stats"
+									: "More stats"}
 						</button>
 					)}
 
@@ -998,7 +1150,7 @@ export function DashboardPage() {
 					<div
 						className={cn(
 							"grid grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4 mb-4 md:mb-6",
-							moreStatsOpen ? "grid" : "hidden md:grid",
+							moreStatsOpen ? "grid" : currentLayout ? "hidden" : "hidden md:grid",
 						)}
 					>
 						<StatCard
@@ -1031,143 +1183,22 @@ export function DashboardPage() {
 							label="Total Sessions"
 							value={displayCount(stats ? scopeTotal : null)}
 							title={titles.total}
+							sub={totalSessionsSub(stats)}
 						/>
 					</div>
+					{currentLayout && moreStatsOpen && scope && (
+						<LazyUsageOverview scope={scope} viewerUserId={viewerUserId} />
+					)}
 
-					{/* Search + Filter */}
-					<div className="flex flex-col gap-3 mb-4">
-						{/* 'archived' here is a UI tab id, mapped to isArchived=true in the
-				    filter logic above — not a SessionStatus value (Slice G).
-				    'active' is the operational set; the lifecycle 'idle' tab is gone
-				    because IDLE is now an operational state (status card above). */}
-						<Tabs
-							idPrefix="dashboard"
-							label="Session lists"
-							active={filter}
-							onSelect={selectTab}
-							className="flex gap-1 bg-muted rounded-lg p-1 overflow-x-auto scrollbar-none"
-							tabClassName={(selected) =>
-								`shrink-0 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-									selected
-										? "bg-background text-foreground shadow-sm"
-										: "text-muted-foreground hover:text-foreground"
-								}`
-							}
-							tabs={["active", "completed", "archived", "all"].map((f) => {
-								// The server's tab counts, correct beyond whatever page is loaded.
-								// Undefined (stats not here yet) hides the badge: a zero would be a claim.
-								const count = tabBadgeCount(f, stats, null);
-								return {
-									id: f,
-									title: tabHint(f) ?? undefined,
-									content: (
-										<>
-											{f.charAt(0).toUpperCase() + f.slice(1)}
-											{count !== undefined && count > 0 && (
-												<span
-													className={cn(
-														"ml-1.5 inline-flex items-center justify-center min-w-[1.25rem] h-[1.125rem] rounded-full text-[10px] font-medium px-1 tabular-nums",
-														filter === f
-															? "bg-primary/10 text-primary"
-															: "bg-muted text-muted-foreground",
-													)}
-												>
-													{count}
-												</span>
-											)}
-										</>
-									),
-								};
-							})}
-						/>
-
-						{tabHint(filter) && <p className="-mt-1 text-xs text-hint">{tabHint(filter)}</p>}
-
-						<div className="flex flex-wrap items-center gap-3">
-							<div className="relative w-full min-w-0 md:w-auto md:min-w-[9rem] md:max-w-xs md:flex-1 md:basis-44">
-								<svg
-									aria-hidden="true"
-									className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground"
-									fill="none"
-									viewBox="0 0 24 24"
-									stroke="currentColor"
-								>
-									<path
-										strokeLinecap="round"
-										strokeLinejoin="round"
-										strokeWidth={2}
-										d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
-									/>
-								</svg>
-								<input
-									type="text"
-									value={search}
-									onChange={(e) => setSearch(e.target.value)}
-									aria-label="Filter sessions"
-									placeholder="Filter sessions..."
-									className="w-full rounded-md border border-input bg-background pl-8 pr-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-								/>
-								{search && (
-									<button
-										type="button"
-										onClick={() => setSearch("")}
-										className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-									>
-										<svg
-											className="w-3 h-3"
-											aria-hidden="true"
-											fill="none"
-											viewBox="0 0 24 24"
-											stroke="currentColor"
-										>
-											<path
-												strokeLinecap="round"
-												strokeLinejoin="round"
-												strokeWidth={2}
-												d="M6 18L18 6M6 6l12 12"
-											/>
-										</svg>
-										<span className="sr-only">Clear search</span>
-									</button>
-								)}
-							</div>
-							{viewControlsVisible({
-								team: ui.showGroupBy,
-								machineControl,
-								groupBy,
-							}) ? (
-								<DashboardViewControls
-									groupBy={groupByNow}
-									groupOptions={groupByOptions({ team: ui.showGroupBy, machineControl })}
-									onGroupByChange={setGroupBy}
-									machine={
-										machineControl
-											? {
-													host,
-													options: machineOptions(machineStats.groups, host, {
-														tab: filter,
-														statusFilter: filter === "active" ? statusFilter : null,
-														groupsTruncated: machineStats.groupsTruncated,
-														otherMachines: machineStats.otherMachines,
-													}),
-													onChange: chooseMachine,
-													selectRef: machineSelectRef,
-												}
-											: null
-									}
-									showScratch={showScratch}
-									onShowScratchChange={setShowScratch}
-									scratchHidden={stats?.scratchHidden ?? 0}
-								/>
-							) : (
-								<ScratchToggle
-									showScratch={showScratch}
-									onChange={setShowScratch}
-									scratchHidden={stats?.scratchHidden ?? 0}
-								/>
-							)}
+					{currentLayout ? (
+						<div className="mb-4">{searchEl}</div>
+					) : (
+						<div className="flex flex-col gap-3 mb-4">
+							{tabsEl}
+							{hintEl}
+							{searchEl}
 						</div>
-					</div>
+					)}
 
 					{activeSessions.length > 0 && (
 						<div className="mb-4 rounded-lg border border-border bg-card">
@@ -1333,6 +1364,7 @@ export function DashboardPage() {
 						}}
 					>
 						<SessionGrid
+							current={currentLayout}
 							sessions={filtered}
 							isLoading={gridIsLoading}
 							quietWhenEmpty={listFailed || tabState === "more" || tabState === "recount"}

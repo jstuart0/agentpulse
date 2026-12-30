@@ -34,37 +34,37 @@ beforeEach(() => {
 });
 
 describe("the variant store", () => {
-	test("no prefs: Classic by default, not chosen; the marker is written once the viewer is adopted", () => {
+	test("no prefs: Current by default, not chosen; the marker is written once the viewer is adopted", () => {
 		useUiVariantStore.getState().adopt(null);
 		const s = useUiVariantStore.getState();
-		expect([s.viewer, s.variant, s.chosen]).toEqual(["anon", "classic", false]);
+		expect([s.viewer, s.variant, s.chosen]).toEqual(["anon", "current", false]);
 		expect(fake.getItem("agentpulse.layoutCohort.anon")).toMatch(/^(fresh|existing)$/);
 	});
 
 	test("a switch persists per viewer and survives a reload", () => {
 		useUiVariantStore.getState().adopt("u1");
-		expect(useUiVariantStore.getState().choose("current")).toBe(true);
-		expect(fake.getItem("agentpulse.uiVariant.u1")).toBe("current");
+		expect(useUiVariantStore.getState().choose("classic")).toBe(true);
+		expect(fake.getItem("agentpulse.uiVariant.u1")).toBe("classic");
 		resetUiVariantStoreForTests();
 		useUiVariantStore.getState().adopt("u1");
-		expect(useUiVariantStore.getState().variant).toBe("current");
-		useUiVariantStore.getState().adopt("u2");
 		expect(useUiVariantStore.getState().variant).toBe("classic");
+		useUiVariantStore.getState().adopt("u2");
+		expect(useUiVariantStore.getState().variant).toBe("current");
 	});
 
 	test("a change made by another tab shows after refresh", () => {
 		useUiVariantStore.getState().adopt("u1");
-		fake.setItem("agentpulse.uiVariant.u1", "current");
-		useUiVariantStore.getState().refresh();
-		expect(useUiVariantStore.getState().variant).toBe("current");
-		fake.setItem("agentpulse.uiVariant.u1", "garbage");
+		fake.setItem("agentpulse.uiVariant.u1", "classic");
 		useUiVariantStore.getState().refresh();
 		expect(useUiVariantStore.getState().variant).toBe("classic");
+		fake.setItem("agentpulse.uiVariant.u1", "garbage");
+		useUiVariantStore.getState().refresh();
+		expect(useUiVariantStore.getState().variant).toBe("current");
 	});
 
 	test("choosing before a viewer is known does nothing", () => {
-		expect(useUiVariantStore.getState().choose("current")).toBe(false);
-		expect(useUiVariantStore.getState().variant).toBe("classic");
+		expect(useUiVariantStore.getState().choose("classic")).toBe(false);
+		expect(useUiVariantStore.getState().variant).toBe("current");
 	});
 
 	test("storage that refuses a write: the choice holds in memory and choose says so", () => {
@@ -74,8 +74,8 @@ describe("the variant store", () => {
 			throw new Error("quota");
 		};
 		try {
-			expect(useUiVariantStore.getState().choose("current")).toBe(false);
-			expect(useUiVariantStore.getState().variant).toBe("current");
+			expect(useUiVariantStore.getState().choose("classic")).toBe(false);
+			expect(useUiVariantStore.getState().variant).toBe("classic");
 		} finally {
 			fake.setItem = real;
 		}

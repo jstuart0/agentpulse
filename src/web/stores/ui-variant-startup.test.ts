@@ -44,7 +44,7 @@ describe("the cohort marker through the real startup order", () => {
 		const out = startup({ "agentpulse.openTabs": "[]" }, null);
 		expect(out.marker).toBe("existing");
 		expect(out.cohort).toBe("existing");
-		expect(out.variant).toBe("classic");
+		expect(out.variant).toBe("current");
 	});
 
 	test("a browser holding only the theme (App writes it at startup) is `fresh`", () => {

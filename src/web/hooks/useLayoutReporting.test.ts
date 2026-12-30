@@ -55,7 +55,7 @@ describe("useLayoutReporting", () => {
 		expect(calls).toEqual([]);
 		await h.render(true);
 		await flush(40);
-		expect(calls).toEqual([{ layout: "classic", reason: "load" }]);
+		expect(calls).toEqual([{ layout: "current", reason: "load" }]);
 		expect(useUiVariantStore.getState().viewer).toBe("u1");
 		await h.unmount();
 	});
@@ -65,7 +65,7 @@ describe("useLayoutReporting", () => {
 		const h = renderHook((ready: boolean) => useLayoutReporting(ready), false as boolean);
 		await h.render(true);
 		await flush(40);
-		useUiVariantStore.getState().choose("current");
+		useUiVariantStore.getState().choose("classic");
 		await h.render(true);
 		await flush(40);
 		expect(calls).toHaveLength(1);
