@@ -25,6 +25,9 @@ export type UiLayout = "classic" | "current";
 export type UiLayoutReason = "load" | "switch" | "default_change";
 export const UI_LAYOUTS: readonly UiLayout[] = ["classic", "current"];
 export const UI_LAYOUT_REASONS: readonly UiLayoutReason[] = ["load", "switch", "default_change"];
+/** Which arrangement of the Current layout's session list an identity uses: by state, or as a project tree. */
+export type UiSessionList = "status" | "tree";
+export const UI_SESSION_LISTS: readonly UiSessionList[] = ["status", "tree"];
 
 /** Most identities kept at once. */
 export const UI_LAYOUT_REPORT_CAP = 10_000;
@@ -46,13 +49,18 @@ export interface UiLayoutCounts {
 	current: number;
 	classic: number;
 	switched_to_classic: number;
+	/** Identities on the Current layout by session list; a Current report that didn't say counts in neither. */
+	list_status: number;
+	list_tree: number;
 	window_days: number;
 }
+
+const MAX_COUNT = 2_000_000_000;
 
 /** Clamps a stored count to a safe, non-negative integer. */
 function clampCount(value: unknown): number {
 	const n = typeof value === "number" ? Math.trunc(value) : 0;
-	return Number.isFinite(n) && n > 0 ? Math.min(n, 2_000_000_000) : 0;
+	return Number.isFinite(n) && n > 0 ? Math.min(n, MAX_COUNT) : 0;
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: dialect-portable handle, same shape as withTransaction's tx
@@ -67,16 +75,23 @@ async function incrementCounter(tx: any, name: string): Promise<void> {
 }
 
 export async function recordUiLayout(
-	input: { identity: string; layout: UiLayout; reason: UiLayoutReason },
+	input: {
+		identity: string;
+		layout: UiLayout;
+		reason: UiLayoutReason;
+		/** Current only; a report without it (Classic, or one that didn't say) leaves the column null. */
+		sessionList?: UiSessionList | null;
+	},
 	now: Date = new Date(),
 ): Promise<RecordResult> {
 	const reportedAt = toDbTimestamp(now);
 	const { identity, layout } = input;
+	const sessionList = layout === "current" ? (input.sessionList ?? null) : null;
 	return withTransaction(async (tx): Promise<RecordResult> => {
 		const refresh = async (): Promise<boolean> => {
 			const rows: unknown[] = await tx
 				.update(uiLayoutReports)
-				.set({ layout, reportedAt })
+				.set({ layout, reportedAt, sessionList })
 				.where(eq(uiLayoutReports.identity, identity))
 				.returning({ identity: uiLayoutReports.identity });
 			return rows.length > 0;
@@ -91,8 +106,11 @@ export async function recordUiLayout(
 			if (clampCount(row?.n) < UI_LAYOUT_REPORT_CAP) {
 				await tx
 					.insert(uiLayoutReports)
-					.values({ identity, layout, reportedAt })
-					.onConflictDoUpdate({ target: uiLayoutReports.identity, set: { layout, reportedAt } });
+					.values({ identity, layout, reportedAt, sessionList })
+					.onConflictDoUpdate({
+						target: uiLayoutReports.identity,
+						set: { layout, reportedAt, sessionList },
+					});
 				stored = true;
 			} else {
 				stored = await refresh();
@@ -113,16 +131,26 @@ export async function recordUiLayout(
 export async function readUiLayoutCounts(now: Date = new Date()): Promise<UiLayoutCounts | null> {
 	const db = getDb();
 	const since = toDbTimestamp(new Date(now.getTime() - WINDOW_MS));
-	const rows: Array<{ layout: string; n: number }> = await db
-		.select({ layout: uiLayoutReports.layout, n: count() })
+	const rows: Array<{ layout: string; sessionList: string | null; n: number }> = await db
+		.select({
+			layout: uiLayoutReports.layout,
+			sessionList: uiLayoutReports.sessionList,
+			n: count(),
+		})
 		.from(uiLayoutReports)
 		.where(gte(uiLayoutReports.reportedAt, since))
-		.groupBy(uiLayoutReports.layout);
+		.groupBy(uiLayoutReports.layout, uiLayoutReports.sessionList);
 	let current = 0;
 	let classic = 0;
+	let listStatus = 0;
+	let listTree = 0;
 	for (const row of rows) {
-		if (row.layout === "current") current = clampCount(row.n);
-		else if (row.layout === "classic") classic = clampCount(row.n);
+		const n = clampCount(row.n);
+		if (row.layout === "current") {
+			current = Math.min(current + n, MAX_COUNT);
+			if (row.sessionList === "status") listStatus = n;
+			else if (row.sessionList === "tree") listTree = n;
+		} else if (row.layout === "classic") classic = Math.min(classic + n, MAX_COUNT);
 	}
 	if (current + classic === 0) return null;
 	const [counter] = await db
@@ -134,6 +162,8 @@ export async function readUiLayoutCounts(now: Date = new Date()): Promise<UiLayo
 		current,
 		classic,
 		switched_to_classic: clampCount(counter?.n),
+		list_status: listStatus,
+		list_tree: listTree,
 		window_days: UI_LAYOUT_WINDOW_DAYS,
 	};
 }

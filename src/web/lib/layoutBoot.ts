@@ -4,7 +4,7 @@
  * carries only the page-load snapshot and the hook that asks for this.
  */
 import { useUiVariantStore } from "../stores/ui-variant-store.js";
-import { reportLayoutOnLoad } from "./layout-report.js";
+import { reportLayoutOnLoad, storedSessionList } from "./layout-report.js";
 import { readIntroSeen, shouldShowLayoutIntro } from "./layoutIntro.js";
 import { DEFAULT_UI_VARIANT, guardedLocalStorage, variantKey } from "./ui-variant.js";
 
@@ -15,7 +15,13 @@ export function startLayoutBoot(userId: string | null): () => void {
 	const { viewer, variant, chosen, cohort } = useUiVariantStore.getState();
 	if (viewer === null) return () => {};
 	const storage = guardedLocalStorage();
-	reportLayoutOnLoad(storage, viewer, variant);
+	reportLayoutOnLoad(
+		storage,
+		viewer,
+		variant,
+		Date.now(),
+		variant === "current" ? storedSessionList(storage, userId) : undefined,
+	);
 	useUiVariantStore.setState({
 		introPending: shouldShowLayoutIntro({
 			chosen,

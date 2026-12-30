@@ -29,14 +29,26 @@ function violations(value: unknown, s: Schema = schema): string[] {
 	return out;
 }
 
-/** What the collection worker's validateUiLayouts does to the field, copied from its rule in the schema's description. */
-function workerAccepts(raw: unknown): boolean {
-	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+const isFiniteNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/**
+ * What the collection worker's validateUiLayouts does to the field, copied from its rule in the schema's
+ * description: null when it refuses the field, else what it keeps (floored, clamped to [0, x-worker-max]; an
+ * optional count that is absent or not a finite number is dropped, the rest of the field is kept).
+ */
+function workerReads(raw: unknown): Record<string, number> | null {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
 	const src = raw as Record<string, unknown>;
-	return schema["x-worker-required"].every(
-		(k) => typeof src[k] === "number" && Number.isFinite(src[k] as number),
-	);
+	if (!schema["x-worker-required"].every((k) => isFiniteNumber(src[k]))) return null;
+	const clamp = (n: number) => Math.min(Math.max(Math.floor(n), 0), schema["x-worker-max"]);
+	const out: Record<string, number> = {};
+	for (const k of [...schema["x-worker-required"], ...schema["x-worker-optional"]]) {
+		const v = src[k];
+		if (isFiniteNumber(v)) out[k] = clamp(v);
+	}
+	return out;
 }
+const workerAccepts = (raw: unknown) => workerReads(raw) !== null;
 
 const savedFetch = globalThis.fetch;
 const savedEnv = {
@@ -93,8 +105,56 @@ describe("the ping's ui_layouts field", () => {
 		expect(ping.ui_layouts).toMatchObject({ current: 1, classic: 1, switched_to_classic: 1 });
 	});
 
+	test("list_status and list_tree count Current identities by session list, and a report that didn't say counts in neither", async () => {
+		const rec = (
+			identity: string,
+			layout: "current" | "classic",
+			sessionList?: "status" | "tree",
+		) => svc.recordUiLayout({ identity, layout, reason: "load", sessionList });
+		await rec("s1", "current", "status");
+		await rec("s2", "current", "status");
+		await rec("t1", "current", "tree");
+		await rec("n1", "current");
+		await rec("c1", "classic");
+		await rec("c2", "classic", "tree"); // Classic never carries a list
+		const ping = await telemetry.collectPing();
+		expect(ping.ui_layouts).toEqual({
+			current: 4,
+			classic: 2,
+			switched_to_classic: 0,
+			list_status: 2,
+			list_tree: 1,
+			window_days: 30,
+		});
+		expect(violations(ping.ui_layouts)).toEqual([]);
+		expect(workerReads(ping.ui_layouts)).toMatchObject({ list_status: 2, list_tree: 1 });
+		// Switching list on the same identity moves it; switching to Classic clears it.
+		await rec("s1", "current", "tree");
+		await rec("t1", "classic");
+		expect(await svc.readUiLayoutCounts()).toMatchObject({ list_status: 1, list_tree: 1 });
+	});
+
+	test("the worker rule: the two list counts are optional, clamped, and a malformed one is dropped without refusing the field", () => {
+		const base = { current: 1, classic: 2, switched_to_classic: 0, window_days: 30 };
+		expect(workerReads(base)).toEqual({ current: 1, classic: 2, switched_to_classic: 0 });
+		expect(workerReads({ ...base, list_status: 3.9, list_tree: 5_000_000 })).toMatchObject({
+			list_status: 3,
+			list_tree: 1_000_000,
+		});
+		const malformed = workerReads({ ...base, list_status: "3", list_tree: null });
+		expect(malformed).toEqual({ current: 1, classic: 2, switched_to_classic: 0 });
+		expect(workerReads({ ...base, current: "1" })).toBeNull();
+	});
+
 	test("positive control: the validator refuses a missing count, a stray key and a fraction", () => {
-		const ok = { current: 1, classic: 2, switched_to_classic: 0, window_days: 30 };
+		const ok = {
+			current: 1,
+			classic: 2,
+			switched_to_classic: 0,
+			list_status: 0,
+			list_tree: 0,
+			window_days: 30,
+		};
 		expect(violations(ok)).toEqual([]);
 		expect(violations({ ...ok, classic: undefined })).not.toEqual([]);
 		expect(violations({ ...ok, identity: "x" })).toEqual(["unexpected identity"]);

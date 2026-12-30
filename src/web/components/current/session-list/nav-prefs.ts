@@ -1,5 +1,7 @@
 import { browserStorage } from "../../../lib/id-set-storage.js";
-import { LAYOUT_NAV_KEY_PREFIX } from "../../../lib/ui-variant.js";
+import { LAYOUT_NAV_KEY_PREFIX, sessionListModeKey } from "../../../lib/ui-variant.js";
+
+export { sessionListModeKey };
 
 /** Per-viewer Current-layout navigation preferences. Their keys are rollout keys: they don't mark a browser as "already in use". */
 const viewerPart = (viewerId: string | null) => viewerId ?? "anon";
@@ -9,8 +11,6 @@ export const listCollapsedKey = (viewerId: string | null) =>
 export const pinnedRowKey = (viewerId: string | null) =>
 	`${LAYOUT_NAV_KEY_PREFIX}pinned.${viewerPart(viewerId)}`;
 
-export const sessionListModeKey = (viewerId: string | null) =>
-	`${LAYOUT_NAV_KEY_PREFIX}sessionListMode.${viewerPart(viewerId)}`;
 export const sessionTreeExpandedKey = (viewerId: string | null) =>
 	`${LAYOUT_NAV_KEY_PREFIX}sessionTreeExpanded.${viewerPart(viewerId)}`;
 

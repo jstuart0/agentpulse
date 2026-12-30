@@ -16,7 +16,7 @@ const fake = {
 	},
 };
 let original: PropertyDescriptor | undefined;
-let calls: Array<{ layout: string; reason: string }> = [];
+let calls: Array<{ layout: string; reason: string; sessionList?: string }> = [];
 const realFetch = globalThis.fetch;
 const userBefore = useUserStore.getState();
 
@@ -55,7 +55,7 @@ describe("useLayoutReporting", () => {
 		expect(calls).toEqual([]);
 		await h.render(true);
 		await flush(40);
-		expect(calls).toEqual([{ layout: "current", reason: "load" }]);
+		expect(calls).toEqual([{ layout: "current", reason: "load", sessionList: "status" }]);
 		expect(useUiVariantStore.getState().viewer).toBe("u1");
 		await h.unmount();
 	});

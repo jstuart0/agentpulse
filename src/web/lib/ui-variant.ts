@@ -34,6 +34,10 @@ export const REPORTED_AT_KEY_PREFIX = "agentpulse.layoutReportedAt.";
 /** Current-layout navigation preferences (the session list folded, the pinned row): per viewer, part of the rollout. */
 export const LAYOUT_NAV_KEY_PREFIX = "agentpulse.layoutNav.";
 
+/** Where the Current layout's session-list arrangement ("status" or "tree") is kept; the one key the reporter also reads. */
+export const sessionListModeKey = (userId: string | null) =>
+	`${LAYOUT_NAV_KEY_PREFIX}sessionListMode.${userId ?? "anon"}`;
+
 /** The rollout's own keys: they never count as "this browser was already in use". */
 const ROLLOUT_PREFIXES = [
 	VARIANT_KEY_PREFIX,

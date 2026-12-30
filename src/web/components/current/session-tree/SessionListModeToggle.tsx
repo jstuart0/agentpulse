@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { reportSessionListSwitch } from "../../../lib/layout-report.js";
 import { useUserStore } from "../../../stores/user-store.js";
 import { type SessionListArrangement, useListModeStore } from "./list-mode.js";
 
@@ -36,7 +37,10 @@ export function SessionListModeToggle() {
 							name="session-list-arrangement"
 							value={option.value}
 							checked={arrangement === option.value}
-							onChange={() => choose(option.value)}
+							onChange={() => {
+								choose(option.value);
+								reportSessionListSwitch(option.value);
+							}}
 							className="sr-only"
 						/>
 						{option.label}

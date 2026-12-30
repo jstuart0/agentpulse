@@ -1,5 +1,5 @@
 {
-	"id": "3675986d-3502-4000-b64e-cbe2694f0223",
+	"id": "73d8c59f-71fc-42a0-b67a-e620edf86bd0",
 	"prevId": "a3c34df9-137a-4bc9-8eec-37d6fb2b4823",
 	"version": "7",
 	"dialect": "postgresql",
@@ -5925,6 +5925,12 @@
 					"type": "text",
 					"primaryKey": false,
 					"notNull": true
+				},
+				"session_list": {
+					"name": "session_list",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": false
 				}
 			},
 			"indexes": {
@@ -5952,6 +5958,10 @@
 				"ck_ui_layout_reports_layout": {
 					"name": "ck_ui_layout_reports_layout",
 					"value": "\"ui_layout_reports\".\"layout\" IN ('classic','current')"
+				},
+				"ck_ui_layout_reports_session_list": {
+					"name": "ck_ui_layout_reports_session_list",
+					"value": "\"ui_layout_reports\".\"session_list\" IN ('status','tree')"
 				}
 			},
 			"isRLSEnabled": false

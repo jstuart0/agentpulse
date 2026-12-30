@@ -144,7 +144,8 @@ export const BUDGETS: Budget[] = [
 	// boundaries (about 104 bytes measured at 3184653e: 27,175 on main, 27,304 with usage) plus a small allowance;
 	// the usage code itself lives in the UsageOverview chunk.
 	{ chunk: "DashboardPage", maxGzip: 28_400, measured: 28_076 },
-	{ chunk: "index", maxGzip: 125_400, measured: 125_296 },
+	// 125,407 with the session-list report (the layout switch reads the stored list to report it); limit moved by 100.
+	{ chunk: "index", maxGzip: 125_500, measured: 125_407 },
 	{ chunk: "SetupPage", maxGzip: 10_300, measured: 9_774 },
 	{ chunk: "OpenCodePluginFiles", maxGzip: 24_000, measured: 23_905 },
 	{ chunk: "NewSessionDialog", maxGzip: 10_800, measured: 9_912 },

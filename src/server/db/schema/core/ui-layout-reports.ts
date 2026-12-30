@@ -10,7 +10,8 @@
  * `reported_at` is written with `toDbTimestamp` (never a database default) so the retention prune's
  * lexicographic compare matches event retention's. `ui_layout_counters` rows are `switched_to_classic` and
  * `refused_over_cap`. Only services/ui-layout-reports.ts names these tables (a guard test holds it).
- * The `layout` CHECK is the same text in both migrations and the legacy SQLite init.
+ * `session_list` (`status` or `tree`, null for Classic and for a report that didn't say) is which arrangement of the
+ * Current layout's session list the identity uses. The CHECKs are the same text in both migrations and the legacy SQLite init.
  */
 import { sql } from "drizzle-orm";
 import {
@@ -23,6 +24,7 @@ import {
 import { check, index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 const LAYOUT_CHECK = "ck_ui_layout_reports_layout";
+const SESSION_LIST_CHECK = "ck_ui_layout_reports_session_list";
 export const UI_LAYOUT_REPORTED_AT_INDEX = "idx_ui_layout_reports_reported_at";
 
 export const uiLayoutReportsSqlite = sqliteTable(
@@ -31,9 +33,11 @@ export const uiLayoutReportsSqlite = sqliteTable(
 		identity: text("identity").primaryKey(),
 		layout: text("layout").notNull(),
 		reportedAt: text("reported_at").notNull(),
+		sessionList: text("session_list"),
 	},
 	(t) => ({
 		layoutCheck: check(LAYOUT_CHECK, sql`${t.layout} IN ('classic','current')`),
+		sessionListCheck: check(SESSION_LIST_CHECK, sql`${t.sessionList} IN ('status','tree')`),
 		reportedAtIdx: index(UI_LAYOUT_REPORTED_AT_INDEX).on(t.reportedAt),
 	}),
 );
@@ -44,9 +48,11 @@ export const uiLayoutReportsPg = pgTable(
 		identity: pgText("identity").primaryKey(),
 		layout: pgText("layout").notNull(),
 		reportedAt: pgText("reported_at").notNull(),
+		sessionList: pgText("session_list"),
 	},
 	(t) => ({
 		layoutCheck: pgCheck(LAYOUT_CHECK, sql`${t.layout} IN ('classic','current')`),
+		sessionListCheck: pgCheck(SESSION_LIST_CHECK, sql`${t.sessionList} IN ('status','tree')`),
 		reportedAtIdx: pgIndex(UI_LAYOUT_REPORTED_AT_INDEX).on(t.reportedAt),
 	}),
 );

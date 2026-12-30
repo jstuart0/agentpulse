@@ -75,11 +75,11 @@ describe("CodexApprovalCard (AGEN-87)", () => {
 		expect(row?.maxGzip).toBeGreaterThan(0);
 	});
 
-	test("the entry chunk and the session page are held at their limits (index 125,400 for AGEN-188 phase 4 (the list's store and feeds, the grouped nav, the last-layout hint: measured 125,112; 125,129 after AGEN-188 phase 4b, the two new lazy chunks' names in the preload map), 124,100 for AGEN-188 phase 3: the intro strip's slot and the store flag measured 123,839 on 123,674 (AGEN-155 phase 3: the update store, sync, badge, notices and their copy took it from 119,678); session page 41,700 after AGEN-188 phase 2 (the layout seam and failure summary boundary): 41,337 measured, 40,770 before; see the budget file)", () => {
+	test("the entry chunk and the session page are held at their limits (index 125,500 for the session-list report (125,407 measured); 125,400 for AGEN-188 phase 4 (the list's store and feeds, the grouped nav, the last-layout hint: measured 125,112; 125,129 after AGEN-188 phase 4b, the two new lazy chunks' names in the preload map), 124,100 for AGEN-188 phase 3: the intro strip's slot and the store flag measured 123,839 on 123,674 (AGEN-155 phase 3: the update store, sync, badge, notices and their copy took it from 119,678); session page 41,700 after AGEN-188 phase 2 (the layout seam and failure summary boundary): 41,337 measured, 40,770 before; see the budget file)", () => {
 		const index = BUDGETS.find((b) => b.chunk === "index");
 		const page = BUDGETS.find((b) => b.chunk === "SessionDetailPage");
-		expect(index?.measured as number).toBeLessThanOrEqual(125_296);
-		expect(index?.maxGzip as number).toBeLessThanOrEqual(125_400);
+		expect(index?.measured as number).toBeLessThanOrEqual(125_407);
+		expect(index?.maxGzip as number).toBeLessThanOrEqual(125_500);
 		expect(page?.maxGzip as number).toBeLessThanOrEqual(41_800);
 	});
 

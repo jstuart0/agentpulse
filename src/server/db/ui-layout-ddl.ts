@@ -13,7 +13,9 @@ export const UI_LAYOUT_DDL_SQLITE: readonly string[] = [
 		identity TEXT PRIMARY KEY NOT NULL,
 		layout TEXT NOT NULL,
 		reported_at TEXT NOT NULL,
-		CONSTRAINT ck_ui_layout_reports_layout CHECK("ui_layout_reports"."layout" IN ('classic','current'))
+		session_list TEXT,
+		CONSTRAINT ck_ui_layout_reports_layout CHECK("ui_layout_reports"."layout" IN ('classic','current')),
+		CONSTRAINT ck_ui_layout_reports_session_list CHECK("ui_layout_reports"."session_list" IN ('status','tree'))
 	)`,
 	"CREATE INDEX IF NOT EXISTS idx_ui_layout_reports_reported_at ON ui_layout_reports(reported_at)",
 ];

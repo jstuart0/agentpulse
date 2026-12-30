@@ -13,6 +13,7 @@ import { MemoryRouter } from "react-router-dom";
 import { HOST_RESTARTED_SYNC_ERROR } from "../../../shared/managed-messages.js";
 import type { ControlAction, ManagedState, Session } from "../../../shared/types.js";
 import { hasPendingCodexApproval, showsApprovalCard } from "../../lib/codex-approval-wait.js";
+import { ownershipUi } from "../../lib/ownership-ui.js";
 import { sessionActionAccess } from "../../lib/session-action-access.js";
 import type { UiVariant } from "../../lib/ui-variant.js";
 import { useUiVariantStore } from "../../stores/ui-variant-store.js";
@@ -93,7 +94,10 @@ async function header(layout: UiVariant, s: Session, extra: Record<string, unkno
 function viewerOf(s: Session) {
 	const state = useUserStore.getState();
 	const access = sessionActionAccess(
-		{ ownerGatesSessionActions: state.mode === "team" } as never,
+		ownershipUi(state.mode, {
+			userId: state.userId,
+			effectiveRole: state.effectiveRole,
+		} as never),
 		s,
 		{ userId: state.userId, effectiveRole: state.effectiveRole as "admin" | "member" },
 	);

@@ -45,6 +45,30 @@ beforeEach(reset);
 afterEach(reset);
 afterAll(reset);
 
+describe("recordUiLayout: session list", () => {
+	test("stored for Current, cleared when the identity reports Classic, null when not said", async () => {
+		const list = async (id: string) =>
+			(await getDb().select().from(uiLayoutReports).where(eq(uiLayoutReports.identity, id)))[0]
+				?.sessionList;
+		await svc.recordUiLayout({
+			identity: "a",
+			layout: "current",
+			reason: "load",
+			sessionList: "tree",
+		});
+		expect(await list("a")).toBe("tree");
+		await svc.recordUiLayout({
+			identity: "a",
+			layout: "classic",
+			reason: "switch",
+			sessionList: "tree",
+		});
+		expect(await list("a")).toBeNull();
+		await svc.recordUiLayout({ identity: "b", layout: "current", reason: "load" });
+		expect(await list("b")).toBeNull();
+	});
+});
+
 describe("recordUiLayout", () => {
 	test("one identity is one row; the later report wins", async () => {
 		await svc.recordUiLayout({ identity: "a", layout: "current", reason: "load" });
@@ -54,6 +78,8 @@ describe("recordUiLayout", () => {
 			current: 0,
 			classic: 1,
 			switched_to_classic: 0,
+			list_status: 0,
+			list_tree: 0,
 			window_days: 30,
 		});
 	});

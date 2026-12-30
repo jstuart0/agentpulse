@@ -2,9 +2,10 @@ import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useViewerIsAdmin } from "../hooks/useOwnershipUi.js";
 import { request } from "../lib/api.js";
-import { reportLayoutSwitch } from "../lib/layout-report.js";
+import { reportLayoutSwitch, storedSessionList } from "../lib/layout-report.js";
 import { type UiVariant, guardedLocalStorage } from "../lib/ui-variant.js";
 import { useUiVariantStore } from "../stores/ui-variant-store.js";
+import { useUserStore } from "../stores/user-store.js";
 
 // Current-only setting, loaded with the Current layout's own row chunk.
 const PinnedRowToggle = lazy(() =>
@@ -70,7 +71,18 @@ export function useLayoutSwitch() {
 			if (next === previous) return;
 			const stored = choose(next);
 			const viewer = useUiVariantStore.getState().viewer;
-			if (viewer !== null) reportLayoutSwitch(guardedLocalStorage(), viewer, next);
+			if (viewer !== null) {
+				const storage = guardedLocalStorage();
+				reportLayoutSwitch(
+					storage,
+					viewer,
+					next,
+					Date.now(),
+					next === "current"
+						? storedSessionList(storage, useUserStore.getState().userId)
+						: undefined,
+				);
+			}
 			toast(
 				stored
 					? `Switched to the ${VARIANT_LABEL[next]}.`
@@ -140,6 +152,8 @@ function LayoutUseCounts() {
 					current: number;
 					classic: number;
 					switched_to_classic: number;
+					list_status?: number;
+					list_tree?: number;
 					window_days: number;
 				} | null;
 			};
@@ -151,7 +165,11 @@ function LayoutUseCounts() {
 					!telemetry.enabled
 						? "Layout use: not collected (telemetry is off)."
 						: counts
-							? `Layout use, last ${counts.window_days} days: ${counts.current} on Current, ${counts.classic} on Classic, ${counts.switched_to_classic} switched to Classic.`
+							? `Layout use, last ${counts.window_days} days: ${counts.current} on Current, ${counts.classic} on Classic, ${counts.switched_to_classic} switched to Classic.${
+									counts.list_status === undefined
+										? ""
+										: ` Session list on Current: ${counts.list_status} by status, ${counts.list_tree ?? 0} project tree.`
+								}`
 							: "Layout use: no reports yet.",
 				);
 			})

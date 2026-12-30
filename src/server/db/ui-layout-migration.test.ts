@@ -35,6 +35,8 @@ describe("the journal and the files, on both dialects", () => {
 				"ui_layout_counters",
 				"idx_ui_layout_reports_reported_at",
 				"ck_ui_layout_reports_layout",
+				"ck_ui_layout_reports_session_list",
+				"session_list",
 			]) {
 				expect(text, needle).toContain(needle);
 			}
@@ -67,7 +69,17 @@ describe("SQLite: Drizzle migrate and the legacy init agree", () => {
 			expect(() =>
 				db.exec("INSERT INTO ui_layout_reports VALUES ('x','sideways','2033-01-01T00:00:00.000Z')"),
 			).toThrow();
-			db.exec("INSERT INTO ui_layout_reports VALUES ('x','classic','2033-01-01T00:00:00.000Z')");
+			expect(() =>
+				db.exec(
+					"INSERT INTO ui_layout_reports VALUES ('x','current','2033-01-01T00:00:00.000Z','grid')",
+				),
+			).toThrow();
+			db.exec(
+				"INSERT INTO ui_layout_reports VALUES ('x','classic','2033-01-01T00:00:00.000Z',NULL)",
+			);
+			db.exec(
+				"INSERT INTO ui_layout_reports VALUES ('y','current','2033-01-01T00:00:00.000Z','tree')",
+			);
 		}
 	});
 });

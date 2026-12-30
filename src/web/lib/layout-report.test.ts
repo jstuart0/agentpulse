@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { useUiVariantStore } from "../stores/ui-variant-store.js";
 import {
 	REPORT_WINDOW_MS,
 	parseLastReport,
 	reasonForLoad,
 	reportLayoutOnLoad,
 	reportLayoutSwitch,
+	reportSessionListSwitch,
 	resetLayoutReportForTests,
+	storedSessionList,
 } from "./layout-report.js";
 
 const store = new Map<string, string>();
@@ -13,7 +16,7 @@ const storage = {
 	getItem: (k: string) => store.get(k) ?? null,
 	setItem: (k: string, v: string) => void store.set(k, v),
 };
-let calls: Array<{ layout: string; reason: string }> = [];
+let calls: Array<{ layout: string; reason: string; sessionList?: string }> = [];
 const realFetch = globalThis.fetch;
 
 beforeEach(() => {
@@ -76,6 +79,47 @@ describe("the load trigger", () => {
 		resetLayoutReportForTests();
 		reportLayoutOnLoad(storage, "u1", "classic", t0 + 5000);
 		expect(calls).toHaveLength(1);
+	});
+});
+
+describe("the session list", () => {
+	test("a Current report carries it and a Classic report never does", () => {
+		reportLayoutOnLoad(storage, "u1", "current", 1_800_000_000_000, "tree");
+		reportLayoutSwitch(storage, "u1", "classic", 1_800_000_000_001, "tree");
+		reportLayoutSwitch(storage, "u1", "current", 1_800_000_000_002, "status");
+		reportLayoutSwitch(storage, "u1", "current", 1_800_000_000_003);
+		expect(calls).toEqual([
+			{ layout: "current", reason: "load", sessionList: "tree" },
+			{ layout: "classic", reason: "switch" },
+			{ layout: "current", reason: "switch", sessionList: "status" },
+			{ layout: "current", reason: "switch" },
+		]);
+	});
+
+	test("the stored setting reads as tree only for the stored word tree, else status", () => {
+		const at = (v: string | null) => ({
+			getItem: () => v,
+			setItem: () => {},
+		});
+		expect(storedSessionList(at("tree"), "u1")).toBe("tree");
+		expect(storedSessionList(at("status"), "u1")).toBe("status");
+		expect(storedSessionList(at("junk"), "u1")).toBe("status");
+		expect(storedSessionList(at(null), null)).toBe("status");
+		expect(storedSessionList(null, "u1")).toBe("status");
+		store.set("agentpulse.layoutNav.sessionListMode.u9", "tree");
+		expect(storedSessionList(storage, "u9")).toBe("tree");
+	});
+
+	test("changing the setting reports once as a switch, for Current only", () => {
+		useUiVariantStore.setState({ viewer: "u1", variant: "current" });
+		reportSessionListSwitch("tree");
+		expect(calls).toEqual([{ layout: "current", reason: "switch", sessionList: "tree" }]);
+		calls = [];
+		useUiVariantStore.setState({ variant: "classic" });
+		reportSessionListSwitch("status");
+		useUiVariantStore.setState({ viewer: null, variant: "current" });
+		reportSessionListSwitch("status");
+		expect(calls).toEqual([]);
 	});
 });
 

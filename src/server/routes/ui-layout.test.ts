@@ -33,7 +33,14 @@ const SEEDED_PAYLOAD = {
 	version: "9.9.9",
 	event_kind: "heartbeat",
 	agent_types: { claude_code: 2 },
-	ui_layouts: { current: 0, classic: 1, switched_to_classic: 1, window_days: 30 },
+	ui_layouts: {
+		current: 0,
+		classic: 1,
+		switched_to_classic: 1,
+		list_status: 0,
+		list_tree: 0,
+		window_days: 30,
+	},
 };
 const SEEDED_WITHOUT_LAYOUTS = (() => {
 	const { ui_layouts: _dropped, ...rest } = SEEDED_PAYLOAD;
@@ -152,6 +159,10 @@ describe("body and origin", () => {
 			{ layout: "classic", reason: "switch", extra: 1 },
 			{ layout: "sideways", reason: "switch" },
 			{ layout: "classic", reason: "because" },
+			{ layout: "current", reason: "load", sessionList: "grid" },
+			{ layout: "current", reason: "load", sessionList: 1 },
+			{ layout: "classic", reason: "switch", sessionList: "status" },
+			{ layout: "current", reason: "load", sessionList: "tree", extra: 1 },
 			[],
 			null,
 			"x",
@@ -171,6 +182,26 @@ describe("body and origin", () => {
 			).status,
 		).toBe(400);
 		expect(await rows()).toHaveLength(0);
+	});
+
+	test("a Current report may carry sessionList (status, tree or null) and it is stored; one without leaves it null", async () => {
+		const person = await seedLocalUser("ul-list");
+		const headers = await cookieHeadersFor(person.id);
+		const stored = async () => (await rows()).find((r) => r.identity === person.id)?.sessionList;
+		expect(
+			(await post(headers, { layout: "current", reason: "load", sessionList: "tree" })).status,
+		).toBe(204);
+		expect(await stored()).toBe("tree");
+		expect(
+			(await post(headers, { layout: "current", reason: "switch", sessionList: "status" })).status,
+		).toBe(204);
+		expect(await stored()).toBe("status");
+		expect((await post(headers, { layout: "current", reason: "load" })).status).toBe(204);
+		expect(await stored()).toBeNull();
+		expect(
+			(await post(headers, { layout: "current", reason: "load", sessionList: null })).status,
+		).toBe(204);
+		expect(await stored()).toBeNull();
 	});
 
 	test("over 1 KiB is 413, a foreign Origin 403, a non-JSON type 415", async () => {
@@ -364,6 +395,8 @@ describe("what leaves the server", () => {
 			current: 0,
 			classic: 1,
 			switched_to_classic: 1,
+			list_status: 0,
+			list_tree: 0,
 			window_days: 30,
 		});
 		expect(JSON.stringify(on)).not.toContain(key.id);
@@ -446,7 +479,14 @@ describe("what is sent, end to end (fetch stubbed)", () => {
 		await svc.recordUiLayout({ identity: "rt", layout: "classic", reason: "switch" });
 		const bodies = stubFetch();
 		expect(await telemetry.sendTelemetryNow()).toEqual({ ok: true });
-		const expected = { current: 0, classic: 1, switched_to_classic: 1, window_days: 30 };
+		const expected = {
+			current: 0,
+			classic: 1,
+			switched_to_classic: 1,
+			list_status: 0,
+			list_tree: 0,
+			window_days: 30,
+		};
 		expect(bodies).toHaveLength(1);
 		expect(JSON.parse(bodies[0] as string).ui_layouts).toEqual(expected);
 		expect(((await savedPayload()) as Record<string, unknown>).ui_layouts).toEqual(expected);

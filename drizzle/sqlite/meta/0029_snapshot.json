@@ -1,7 +1,7 @@
 {
 	"version": "6",
 	"dialect": "sqlite",
-	"id": "a1e5d388-e20d-4ca7-b7cc-ca1c7e8c24d6",
+	"id": "0f56fead-fef4-4224-a9f7-3e56e9bd22e3",
 	"prevId": "8c65d38f-a913-4659-93a5-b12939811b5f",
 	"tables": {
 		"ai_action_requests": {
@@ -5509,6 +5509,13 @@
 					"primaryKey": false,
 					"notNull": true,
 					"autoincrement": false
+				},
+				"session_list": {
+					"name": "session_list",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": false,
+					"autoincrement": false
 				}
 			},
 			"indexes": {
@@ -5525,6 +5532,10 @@
 				"ck_ui_layout_reports_layout": {
 					"name": "ck_ui_layout_reports_layout",
 					"value": "\"ui_layout_reports\".\"layout\" IN ('classic','current')"
+				},
+				"ck_ui_layout_reports_session_list": {
+					"name": "ck_ui_layout_reports_session_list",
+					"value": "\"ui_layout_reports\".\"session_list\" IN ('status','tree')"
 				}
 			}
 		},

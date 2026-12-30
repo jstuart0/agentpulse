@@ -6,8 +6,10 @@ import { collectsUiLayouts } from "../services/telemetry.js";
 import {
 	UI_LAYOUTS,
 	UI_LAYOUT_REASONS,
+	UI_SESSION_LISTS,
 	type UiLayout,
 	type UiLayoutReason,
+	type UiSessionList,
 	recordUiLayout,
 } from "../services/ui-layout-reports.js";
 import { FixedWindowCounter } from "../services/util/fixed-window-counter.js";
@@ -17,8 +19,8 @@ import { FixedWindowCounter } from "../services/util/fixed-window-counter.js";
  * how many people use each. Manage-only like the rest of the operator bundle (a signed-in person or a manage
  * key; observe, ingest and respond keys get 403), in no SCOPE_GRANTS entry; no MCP tool wraps it.
  *
- * Order: body limit (1 KiB), foreign Origin / cross-site / non-JSON refused, body must be exactly
- * `{layout, reason}`, the opt-out (204, nothing stored), the two limits (429 with Retry-After), then the write.
+ * Order: body limit (1 KiB), foreign Origin / cross-site / non-JSON refused, body must be `{layout, reason}` (and, for
+ * Current, an optional `sessionList`), the opt-out (204, nothing stored), the two limits (429 with Retry-After), then the write.
  * The identity is `users.id`, else the API key id, else `local` with auth off: an auth-off instance reports as
  * one person. A report over the 10,000-row cap is dropped and counted; the answer is still 204, since the
  * client ignores every outcome.
@@ -53,15 +55,27 @@ function identityOf(user: AuthUser | null | undefined): string {
 	return user?.userId ?? user?.keyId ?? AUTH_OFF_IDENTITY;
 }
 
-/** The body, or null unless it is exactly the two known keys with known values. */
-function parseBody(value: unknown): { layout: UiLayout; reason: UiLayoutReason } | null {
+/**
+ * The body, or null unless it is `{layout, reason}` with known values, plus an optional `sessionList` ("status" or
+ * "tree", or null) that only a Current report may carry: no other key, no other value.
+ */
+function parseBody(
+	value: unknown,
+): { layout: UiLayout; reason: UiLayoutReason; sessionList: UiSessionList | null } | null {
 	if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
 	const keys = Object.keys(value);
-	if (keys.length !== 2 || !keys.includes("layout") || !keys.includes("reason")) return null;
-	const { layout, reason } = value as Record<string, unknown>;
+	if (!keys.includes("layout") || !keys.includes("reason")) return null;
+	if (keys.some((k) => k !== "layout" && k !== "reason" && k !== "sessionList")) return null;
+	const { layout, reason, sessionList = null } = value as Record<string, unknown>;
 	if (!UI_LAYOUTS.includes(layout as UiLayout)) return null;
 	if (!UI_LAYOUT_REASONS.includes(reason as UiLayoutReason)) return null;
-	return { layout: layout as UiLayout, reason: reason as UiLayoutReason };
+	if (sessionList !== null && !UI_SESSION_LISTS.includes(sessionList as UiSessionList)) return null;
+	if (sessionList !== null && layout !== "current") return null;
+	return {
+		layout: layout as UiLayout,
+		reason: reason as UiLayoutReason,
+		sessionList: sessionList as UiSessionList | null,
+	};
 }
 
 uiLayoutRouter.post(
