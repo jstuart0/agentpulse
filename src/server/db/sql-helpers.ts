@@ -13,6 +13,7 @@
  *   const rows = await executeRows<MyRowType>(db, sql`SELECT ...`);
  */
 
+import { Database } from "bun:sqlite";
 import { type AnyColumn, type SQL, type SQLWrapper, sql } from "drizzle-orm";
 import { config } from "../config.js";
 import type { Db } from "./client.js";
@@ -373,9 +374,29 @@ export function literalInt(value: number): SQL {
  */
 export const JOIN = sql.raw(config.dialect === "sqlite" ? "CROSS JOIN" : "JOIN");
 
-/** The stored size of a column in bytes, without copying it on SQLite or detoasting it on Postgres. */
+/** `octet_length` arrived in SQLite 3.43. Before it, a value is measured as a blob, which copies it. */
+export function sqliteByteLength(col: SQL, version: string): SQL {
+	const [major = 0, minor = 0] = version.split(".").map(Number);
+	return major > 3 || (major === 3 && minor >= 43)
+		? sql`octet_length(${col})`
+		: sql`length(CAST(${col} AS BLOB))`;
+}
+
+let linkedSqlite: string | undefined;
+
+/** The version of the SQLite this process runs on, asked once. */
+function sqliteVersion(): string {
+	if (linkedSqlite === undefined) {
+		const db = new Database(":memory:");
+		linkedSqlite = (db.query("SELECT sqlite_version() AS v").get() as { v: string }).v;
+		db.close();
+	}
+	return linkedSqlite;
+}
+
+/** The stored size of a column in bytes, without copying it on SQLite 3.43+ or detoasting it on Postgres. */
 export function storedBytes(col: SQL): SQL {
 	return config.dialect === "postgres"
 		? sql`COALESCE(pg_column_size(${col}), 0)`
-		: sql`COALESCE(octet_length(${col}), 0)`;
+		: sql`COALESCE(${sqliteByteLength(col, sqliteVersion())}, 0)`;
 }

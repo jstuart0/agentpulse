@@ -27,7 +27,14 @@ import {
 import { type DiffBudget, lineDiff } from "../../../shared/line-diff.js";
 import { config } from "../../config.js";
 import { getDb } from "../../db/client.js";
-import { JOIN, MAX_EVENT_ID, executeRows, literalInt, literalList } from "../../db/sql-helpers.js";
+import {
+	JOIN,
+	MAX_EVENT_ID,
+	executeRows,
+	literalInt,
+	literalList,
+	storedBytes,
+} from "../../db/sql-helpers.js";
 import { runInOwnTurn } from "../../util/own-turn.js";
 import { readResponse } from "../ai/session-summary/response-text.js";
 import { type Extraction, extractFileChanges } from "./extract.js";
@@ -215,7 +222,7 @@ ORDER BY picked.id DESC`;
  * read to learn that it is huge.
  */
 function inputBytes(editBytes: number): SQL {
-	if (config.dialect !== "postgres") return sql`COALESCE(octet_length(e.tool_input), 0)`;
+	if (config.dialect !== "postgres") return storedBytes(sql.raw("e.tool_input"));
 	return sql`COALESCE(CASE WHEN pg_column_size(e.tool_input) <= ${literalInt(editBytes + STORED_SLACK_BYTES)}
 		THEN octet_length(e.tool_input::text) ELSE pg_column_size(e.tool_input) END, 0)`;
 }

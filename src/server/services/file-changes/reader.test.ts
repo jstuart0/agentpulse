@@ -390,7 +390,11 @@ describe("results", () => {
 		["a cut-output preamble", `Exit code: 0\nTotal output lines: 900\nOutput:\n\n${OK}`, "applied"],
 		["a failing preamble", `Exit code: 1\nWall time: 0 seconds\nOutput:\n${OK}`, "failed"],
 		["the line after other output", `patch rejected\n${OK}`, "unconfirmed"],
-		["the line quoted after the preamble", `Exit code: 0\nOutput:\nerror: expected\n${OK}`, "unconfirmed"],
+		[
+			"the line quoted after the preamble",
+			`Exit code: 0\nOutput:\nerror: expected\n${OK}`,
+			"unconfirmed",
+		],
 		["{output}", JSON.stringify({ output: OK, metadata: { exit_code: 0 } }), "applied"],
 		["{stdout}", JSON.stringify({ stdout: OK }), "applied"],
 		[
@@ -497,7 +501,9 @@ describe("results", () => {
 			[false, 5],
 			[false, 5],
 		]);
-		const some = await readFileChangeDetail(sessionId, ids.slice(1), { limits: { detailLines: 7 } });
+		const some = await readFileChangeDetail(sessionId, ids.slice(1), {
+			limits: { detailLines: 7 },
+		});
 		expect(some?.edits.map((e) => e.eventId)).toEqual([ids[1] as number]);
 		expect(some?.notReturned).toEqual([ids[2] as number]);
 	});
