@@ -1,5 +1,5 @@
 import { ChevronDown } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { WorkspaceTabId } from "../../../lib/session-summary-core.js";
 import { cn } from "../../../lib/utils.js";
 import { TAB_TARGET_CLASS, type TabSpec, Tabs } from "../../Tabs.js";
@@ -9,7 +9,7 @@ import {
 	workspaceTabEntries,
 } from "../workspace-tabs.js";
 import { splitTabs, tabCapacity } from "./tab-layout.js";
-import { useDismiss } from "./useDismiss.js";
+import { useDismiss, useFocusFirstOnOpen } from "../../../hooks/useDismiss.js";
 
 const TAB_BASE =
 	"inline-flex shrink-0 items-center gap-2 border-b-2 px-3 text-xs font-medium transition-colors";
@@ -43,8 +43,12 @@ export function CurrentTabBar(
 	const { visible, overflow } = splitTabs(workspaceTabEntries(props), capacity, active);
 	const [open, setOpen] = useState(false);
 	const box = useRef<HTMLDivElement>(null);
+	const trigger = useRef<HTMLButtonElement>(null);
+	const panel = useRef<HTMLFieldSetElement>(null);
+	const panelId = useId();
 	const close = useCallback(() => setOpen(false), []);
-	useDismiss(open, box, close);
+	useDismiss(open, box, close, trigger);
+	useFocusFirstOnOpen(open, panel);
 
 	const tabs: TabSpec[] = visible.map((t) => ({
 		id: t.id,
@@ -76,8 +80,9 @@ export function CurrentTabBar(
 					<button
 						type="button"
 						id="session-more-tabs"
-						aria-haspopup="menu"
+						ref={trigger}
 						aria-expanded={open}
+						aria-controls={open ? panelId : undefined}
 						onClick={() => setOpen((v) => !v)}
 						className={cn(TAB_BASE, TAB_TARGET_CLASS, TAB_IDLE)}
 					>
@@ -85,26 +90,27 @@ export function CurrentTabBar(
 						<ChevronDown className="h-3 w-3" aria-hidden="true" />
 					</button>
 					{open ? (
-						<div
-							role="menu"
-							aria-labelledby="session-more-tabs"
-							className="absolute right-0 top-full z-30 mt-1 min-w-[10rem] rounded-md border border-border bg-card py-1 text-xs shadow-lg"
+						<fieldset
+							id={panelId}
+							ref={panel}
+							className="absolute right-0 top-full z-30 m-0 mt-1 min-w-[10rem] rounded-md border border-border bg-card px-0 py-1 text-xs shadow-lg"
 						>
+							<legend className="sr-only">More sections</legend>
 							{overflow.map((t) => (
 								<button
 									key={t.id}
 									type="button"
-									role="menuitem"
 									onClick={() => {
 										onSelect(t.id);
 										setOpen(false);
+										trigger.current?.focus();
 									}}
 									className="block min-h-11 w-full px-3 text-left text-foreground hover:bg-muted md:min-h-8"
 								>
 									{t.label}
 								</button>
 							))}
-						</div>
+						</fieldset>
 					) : null}
 				</div>
 			) : null}

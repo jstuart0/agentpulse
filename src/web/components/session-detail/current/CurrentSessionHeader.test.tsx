@@ -97,3 +97,20 @@ describe("CurrentSessionHeader (H1)", () => {
 		}
 	});
 });
+
+describe("phone header height and popup semantics (Phase 2 review findings 1 and 3)", () => {
+	const html = render();
+	test("the agent badge shows from md up only (it is on Overview), so the badges don't wrap on a phone", () => {
+		expect(html).toContain('<span class="hidden md:inline-flex">');
+	});
+	test("Filters shares the view row: it comes before any hidden-rows line, with its words screen-reader-only on a phone", () => {
+		expect(html).toContain('<span class="sr-only md:not-sr-only">Filters</span>');
+		const toolbar = html.slice(html.indexOf("data-activity-toolbar"));
+		expect(toolbar.indexOf("Filters")).toBeGreaterThan(toolbar.indexOf("More views"));
+	});
+	test("no popup claims to be an ARIA menu: they are disclosures with aria-expanded", () => {
+		expect(html).not.toContain('role="menu');
+		expect(html).not.toContain("aria-haspopup");
+		expect(html).toContain('aria-expanded="false"');
+	});
+});

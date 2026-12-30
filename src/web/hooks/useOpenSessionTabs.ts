@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { focusAfterTabClose, neighbourAfterClose } from "../lib/tab-close-focus.js";
 import { useTabsStore } from "../stores/tabs-store.js";
 
 /** The open sessions, which one the page shows, and closing one (the shown one moves to its neighbour, or home). Both layouts' strips use it. */
@@ -28,5 +29,17 @@ export function useOpenSessionTabs() {
 		},
 		[tabs, close, currentSessionId, navigate],
 	);
-	return { tabs, currentSessionId, closeTab };
+	/** Closing from the close button: the button is gone afterwards, so focus goes to the neighbouring session or the page. */
+	const closeTabWithFocus = useCallback(
+		(sessionId: string) => {
+			const neighbour = neighbourAfterClose(
+				tabs.map((t) => t.sessionId),
+				sessionId,
+			);
+			closeTab(sessionId);
+			focusAfterTabClose(neighbour);
+		},
+		[tabs, closeTab],
+	);
+	return { tabs, currentSessionId, closeTab, closeTabWithFocus };
 }

@@ -26,7 +26,49 @@ export const SESSION_FAILED_TEXT = "The session ended in failure, and no failure
 export const EARLIER_FAILURES_NOT_LOADED = "Earlier failures not loaded";
 
 type EventRow = Pick<SessionEvent, "id" | "eventType" | "content"> &
-	Partial<Pick<SessionEvent, "rawPayload">>;
+	Partial<Pick<SessionEvent, "rawPayload" | "toolName" | "toolInput">>;
+
+/** The whole failed-tool line, cut to about this many characters. */
+export const TOOL_FAILURE_TEXT_MAX = 120;
+const SUBJECT_MAX = 60;
+const ERROR_MIN = 24;
+/** Which input field says what a tool worked on, in the order they are tried. */
+const SUBJECT_FIELDS = ["command", "file_path", "path", "pattern", "url"] as const;
+
+const asRecord = (v: unknown): Record<string, unknown> | null =>
+	v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+
+/** The first non-blank line of a text (a failed command's stderr or a multi-line command run on for pages). */
+function firstLine(value: unknown): string | null {
+	if (typeof value !== "string") return null;
+	return value.split(/\r?\n/).find((line) => line.trim() !== "") ?? null;
+}
+
+/**
+ * "Bash `npm test` failed: exit code 1" from the failed call's own input and error, so the summary names what
+ * ran and why it failed, not only which tool. The command and error are host-reported text: controls and format
+ * characters are removed and each part is cut so the line stays one short line. Null when the row holds neither
+ * a tool name to build it from (the caller falls back to the row's content, which for a failed call is only "Failed: <tool>").
+ */
+export function toolFailureText(e: EventRow): string | null {
+	const raw = asRecord(e.rawPayload);
+	const tool = cleanHostText(e.toolName ?? raw?.tool_name, 40);
+	const input = asRecord(raw?.tool_input) ?? asRecord(e.toolInput);
+	let subject: string | null = null;
+	for (const field of SUBJECT_FIELDS) {
+		subject = cleanHostText(firstLine(input?.[field]), SUBJECT_MAX);
+		if (subject) break;
+	}
+	const head = tool
+		? subject
+			? `${tool} \`${subject.replaceAll("`", "'")}\` failed`
+			: `${tool} failed`
+		: null;
+	if (head === null) return null;
+	const room = Math.max(ERROR_MIN, TOOL_FAILURE_TEXT_MAX - head.length - 2);
+	const why = cleanHostText(firstLine(raw?.error), room);
+	return why ? `${head}: ${why}` : `${head}.`;
+}
 
 /**
  * What failed, from the rows the page holds (M7): failed prompt turns (not a turn a person stopped), failed
@@ -52,7 +94,10 @@ export function summarizeFailures(input: {
 		)
 		.sort((a, b) => b.id - a.id);
 	for (const e of failedEvents) {
-		const text = cleanHostText(e.content);
+		const text =
+			e.eventType === TOOL_FAILED_EVENT
+				? (toolFailureText(e) ?? cleanHostText(e.content))
+				: cleanHostText(e.content);
 		rows.push({
 			key: `event-${e.id}`,
 			kind: e.eventType === TURN_FAILED_EVENT ? "turn" : "tool",

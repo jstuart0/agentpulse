@@ -13,7 +13,7 @@ export function showsOpenSessionsRow(openCount: number): boolean {
  * own close button. Hidden while one session is open.
  */
 export function OpenSessionsRow() {
-	const { tabs, currentSessionId, closeTab } = useOpenSessionTabs();
+	const { tabs, currentSessionId, closeTabWithFocus } = useOpenSessionTabs();
 	if (!showsOpenSessionsRow(tabs.length)) return null;
 	return (
 		<nav
@@ -39,7 +39,7 @@ export function OpenSessionsRow() {
 							</Link>
 							<button
 								type="button"
-								onClick={() => closeTab(tab.sessionId)}
+								onClick={() => closeTabWithFocus(tab.sessionId)}
 								aria-label={`Close ${tab.displayName}`}
 								className="flex min-h-11 min-w-11 items-center justify-center rounded text-muted-foreground/70 hover:text-foreground md:min-h-8 md:min-w-8"
 							>

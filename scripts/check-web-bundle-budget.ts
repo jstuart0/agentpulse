@@ -147,7 +147,8 @@ export const BUDGETS: Budget[] = [
 	// seam, three lazy boundaries, the failure predicate and the panel attributes); the limit moved to 41,700.
 	{ chunk: "Tabs", maxGzip: 1_100, measured: 1_029 },
 	{ chunk: "CurrentSessionHeader", maxGzip: 4_800, measured: 4_680 },
-	{ chunk: "FailureSummary", maxGzip: 1_150, measured: 1_072 },
+	// Phase 2 review finding 4: a failed tool call names its command and first error line (about 330 bytes of text building).
+	{ chunk: "FailureSummary", maxGzip: 1_500, measured: 1_402 },
 	{ chunk: "OpenSessionsRow", maxGzip: 650, measured: 595 },
 	// AGEN-188 phase 3 (the release flip): the one-time "the default layout changed" strip and the small rules
 	// it shares with the boot work (a separate chunk, so the boot chunk and the strip load it once). The dashboard grew

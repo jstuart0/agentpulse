@@ -6,7 +6,7 @@ import { useUiPrefsStore } from "../stores/ui-prefs-store.js";
 
 /** The open-session strip: links to the sessions opened so far, each with its own close button (it is navigation, not a tab list: no tab owns a panel). */
 export function SessionTabs() {
-	const { tabs, currentSessionId, closeTab } = useOpenSessionTabs();
+	const { tabs, currentSessionId, closeTab, closeTabWithFocus } = useOpenSessionTabs();
 	const projectColorsEnabled = useUiPrefsStore((s) => s.projectColors);
 	// Tabs persisted before `cwd` was added to OpenTab don't carry the
 	// path. Fall back to the live session store so the color tint still
@@ -79,7 +79,7 @@ export function SessionTabs() {
 							</Link>
 							<button
 								type="button"
-								onClick={() => closeTab(tab.sessionId)}
+								onClick={() => closeTabWithFocus(tab.sessionId)}
 								aria-label={`Close ${tab.displayName}`}
 								className="flex min-h-11 min-w-11 items-center justify-center rounded text-muted-foreground/70 hover:text-foreground hover:bg-muted/60 opacity-60 group-hover:opacity-100 transition-opacity md:min-h-8 md:min-w-8"
 							>

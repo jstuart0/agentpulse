@@ -5,8 +5,10 @@ import {
 	EARLIER_FAILURES_NOT_LOADED,
 	MAX_FAILURES_SHOWN,
 	SESSION_FAILED_TEXT,
+	TOOL_FAILURE_TEXT_MAX,
 	failureHeadline,
 	summarizeFailures,
+	toolFailureText,
 } from "./failure-summary.js";
 
 const ev = (id: number, eventType: string, content: string, rawPayload?: unknown) =>
@@ -97,5 +99,70 @@ describe("hasFailureSignal", () => {
 		expect(hasFailureSignal([], [{ status: "failed" }], "active")).toBe(true);
 		expect(hasFailureSignal([{ eventType: "PostToolUseFailure" }], [], "active")).toBe(true);
 		expect(hasFailureSignal([{ eventType: "Stop" }], [{ status: "queued" }], "active")).toBe(false);
+	});
+});
+
+describe("failed tool calls name what ran and why (review finding 4)", () => {
+	const fail = (over: Record<string, unknown>) =>
+		({ id: 9, eventType: "PostToolUseFailure", content: "Failed: Bash", ...over }) as never;
+
+	test("command from the raw payload and the error's first line", () => {
+		const text = toolFailureText(
+			fail({
+				toolName: "Bash",
+				rawPayload: {
+					tool_input: { command: "bun test parser" },
+					error: "Exit code 1\n3 tests failed",
+				},
+			}),
+		);
+		expect(text).toBe("Bash `bun test parser` failed: Exit code 1");
+	});
+
+	test("the input column stands in when the raw payload has none", () => {
+		const text = toolFailureText(
+			fail({
+				toolName: "Read",
+				toolInput: { file_path: "/a/b.ts" },
+				rawPayload: { error: "ENOENT" },
+			}),
+		);
+		expect(text).toBe("Read `/a/b.ts` failed: ENOENT");
+	});
+
+	test("controls are stripped, long parts are cut, and the whole line stays near 120 characters", () => {
+		const text = toolFailureText(
+			fail({
+				toolName: "Bash",
+				rawPayload: {
+					tool_input: { command: `echo \u202e${"x".repeat(300)}` },
+					error: `\u0007${"e".repeat(400)}`,
+				},
+			}),
+		) as string;
+		expect(text.includes("\u0007") || text.includes("\u202e")).toBe(false);
+		expect(text.length).toBeLessThanOrEqual(TOOL_FAILURE_TEXT_MAX + 12);
+		expect(text.startsWith("Bash `echo ")).toBe(true);
+		expect(text).toContain("failed: ");
+	});
+
+	test("no error text: the sentence still ends cleanly; no tool name: the row's content is used", () => {
+		expect(toolFailureText(fail({ toolName: "Bash", rawPayload: {} }))).toBe("Bash failed.");
+		expect(toolFailureText(fail({ toolName: null, rawPayload: {} }))).toBeNull();
+		const m = summarizeFailures({
+			...base,
+			events: [fail({ toolName: null, content: "Exit code 2" })],
+		});
+		expect(m.items[0]?.text).toBe("Exit code 2");
+	});
+
+	test("the summary uses it, with the same jump target", () => {
+		const m = summarizeFailures({
+			...base,
+			events: [
+				fail({ toolName: "Bash", rawPayload: { tool_input: { command: "ls" }, error: "boom" } }),
+			],
+		});
+		expect(m.items[0]).toMatchObject({ kind: "tool", eventId: 9, text: "Bash `ls` failed: boom" });
 	});
 });

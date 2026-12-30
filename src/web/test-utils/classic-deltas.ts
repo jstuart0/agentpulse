@@ -121,6 +121,24 @@ const sectionTabDeltas = [
 	}),
 );
 
+/** Review finding 3: the session overflow menu is a disclosure, not an ARIA menu (no menu keyboard behind it). */
+const overflowDisclosureDeltas = [
+	"session-activity-header",
+	"session-changes-header",
+	"session-instructions-header",
+	"session-notes-header",
+	"session-overview-header",
+].map(
+	(golden): ClassicDelta => ({
+		id: `P2R3-overflow-disclosure:${golden}`,
+		golden,
+		reason:
+			"Phase 2 review finding 3: the 'More actions' button no longer claims aria-haspopup=\"menu\" (it has no menu keyboard); it is a disclosure (aria-expanded, aria-controls once open) with plain buttons, which also return focus to the button. Both layouts share the component.",
+		apply: (text) =>
+			text.replace(' aria-haspopup="menu" aria-expanded="false"', ' aria-expanded="false"'),
+	}),
+);
+
 const DASHBOARD_TAB =
 	/<button type="button"( title="[^"]*")? class="shrink-0 px-3 py-1\.5 text-xs font-medium rounded-md transition-colors ([^"]*)">(Active|Completed|Archived|All)<\/button>/g;
 
@@ -136,6 +154,7 @@ const SHELL_STRIP_ITEM =
 export const ALLOWED_CLASSIC_DELTAS: readonly ClassicDelta[] = [
 	...activityPillDeltas,
 	...sectionTabDeltas,
+	...overflowDisclosureDeltas,
 	{
 		id: "M4-dashboard-tablist",
 		golden: "dashboard",

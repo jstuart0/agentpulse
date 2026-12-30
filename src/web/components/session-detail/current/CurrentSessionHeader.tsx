@@ -88,7 +88,9 @@ export function CurrentSessionHeader(props: SessionHeaderProps & { view: HeaderV
 						renameBlockedReason={view.canRename ? null : RENAME_BLOCKED_REASON}
 					/>
 					<StatusBadge status={view.operationalStatus} className="flex-shrink-0" />
-					<AgentTypeBadge agentType={session.agentType} />
+					<span className="hidden md:inline-flex">
+						<AgentTypeBadge agentType={session.agentType} />
+					</span>
 					{props.ownerChip ? (
 						<span className="inline-flex min-w-0">
 							<OwnerChip chip={props.ownerChip} widthClass="max-w-[16rem]" />
