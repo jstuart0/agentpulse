@@ -67,6 +67,7 @@ on:
       - "src/server/db/analysis-*"
       - "src/server/services/retention-worklog*"
       - "src/server/routes/ai-worklog*"
+      - "src/server/routes/worklog-client-flow*"
       - "src/server/services/session-owner-admin.ts"
       # AGEN-164: usage and cost
       - "src/server/services/session-usage*"
