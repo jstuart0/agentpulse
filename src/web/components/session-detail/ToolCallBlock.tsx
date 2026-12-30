@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { lineDiff } from "../../../shared/line-diff.js";
 import type { SessionEvent } from "../../../shared/types.js";
+import { DiffLines } from "./DiffLines.js";
 
 const MAX_INLINE_LINES = 20;
 const MAX_INLINE_CHARS = 1200;
@@ -78,40 +80,25 @@ function headerLabel(toolName: string): string {
 	return toolName;
 }
 
-function renderDiff(
-	oldStr: string,
-	newStr: string,
-): {
-	added: number;
-	removed: number;
-	lines: Array<{ kind: "add" | "remove" | "context"; text: string }>;
-} {
-	// Minimal line-level diff — good enough for quick visual, not a full LCS diff.
-	// For common Edit use case (replacing a small contiguous block), this shows
-	// all old lines as removed followed by all new lines as added.
-	const oldLines = oldStr.split("\n");
-	const newLines = newStr.split("\n");
-	const lines: Array<{ kind: "add" | "remove" | "context"; text: string }> = [];
-	let shared = 0;
-	while (
-		shared < oldLines.length &&
-		shared < newLines.length &&
-		oldLines[shared] === newLines[shared]
-	)
-		shared++;
-	for (let i = 0; i < shared; i++) lines.push({ kind: "context", text: oldLines[i] });
-	for (let i = shared; i < oldLines.length; i++) lines.push({ kind: "remove", text: oldLines[i] });
-	for (let i = shared; i < newLines.length; i++) lines.push({ kind: "add", text: newLines[i] });
-	const added = lines.filter((l) => l.kind === "add").length;
-	const removed = lines.filter((l) => l.kind === "remove").length;
-	return { added, removed, lines };
-}
+/** Past this many characters of old and new text together, the diff isn't worked out in the page. */
+export const MAX_DIFF_INPUT_CHARS = 256 * 1024;
 
 function DiffView({ oldStr, newStr }: { oldStr: string; newStr: string }) {
 	const [expanded, setExpanded] = useState(false);
-	const { added, removed, lines } = renderDiff(oldStr, newStr);
+	const diff = useMemo(
+		() => (oldStr.length + newStr.length > MAX_DIFF_INPUT_CHARS ? null : lineDiff(oldStr, newStr)),
+		[oldStr, newStr],
+	);
+	if (!diff) {
+		return (
+			<div className="font-mono text-[12px] leading-5 text-muted-foreground">
+				<span className="mr-1">⎿</span>
+				Too large to compare here
+			</div>
+		);
+	}
+	const { added, removed, lines } = diff;
 	const shouldCollapse = !expanded && lines.length > MAX_INLINE_LINES;
-	const displayed = shouldCollapse ? lines.slice(0, MAX_INLINE_LINES) : lines;
 	const summary =
 		[
 			added > 0 ? `Added ${added} line${added === 1 ? "" : "s"}` : null,
@@ -127,23 +114,7 @@ function DiffView({ oldStr, newStr }: { oldStr: string; newStr: string }) {
 				{summary}
 			</div>
 			<div className="mt-1 pl-4 border-l border-border/50">
-				{displayed.map((line, idx) => (
-					<div
-						key={idx}
-						className={
-							line.kind === "add"
-								? "text-emerald-400"
-								: line.kind === "remove"
-									? "text-red-400"
-									: "text-muted-foreground"
-						}
-					>
-						<span className="inline-block w-4 text-center select-none opacity-60">
-							{line.kind === "add" ? "+" : line.kind === "remove" ? "-" : " "}
-						</span>
-						<span className="whitespace-pre-wrap break-all">{line.text}</span>
-					</div>
-				))}
+				<DiffLines lines={lines} limit={expanded ? lines.length : MAX_INLINE_LINES} />
 				{shouldCollapse && (
 					<button
 						type="button"
