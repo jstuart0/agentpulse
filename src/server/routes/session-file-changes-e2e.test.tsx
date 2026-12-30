@@ -19,10 +19,18 @@ const { config } = await import("../config.js");
 const { initializeDatabase } = await import("../db/client.js");
 const { ingest, getInFlightCount } = await import("./ingest.js");
 const { sessionsRouter } = await import("./sessions.js");
+const { supervisorsAgentRouter } = await import("./supervisors.js");
+const { createSupervisorEnrollmentToken } = await import("../auth/supervisor-auth.js");
+const { seedOwnedLaunch } = await import("../test-utils/owned-launch.js");
+const { deleteAllSupervisors } = await import("../services/__test_supervisors.js");
+const { REPLAY_HEADER } = await import("../../shared/hook-headers.js");
 const { _resetBucketsForTest } = await import("../middleware/hook-rate-limit.js");
 const { _resetEventDedupForTest } = await import("../services/event-dedup.js");
 
-const app = new Hono().route("/api/v1", ingest).route("/api/v1", sessionsRouter);
+const app = new Hono()
+	.route("/api/v1", supervisorsAgentRouter)
+	.route("/api/v1", ingest)
+	.route("/api/v1", sessionsRouter);
 const originalDisableAuth = config.disableAuth;
 
 beforeAll(async () => {
@@ -31,7 +39,8 @@ beforeAll(async () => {
 	_resetBucketsForTest();
 	_resetEventDedupForTest();
 });
-afterAll(() => {
+afterAll(async () => {
+	await deleteAllSupervisors();
 	(config as Record<string, unknown>).disableAuth = originalDisableAuth;
 });
 
@@ -220,5 +229,96 @@ describe("hook posts come back from both file-change reads", () => {
 		expect(buildSections(fromPage(index))[0]?.files[0]?.counts).toBe(
 			"1 edit · Notebook cell deleted",
 		);
+	});
+});
+
+/** Registers a host that owns `sessionId` and posts one event to it as a late replay. */
+async function postLateEvent(sessionId: string, event: Record<string, unknown>) {
+	const { token } = await createSupervisorEnrollmentToken(`fc-${crypto.randomUUID()}`, null, null);
+	const id = crypto.randomUUID();
+	const json = { "Content-Type": "application/json" };
+	const registered = await app.request("/api/v1/supervisors/register", {
+		method: "POST",
+		headers: json,
+		body: JSON.stringify({
+			hostName: "fc-host",
+			platform: "linux",
+			arch: "x64",
+			version: "1.0.0",
+			enrollmentToken: token,
+			id,
+		}),
+	});
+	const { supervisorCredential } = (await registered.json()) as { supervisorCredential: string };
+	await seedOwnedLaunch(sessionId, id);
+	const res = await app.request(`/api/v1/supervisors/${id}/managed-sessions/${sessionId}/events`, {
+		method: "POST",
+		headers: { ...json, Authorization: `Bearer ${supervisorCredential}`, [REPLAY_HEADER]: "1" },
+		body: JSON.stringify({ events: [event] }),
+	});
+	expect(res.status).toBe(200);
+}
+
+describe("which rows start a group", () => {
+	const hooks = (sessionId: string) => {
+		const base = { session_id: sessionId, cwd: "/repo" };
+		return {
+			prompt: (prompt?: string) =>
+				post("claude_code", { ...base, hook_event_name: "UserPromptSubmit", prompt }),
+			edit: (path: string) =>
+				post("claude_code", {
+					...base,
+					hook_event_name: "PostToolUse",
+					tool_name: "Edit",
+					tool_input: { file_path: path, old_string: "a", new_string: "b" },
+					tool_use_id: `call-${path}`,
+					tool_response: { success: true },
+				}),
+		};
+	};
+	const groups = async (sessionId: string) => {
+		const index = await get<FileChangeIndex>(`/sessions/${sessionId}/file-changes`);
+		return buildSections(fromPage(index))
+			.map((s) => ({
+				excerpt: index.prompts.find((p) => s.key === String(p.eventId))?.excerpt ?? null,
+				files: s.files.map((f) => f.path).sort(),
+			}))
+			.reverse();
+	};
+
+	test("a prompt with no text does; one that was never sent can't", async () => {
+		const sessionId = `fc-e2e-${crypto.randomUUID()}`;
+		const agent = hooks(sessionId);
+		await agent.prompt("first");
+		await agent.edit("a.ts");
+		// An image-only prompt that no hook reports leaves no row, so this edit stays under "first".
+		await agent.edit("b.ts");
+		await agent.prompt();
+		await agent.edit("c.ts");
+		expect(await groups(sessionId)).toEqual([
+			{ excerpt: "first", files: ["a.ts", "b.ts"] },
+			{ excerpt: null, files: ["c.ts"] },
+		]);
+	});
+
+	test("a late InteractivePromptObserved row never does", async () => {
+		const sessionId = `fc-e2e-${crypto.randomUUID()}`;
+		const agent = hooks(sessionId);
+		await agent.prompt("first");
+		await agent.edit("a.ts");
+		await postLateEvent(sessionId, {
+			eventType: "InteractivePromptObserved",
+			category: "prompt",
+			content: "typed earlier",
+			rawPayload: { source: "host_terminal" },
+		});
+		await agent.edit("b.ts");
+		const timeline = await get<{ events: { eventType: string; category: string }[] }>(
+			`/sessions/${sessionId}`,
+		);
+		expect(timeline.events).toContainEqual(
+			expect.objectContaining({ eventType: "InteractivePromptObserved", category: "prompt" }),
+		);
+		expect(await groups(sessionId)).toEqual([{ excerpt: "first", files: ["a.ts", "b.ts"] }]);
 	});
 });
