@@ -87,7 +87,7 @@ async function reconnect(): Promise<void> {
 	await flush();
 }
 
-const ids = (rows: Array<{ sessionId: string }> | null | undefined) =>
+const ids = (rows: readonly { sessionId: string }[] | null | undefined) =>
 	rows?.map((r) => r.sessionId);
 
 describe("the session list", () => {

@@ -36,7 +36,7 @@ afterEach(() => {
 	undo();
 });
 
-function session(over: Partial<Session> & Record<string, unknown> = {}): Session {
+function session(over: Record<string, unknown> = {}): Session {
 	return {
 		sessionId: "s-1",
 		agentType: "codex_cli",
