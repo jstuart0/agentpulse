@@ -927,7 +927,7 @@ export async function applyManagedTurnBoundaries(
 			: last.agent === "claude_code"
 				? sql`= 'claude_code'`
 				: sql`= 'codex_cli'`;
-	await db
+	const written = await db
 		.update(sessions)
 		.set(updates)
 		.where(
@@ -935,7 +935,10 @@ export async function applyManagedTurnBoundaries(
 				eq(sessions.sessionId, sessionId),
 				sql`coalesce((select ${launchRequests.agentType} from ${launchRequests} where ${launchRequests.launchCorrelationId} = ${sessions.sessionId}), ${sessions.agentType}) ${agents}`,
 			),
-		);
+		)
+		.returning({ id: sessions.id });
+	// Nothing was written (another runtime's session, or no row): nothing changed, so nothing is announced.
+	if (written.length === 0) return null;
 	return { change: last.change, at: now };
 }
 

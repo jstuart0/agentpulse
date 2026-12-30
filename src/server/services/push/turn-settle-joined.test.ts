@@ -130,6 +130,8 @@ const spin = async (turns = 50) => {
  * Waits for a condition that depends on real I/O (a database round trip, an HTTP hop), re-checking on each
  * event-loop turn and every millisecond; it fails the test instead of hanging. It is not a delay: a passing run
  * returns the moment the condition holds.
+ * It must never gate a negative assertion ("nothing was sent"): a condition that never becomes true is a timeout
+ * here, and "nothing arrived yet" proves nothing. Use `ticks()` (everything in flight finished) for those.
  */
 async function until(condition: () => boolean, what: string): Promise<void> {
 	const deadline = performance.now() + 10_000;

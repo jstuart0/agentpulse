@@ -314,7 +314,8 @@ async function retryOnce(sessionId: string, generation: number, info: SettledInf
 	}
 }
 
-let ingestQueueProbe: (sessionId: string) => boolean = () => false;
+const NO_INGEST_QUEUE_PROBE = () => false;
+let ingestQueueProbe: (sessionId: string) => boolean = NO_INGEST_QUEUE_PROBE;
 
 /** The ingest route registers its queue probe here, so this module need not import the route. */
 export function setIngestQueueProbe(probe: (sessionId: string) => boolean): void {
@@ -392,8 +393,13 @@ export function _resetTurnSettleForTest(): void {
 	pendingFires.clear();
 	dropCounts.clear();
 	lastDropLogAt = Number.NEGATIVE_INFINITY;
-	ingestQueueProbe = () => false;
+	ingestQueueProbe = NO_INGEST_QUEUE_PROBE;
 	settledListener = null;
+}
+
+/** Test seam: whether the ingest route has registered its queue probe (the default says "never busy"). */
+export function _hasIngestQueueProbeForTest(): boolean {
+	return ingestQueueProbe !== NO_INGEST_QUEUE_PROBE;
 }
 
 /** Test seam: how many candidates are armed. */

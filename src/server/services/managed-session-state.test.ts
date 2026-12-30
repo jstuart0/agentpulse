@@ -523,6 +523,22 @@ describe("settle: managed turns arm and cancel the Your turn candidate", () => {
 		setSystemTime();
 	});
 
+	test("settle: a turn report whose guarded write matched no row arms nothing and announces nothing", async () => {
+		await mkSession("mt-other");
+		await seedOwnedLaunch("mt-other", "sup-1", { agentType: "claude_code" });
+		await appendManagedSessionEvents("sup-1", "mt-other", [completed]);
+		await ticks();
+		expect(count("turn_ended", "mt-other")).toBe(0);
+		await clock.advance(31_000);
+		await ticks();
+		expect(count("turn_completed", "mt-other")).toBe(0);
+		// Positive control: the same report on a Codex launch is announced.
+		await managed("mt-codex");
+		await appendManagedSessionEvents("sup-1", "mt-codex", [completed]);
+		await ticks();
+		expect(count("turn_ended", "mt-codex")).toBe(1);
+	});
+
 	test("settle: a managed turn end arms and a managed turn start cancels", async () => {
 		await managed("mt-end");
 		await managed("mt-start");
