@@ -24,8 +24,8 @@ import {
 } from "../services/service-keys.js";
 import { ProtectedSettingError, upsertSetting } from "../services/settings-service.js";
 import {
+	collectsUiLayouts,
 	getTelemetryDiagnostics,
-	isTelemetryEnabled,
 	sendTelemetryNow,
 	withoutUiLayouts,
 } from "../services/telemetry.js";
@@ -63,7 +63,7 @@ settingsRouter.get("/settings", async (c) => {
 		}
 		// Read-side drop (second line): an opted-out instance never returns layout counts from a payload saved earlier.
 		result[row.key] =
-			row.key === TELEMETRY_LAST_PAYLOAD_SETTING && !isTelemetryEnabled()
+			row.key === TELEMETRY_LAST_PAYLOAD_SETTING && !collectsUiLayouts()
 				? withoutUiLayouts(row.value)
 				: row.value;
 	}

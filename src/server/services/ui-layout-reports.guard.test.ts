@@ -36,9 +36,40 @@ describe("layout tables", () => {
 		).toBe(true);
 	});
 
-	test("the cap lock id differs from every other advisory lock id", () => {
-		const others = [PG_ADVISORY_LOCK_ID, PG_RETENTION_LOCK_ID, 0xa9e1a917];
-		expect(others).not.toContain(UI_LAYOUT_CAP_LOCK_ID);
-		expect(new Set(others).size).toBe(others.length);
+	test("the cap lock id differs from every other advisory lock id declared in the server source", () => {
+		// Derived from source, not listed: every numeric `...LOCK_ID`/`lockId`/`LOCK_NAMESPACE` constant.
+		const DECLARATION =
+			/\b(\w*(?:LOCK_ID|LOCK_NAMESPACE|lockId))\s*=\s*(0x[0-9a-fA-F_]+|\d[\d_]*)\b/g;
+		const declared: Array<{ name: string; value: number; file: string }> = [];
+		for (const file of new Glob("server/**/*.ts").scanSync({ cwd: SRC, absolute: true })) {
+			if (/\.test\.ts$/.test(file)) continue;
+			const text = readFileSync(file, "utf8");
+			for (const m of text.matchAll(DECLARATION)) {
+				declared.push({
+					name: m[1] as string,
+					value: Number((m[2] as string).replaceAll("_", "")),
+					file: relative(SRC, file),
+				});
+			}
+		}
+		const names = declared.map((d) => d.name);
+		// Population floor and named members (the scan can't silently find nothing).
+		expect(declared.length).toBeGreaterThanOrEqual(5);
+		for (const name of [
+			"PG_ADVISORY_LOCK_ID",
+			"PG_RETENTION_LOCK_ID",
+			"UI_LAYOUT_CAP_LOCK_ID",
+			"lockId",
+			"FORK_TOOL_DETAIL_LOCK_NAMESPACE",
+		]) {
+			expect(names).toContain(name);
+		}
+		// The imported constants are what the scan read.
+		const byName = new Map(declared.map((d) => [d.name, d.value]));
+		expect(byName.get("PG_ADVISORY_LOCK_ID")).toBe(PG_ADVISORY_LOCK_ID);
+		expect(byName.get("PG_RETENTION_LOCK_ID")).toBe(PG_RETENTION_LOCK_ID);
+		expect(byName.get("UI_LAYOUT_CAP_LOCK_ID")).toBe(UI_LAYOUT_CAP_LOCK_ID);
+		const values = declared.map((d) => d.value);
+		expect(values.length).toBe(new Set(values).size);
 	});
 });

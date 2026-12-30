@@ -2,7 +2,7 @@ import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { type AuthUser, getAuthUser, requireAuth } from "../auth/middleware.js";
 import { refuseUnsafeJsonMutation, requireOperatorScope } from "../auth/route-scope-policy.js";
-import { isTelemetryEnabled } from "../services/telemetry.js";
+import { collectsUiLayouts } from "../services/telemetry.js";
 import {
 	UI_LAYOUTS,
 	UI_LAYOUT_REASONS,
@@ -84,9 +84,9 @@ uiLayoutRouter.post(
 		const body = parseBody(raw);
 		if (!body) return c.json({ error: "invalid_body" }, 400);
 
-		// Opted out (DO_NOT_TRACK or AGENTPULSE_TELEMETRY=off, read from the environment, so it takes a restart):
-		// nothing is stored and nothing is counted.
-		if (!isTelemetryEnabled()) return c.body(null, 204);
+		// Opted out (DO_NOT_TRACK, AGENTPULSE_TELEMETRY=off or AGENTPULSE_TELEMETRY_UI_LAYOUTS=off, read from the
+		// environment, so it takes a restart): nothing is stored and nothing is counted.
+		if (!collectsUiLayouts()) return c.body(null, 204);
 
 		const identity = identityOf(
 			(c.get("authUser") as AuthUser | undefined) ?? (await getAuthUser(c)),
@@ -102,7 +102,16 @@ uiLayoutRouter.post(
 			return rateLimited(c, callerLimiter.msUntilWindowEnds(identity));
 		}
 
-		await recordUiLayout({ identity, ...body });
+		try {
+			await recordUiLayout({ identity, ...body });
+		} catch (err) {
+			// The client ignores every outcome. The log line names the error class only: a failed statement's
+			// message carries its bound parameters, which include the identity.
+			console.error(
+				"[ui-layout] store failed:",
+				err instanceof Error ? err.constructor.name : typeof err,
+			);
+		}
 		return c.body(null, 204);
 	},
 );

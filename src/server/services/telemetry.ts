@@ -73,6 +73,11 @@ export function sendsUiLayouts(): boolean {
 	return UI_LAYOUTS_IN_PING;
 }
 
+/** Whether layout counts are collected, stored and sent: telemetry is on and the field flag is not `off`. */
+export function collectsUiLayouts(): boolean {
+	return isTelemetryEnabled() && sendsUiLayouts();
+}
+
 type TelemetryEventKind = "first_boot" | "heartbeat";
 export type TelemetryInstallClass = "production" | "self_hosted_real" | "dev" | "test" | "ci";
 export type TelemetryReleaseChannel = "stable" | "prerelease" | "dev";
@@ -154,6 +159,11 @@ function detectInstallClass(releaseChannel: TelemetryReleaseChannel): TelemetryI
 async function getSettingValue<T>(key: string): Promise<T | null> {
 	const [existing] = await getDb().select().from(settings).where(eq(settings.key, key)).limit(1);
 	return (existing?.value as T | undefined) ?? null;
+}
+
+/** `settings.value` is NOT NULL, so "no value" is no row (a null write failed after a successful ping). */
+async function clearSettingValue(key: string): Promise<void> {
+	await getDb().delete(settings).where(eq(settings.key, key));
 }
 
 async function setSettingValue(key: string, value: unknown): Promise<void> {
@@ -247,7 +257,7 @@ async function markAttempt(ping: TelemetryPing): Promise<void> {
 
 async function markSuccess(ping: TelemetryPing): Promise<void> {
 	await setSettingValue(LAST_SUCCESS_AT_KEY, ping.timestamp);
-	await setSettingValue(LAST_ERROR_KEY, null);
+	await clearSettingValue(LAST_ERROR_KEY);
 	if (ping.event_kind === "first_boot") {
 		await setSettingValue(FIRST_BOOT_SENT_AT_KEY, ping.timestamp);
 	}
@@ -262,7 +272,7 @@ export async function sendTelemetryNow(): Promise<{ ok: true } | { ok: false; er
 	try {
 		const collected = await collectPing();
 		// An opted-out instance never carries layout counts, whichever path asked for the ping.
-		const ping = isTelemetryEnabled() ? collected : withoutUiLayouts(collected);
+		const ping = collectsUiLayouts() ? collected : withoutUiLayouts(collected);
 		await markAttempt(ping);
 
 		const response = await fetch(TELEMETRY_ENDPOINT, {
@@ -295,12 +305,12 @@ export function withoutUiLayouts<T>(payload: T): T {
 }
 
 /**
- * While opted out (`DO_NOT_TRACK=1` or `AGENTPULSE_TELEMETRY=off`, env only, so opting out takes a restart):
- * both layout tables are emptied and `ui_layouts` is removed from the saved last payload with one
+ * While opted out (`DO_NOT_TRACK=1`, `AGENTPULSE_TELEMETRY=off`, or `AGENTPULSE_TELEMETRY_UI_LAYOUTS=off`, env
+ * only, so opting out takes a restart): both layout tables are emptied and `ui_layouts` is removed from the saved last payload with one
  * read-modify-write (a payload without the field is left alone). Run at boot and on each retention pass.
  */
 export async function enforceUiLayoutOptOut(): Promise<void> {
-	if (isTelemetryEnabled()) return;
+	if (collectsUiLayouts()) return;
 	await clearUiLayoutData();
 	const saved = await getSettingValue<Record<string, unknown>>(LAST_PAYLOAD_KEY);
 	if (saved && typeof saved === "object" && UI_LAYOUTS_FIELD in saved) {
@@ -310,6 +320,7 @@ export async function enforceUiLayoutOptOut(): Promise<void> {
 
 export async function getTelemetryDiagnostics(): Promise<TelemetryDiagnostics> {
 	const enabled = isTelemetryEnabled();
+	const collecting = collectsUiLayouts();
 	const lastPayload = await getSettingValue<TelemetryPing>(LAST_PAYLOAD_KEY);
 	return {
 		enabled,
@@ -325,18 +336,20 @@ export async function getTelemetryDiagnostics(): Promise<TelemetryDiagnostics> {
 		lastError: await getSettingValue<string>(LAST_ERROR_KEY),
 		lastEventKind: await getSettingValue<TelemetryEventKind>(LAST_EVENT_KIND_KEY),
 		// Second line: an opted-out instance never returns the field, even from a payload saved before it opted out.
-		lastPayload: enabled ? lastPayload : withoutUiLayouts(lastPayload),
-		uiLayouts: enabled ? await readUiLayoutCounts() : null,
+		lastPayload: collecting ? lastPayload : withoutUiLayouts(lastPayload),
+		uiLayouts: collecting ? await readUiLayoutCounts() : null,
 		initialPingDelayMs: INITIAL_PING_DELAY_MS,
 		pingIntervalMs: PING_INTERVAL_MS,
 	};
 }
 
 export function startTelemetry(): void {
-	if (!isTelemetryEnabled()) {
+	if (!collectsUiLayouts()) {
 		void enforceUiLayoutOptOut().catch((err) => {
 			console.error("[telemetry] opt-out cleanup failed:", err);
 		});
+	}
+	if (!isTelemetryEnabled()) {
 		console.log("[telemetry] Disabled (set AGENTPULSE_TELEMETRY=off or DO_NOT_TRACK=1)");
 		return;
 	}

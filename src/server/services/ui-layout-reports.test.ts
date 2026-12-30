@@ -1,6 +1,7 @@
 /** Layout reports (AGEN-188): the write path, the cap, counts, prune and retention, on SQLite and (under AGENTPULSE_TEST_BACKEND=postgres) Postgres. */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
+import postgres from "postgres";
 import "../db/__test_db.js";
 
 const { config } = await import("../config.js");
@@ -125,36 +126,115 @@ describe("the 10,000-row cap", () => {
 		expect(await counter("refused_over_cap")).toBe(0);
 	});
 
-	// Two connections: the cap lock held by one transaction blocks the other's count-and-insert until it commits.
-	pgTest("the advisory lock serializes a count-and-insert on Postgres", async () => {
-		await fill(svc.UI_LAYOUT_REPORT_CAP - 1);
-		let release: () => void = () => {};
-		const held = new Promise<void>((r) => {
-			release = r;
-		});
-		let locked: () => void = () => {};
-		const lockTaken = new Promise<void>((r) => {
-			locked = r;
-		});
-		const holder = getDb().transaction(async (tx) => {
-			// biome-ignore lint/suspicious/noExplicitAny: Postgres-only; the SQLite transaction type has no execute
-			await (tx as any).execute(sql`SELECT pg_advisory_xact_lock(${svc.UI_LAYOUT_CAP_LOCK_ID})`);
-			locked();
-			await held;
-		});
-		await lockTaken;
-		let done = false;
-		const writer = svc
-			.recordUiLayout({ identity: "blocked", layout: "current", reason: "load" })
-			.then((r) => {
-				done = true;
-				return r;
+	// A raw second connection plays "transaction one": it has already done step 1 (the UPDATE, 0 rows), holds
+	// the cap lock and has inserted its identity, uncommitted. recordUiLayout then runs as transaction two and
+	// parks on the lock (seen in pg_locks, no sleeps); only then does one commit.
+	async function behindHeldCapLock<T>(
+		holderIdentity: string,
+		start: () => Promise<T>,
+		whileParked?: () => Promise<void>,
+	): Promise<T> {
+		const url = process.env.DATABASE_URL ?? "";
+		const holder = postgres(url, { max: 1, idle_timeout: 5, onnotice: () => {} });
+		const monitor = postgres(url, { max: 1, idle_timeout: 5, onnotice: () => {} });
+		try {
+			await holder.unsafe("BEGIN");
+			const updated = await holder.unsafe(
+				"UPDATE ui_layout_reports SET layout = 'current' WHERE identity = $1 RETURNING identity",
+				[holderIdentity],
+			);
+			expect(updated).toHaveLength(0);
+			await holder.unsafe("SELECT pg_advisory_xact_lock($1)", [svc.UI_LAYOUT_CAP_LOCK_ID]);
+			const [{ n }] = (await holder.unsafe(
+				"SELECT count(*)::int AS n FROM ui_layout_reports",
+			)) as Array<{
+				n: number;
+			}>;
+			expect(n).toBe(svc.UI_LAYOUT_REPORT_CAP - 1);
+			await holder.unsafe(
+				"INSERT INTO ui_layout_reports (identity, layout, reported_at) VALUES ($1, 'current', $2)",
+				[holderIdentity, toDbTimestamp(new Date())],
+			);
+
+			let settled = false;
+			const second = start().finally(() => {
+				settled = true;
 			});
-		await new Promise((r) => setTimeout(r, 300));
-		expect(done).toBe(false);
-		release();
-		await holder;
-		expect(await writer).toBe("stored");
+			const deadline = Date.now() + 30_000;
+			for (;;) {
+				const [{ waiting }] = (await monitor.unsafe(
+					"SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted AND locktype = 'advisory'",
+				)) as Array<{ waiting: number }>;
+				if (waiting >= 1) break;
+				if (settled) throw new Error("the second transaction finished while the lock was held");
+				if (Date.now() > deadline)
+					throw new Error("the second transaction never waited for the lock");
+			}
+			expect(settled).toBe(false);
+			await whileParked?.();
+			await holder.unsafe("COMMIT");
+			return await second;
+		} finally {
+			await holder.unsafe("ROLLBACK").catch(() => {});
+			await holder.end({ timeout: 1 });
+			await monitor.end({ timeout: 1 });
+		}
+	}
+
+	pgTest(
+		"a waiter for the same identity another transaction just inserted refreshes it and is not refused",
+		async () => {
+			await fill(svc.UI_LAYOUT_REPORT_CAP - 1);
+			const result = await behindHeldCapLock("X", () =>
+				svc.recordUiLayout({ identity: "X", layout: "classic", reason: "load" }),
+			);
+			expect(result).toBe("stored");
+			const [row] = await getDb()
+				.select()
+				.from(uiLayoutReports)
+				.where(eq(uiLayoutReports.identity, "X"));
+			expect(row?.layout).toBe("classic");
+			expect(await counter("refused_over_cap")).toBe(0);
+			expect(await rowCount()).toBe(svc.UI_LAYOUT_REPORT_CAP);
+		},
+	);
+
+	pgTest(
+		"a waiter for a different new identity finds the cap reached and is refused and counted",
+		async () => {
+			await fill(svc.UI_LAYOUT_REPORT_CAP - 1);
+			const result = await behindHeldCapLock("X", () =>
+				svc.recordUiLayout({ identity: "Y", layout: "classic", reason: "load" }),
+			);
+			expect(result).toBe("refused_over_cap");
+			expect(await counter("refused_over_cap")).toBe(1);
+			expect(await rowCount()).toBe(svc.UI_LAYOUT_REPORT_CAP);
+			const rows = await getDb()
+				.select()
+				.from(uiLayoutReports)
+				.where(eq(uiLayoutReports.identity, "Y"));
+			expect(rows).toHaveLength(0);
+		},
+	);
+});
+
+describe("a table already over the cap (10,003 rows)", () => {
+	test("an existing identity refreshes, a new one is refused, and only the new one moves the counter", async () => {
+		await fill(svc.UI_LAYOUT_REPORT_CAP + 3);
+		expect(
+			await svc.recordUiLayout({ identity: "fill-7", layout: "classic", reason: "load" }),
+		).toBe("stored");
+		expect(await counter("refused_over_cap")).toBe(0);
+		expect(await svc.recordUiLayout({ identity: "fresh", layout: "classic", reason: "load" })).toBe(
+			"refused_over_cap",
+		);
+		expect(await counter("refused_over_cap")).toBe(1);
+		expect(await rowCount()).toBe(svc.UI_LAYOUT_REPORT_CAP + 3);
+		const [row] = await getDb()
+			.select()
+			.from(uiLayoutReports)
+			.where(eq(uiLayoutReports.identity, "fill-7"));
+		expect(row?.layout).toBe("classic");
 	});
 });
 
