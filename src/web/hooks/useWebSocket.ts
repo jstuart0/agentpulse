@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { BROWSER_WS_PATH } from "../lib/paths.js";
-import { turnStoppedNotification } from "../lib/turn-stopped-notification.js";
+import { hiddenTabNotification, notifyEveryTurn } from "../lib/turn-stopped-notification.js";
 import { useConnectionStore } from "../stores/connection-store.js";
 import { useDashboardScopeStore } from "../stores/dashboard-scope-store.js";
 import { useEventStore } from "../stores/event-store.js";
@@ -117,11 +117,14 @@ export function useWebSocket(enabled = true) {
 							.sessions.some((existing) => existing.sessionId === session.sessionId);
 						const plan = planSessionMessage(session, wasInStore, socketContext());
 
-						// Notify when a session stops working. It can't tell how the turn ended, so it says "stopped".
-						if (wasWorking && !session.isWorking && document.hidden && plan.notify) {
-							const note = turnStoppedNotification(session);
-							sendNotification(note.title, note.body);
-						}
+						// With "Notify on every turn" on: each working-to-idle change says "stopped" (it can't tell how
+						// the turn ended). Otherwise the settled frame below is the one notification.
+						const note = hiddenTabNotification(
+							{ type: "session_updated", session },
+							{ hidden: document.hidden, inScope: plan.notify, wasWorking },
+							notifyEveryTurn(),
+						);
+						if (note) sendNotification(note.title, note.body);
 
 						workingRef.current.set(session.sessionId, session.isWorking);
 						applySessionUpdate(session);
@@ -142,6 +145,22 @@ export function useWebSocket(enabled = true) {
 							addLiveEvent(msg.data);
 						}
 						break;
+					case "turn_settled": {
+						const stored = useSessionStore
+							.getState()
+							.sessions.find((existing) => existing.sessionId === msg.data.sessionId);
+						const note = hiddenTabNotification(
+							{ type: "turn_settled" },
+							{
+								hidden: document.hidden,
+								inScope: stored ? planSessionMessage(stored, true, socketContext()).notify : false,
+								stored,
+							},
+							notifyEveryTurn(),
+						);
+						if (note) sendNotification(note.title, note.body);
+						break;
+					}
 					case "inbox_changed":
 						useInboxSignalStore.getState().bump();
 						break;

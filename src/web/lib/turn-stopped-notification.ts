@@ -37,3 +37,61 @@ export function turnStoppedNotification(session: StoppedSession): BrowserNotific
 		? { title: `${name} stopped`, body: `In ${directory}` }
 		: { title: `${name} stopped` };
 }
+
+export function turnSettledNotification(session: StoppedSession): BrowserNotification {
+	const name = clean(session.displayName ?? "") || session.sessionId.slice(0, SHORT_ID_CHARS);
+	const directory = lastDirectory(session.cwd);
+	return directory
+		? { title: `${name}: your turn`, body: `In ${directory}` }
+		: { title: `${name}: your turn` };
+}
+
+/** This browser's own choice: "Notify on every turn" replaces the settled "your turn" notification. */
+export const NOTIFY_EVERY_TURN_KEY = "agentpulse-notify-every-turn";
+
+export function notifyEveryTurn(): boolean {
+	try {
+		return window.localStorage.getItem(NOTIFY_EVERY_TURN_KEY) === "true";
+	} catch {
+		return false;
+	}
+}
+
+export function setNotifyEveryTurn(on: boolean): void {
+	try {
+		window.localStorage.setItem(NOTIFY_EVERY_TURN_KEY, on ? "true" : "false");
+	} catch {
+		// Ignore storage failures: the choice just isn't remembered.
+	}
+}
+
+export interface HiddenTabState {
+	hidden: boolean;
+	/** Whether the viewer may be told about this session (`planSessionMessage(...).notify`). */
+	inScope: boolean;
+	/** For a `turn_settled` frame: the session as the store holds it, undefined when it isn't there. */
+	stored?: StoppedSession;
+	/** For a `session_updated` frame: whether the previous update of this session had it working. */
+	wasWorking?: boolean;
+}
+
+export type HiddenTabMessage =
+	| { type: "turn_settled" }
+	| { type: "session_updated"; session: StoppedSession & { isWorking: boolean } };
+
+/**
+ * What a hidden tab shows for one frame. Exactly one notification per turn: "your turn" on the settled frame, or,
+ * when this browser opted in to every turn, "stopped" on each working-to-idle change, and nothing from the other.
+ */
+export function hiddenTabNotification(
+	msg: HiddenTabMessage,
+	state: HiddenTabState,
+	everyTurn: boolean,
+): BrowserNotification | null {
+	if (!state.hidden || !state.inScope) return null;
+	if (msg.type === "turn_settled") {
+		return everyTurn || !state.stored ? null : turnSettledNotification(state.stored);
+	}
+	if (!everyTurn || !state.wasWorking || msg.session.isWorking) return null;
+	return turnStoppedNotification(msg.session);
+}

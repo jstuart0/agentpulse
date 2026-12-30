@@ -1,5 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { notifyEveryTurn, setNotifyEveryTurn } from "../lib/turn-stopped-notification.js";
 import {
+	NOTIFY_EVERY_TURN_ROW,
 	aiSettingsHref,
 	panelAnchorId,
 	panelFromSearch,
@@ -79,5 +81,39 @@ describe("the updates panel (AGEN-155)", () => {
 		expect(panelAnchorId("updates")).toBe("settings-updates");
 		expect(resolvePanel("updates", { account: false })).toBe("updates");
 		expect(panelToReveal("?panel=updates", { account: false, ai: false })).toBe("updates");
+	});
+});
+
+describe("notify on every turn toggle", () => {
+	const g = globalThis as unknown as Record<string, unknown>;
+	const saved = { window: g.window, localStorage: g.localStorage };
+	const store = new Map<string, string>();
+	beforeEach(() => {
+		store.clear();
+		g.window = globalThis;
+		g.localStorage = {
+			getItem: (key: string) => store.get(key) ?? null,
+			setItem: (key: string, value: string) => void store.set(key, value),
+		};
+	});
+	afterEach(() => {
+		for (const [key, value] of Object.entries(saved)) {
+			if (value === undefined) delete g[key];
+			else g[key] = value;
+		}
+	});
+
+	test("it is off until chosen, on after the toggle, off again after the next, in this browser's storage", () => {
+		expect(notifyEveryTurn()).toBe(false);
+		setNotifyEveryTurn(true);
+		expect(notifyEveryTurn()).toBe(true);
+		expect(store.get("agentpulse-notify-every-turn")).toBe("true");
+		setNotifyEveryTurn(false);
+		expect(notifyEveryTurn()).toBe(false);
+	});
+
+	test("the row says what it does and that it is this browser's", () => {
+		expect(NOTIFY_EVERY_TURN_ROW.label).toBe("Notify on every turn");
+		expect(NOTIFY_EVERY_TURN_ROW.detail).toContain("This browser only.");
 	});
 });

@@ -69,6 +69,10 @@ async function finishedAfterWorking(socket: FakeSocket, session: (working: boole
 	await deliver(socket, { type: "session_updated", data: { session: session(false) } });
 }
 
+const storage = new Map<string, string>();
+const setEveryTurn = (on: boolean) =>
+	storage.set("agentpulse-notify-every-turn", on ? "true" : "false");
+
 const realGlobals: Record<string, unknown> = {};
 let hook: ReturnType<typeof renderHook<boolean, unknown>>;
 let socket: FakeSocket;
@@ -78,7 +82,13 @@ afterAll(() => removeDomStubs());
 
 beforeEach(async () => {
 	const g = globalThis as unknown as Record<string, unknown>;
-	for (const key of ["WebSocket", "Notification", "location"]) realGlobals[key] = g[key];
+	for (const key of ["WebSocket", "Notification", "location", "localStorage"])
+		realGlobals[key] = g[key];
+	storage.clear();
+	g.localStorage = {
+		getItem: (key: string) => storage.get(key) ?? null,
+		setItem: (key: string, value: string) => void storage.set(key, value),
+	};
 	g.WebSocket = FakeSocket;
 	g.Notification = FakeNotification;
 	g.location = { protocol: "http:", host: "app.test" };
@@ -106,6 +116,8 @@ afterEach(async () => {
 });
 
 describe("desktop notification when a session stops working in a hidden tab (it says stopped, never finished)", () => {
+	beforeEach(() => setEveryTurn(true));
+
 	test("the viewer's own session notifies under Everyone", async () => {
 		await finishedAfterWorking(socket, (w) => row("s-mine", ME, w));
 		expect(notifications.map((n) => n.title)).toEqual(["s-mine stopped"]);
@@ -319,6 +331,7 @@ describe("a machine filter on the dashboard", () => {
 	});
 
 	test("which machine is on screen doesn't decide who is notified", async () => {
+		setEveryTurn(true);
 		useDashboardScopeStore.setState({ host: "edge-02" });
 		await finishedAfterWorking(socket, (w) => onMachine("s-mine", "build-01", w));
 		expect(notifications.map((n) => n.title)).toEqual(["s-mine stopped"]);
@@ -344,6 +357,41 @@ describe("inbox_changed", () => {
 		await deliver(socket, { type: "inbox_changed", data: { at: "2026-10-01T00:00:00Z" } });
 		expect(useInboxSignalStore.getState().version).toBe(before + 1);
 		expect(useSessionStore.getState().sessions).toEqual([]);
+		expect(notifications).toEqual([]);
+	});
+});
+
+describe("the settled frame and the every-turn opt-in (one notification per turn)", () => {
+	const settled = (sessionId: string) => ({ type: "turn_settled", data: { sessionId } });
+	const created = async (session: unknown) => {
+		await deliver(socket, { type: "session_created", data: { session } });
+		notifications.length = 0; // the "New session" notice isn't what these tests are about
+	};
+
+	test("a hidden tab says 'your turn' on the settled frame, and a working-to-idle change alone says nothing", async () => {
+		await created(row("s-mine", ME, false));
+		await finishedAfterWorking(socket, (w) => row("s-mine", ME, w));
+		expect(notifications).toEqual([]);
+		await deliver(socket, settled("s-mine"));
+		expect(notifications).toEqual([{ title: "s-mine: your turn", body: "In proj" }]);
+	});
+
+	test("every-turn on: one notification per full turn", async () => {
+		setEveryTurn(true);
+		await created(row("s-mine", ME, false));
+		await finishedAfterWorking(socket, (w) => row("s-mine", ME, w));
+		await deliver(socket, settled("s-mine"));
+		expect(notifications.map((n) => n.title)).toEqual(["s-mine stopped"]);
+	});
+
+	test("a visible tab, someone else's session, and a session not in the store give nothing", async () => {
+		await created(row("s-mine", ME, false));
+		await created(row("s-hers", ALICE, false));
+		setDocumentHidden(false);
+		await deliver(socket, settled("s-mine"));
+		setDocumentHidden(true);
+		await deliver(socket, settled("s-hers"));
+		await deliver(socket, settled("s-unknown"));
 		expect(notifications).toEqual([]);
 	});
 });

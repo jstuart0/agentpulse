@@ -1064,6 +1064,7 @@ export type WsMessageType =
 	| "new_event"
 	| "stats_updated"
 	| "inbox_changed"
+	| "turn_settled"
 	| "heartbeat";
 
 export interface WsMessage {
