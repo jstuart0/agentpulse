@@ -7,6 +7,24 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Migration `0028_analysis_worklog_edits`, both dialects, applied at boot: new tables `analysis_worklog_edits` and `analysis_worklog_standing`, and the column `ai_analysis_runs.last_edit_version`. Only the server needs upgrading.
+- Rolling back below it requires deleting the rows of both new tables first, which destroys every saved edit. See [Upgrading to migration 0028](deploy/k8s/README.md#upgrading-to-migration-0028-sqlite-and-postgres-work-log-editing).
+
+### Added
+
+- **Edit the daily work log (same Labs flag, `analysisReports`).** Edit your own day's log as plain text, keep earlier versions, choose which one is in use, and delete any edit you saved. The last 20 edits of each generated log are kept, up to 64,000 characters each. An edit is removed with the log it came from. **What you type is stored as typed: passwords and keys are not masked**, and in team mode an admin can read saved versions (logged). API keys and MCP can't read or write them. Capability `analysisWorklogEdit`. (AGEN-166)
+
+### Changed
+
+- On a day's work log, **Copy** now gives plain text (links and `@` signs broken up, no list of sessions that weren't read) instead of escaped markdown. **Download** of a generated log is unchanged.
+- The work log's list of days now shows a day you can't fully read as removed, as opening it already did.
+
+### Fixed
+
+- A work-log date that doesn't exist, such as month 13, now answers `400 invalid_date` instead of a server error.
+
 ## [0.14.0] — 2026-12-29
 
 ### Upgrade notes

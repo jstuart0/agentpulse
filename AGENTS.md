@@ -180,6 +180,14 @@ Do NOT use `503 / ai_kill_switch_active` — that code was never shipped.
 - `GET /api/v1/sessions/:id/usage` and `DELETE /api/v1/sessions/:id/usage` — one session's per-model rows; the delete clears them (admin only)
 - `POST /api/v1/hooks/usage` — token counts from the Codex observer or the relay (ingest key)
 
+**Daily work log (a signed-in person only, never an API key; needs the Labs flag `analysisReports`):**
+- `GET /api/v1/ai/worklog/days` and `GET /api/v1/ai/worklog/days/:date` — the days with a log, and one day's version in use (a team admin may add `?subject=user:<id>`, audited)
+- `GET /api/v1/ai/worklog/days/:date/versions/:runId` (`?edit=<id>`) — one generated log or saved edit
+- `POST /api/v1/ai/worklog/days/:date/edits` — `{ runId, baseToken, text }`; saves a version and puts it in use
+- `PUT /api/v1/ai/worklog/days/:date/standing` — `{ runId, editId, baseToken }`; chooses the version in use (`editId: null` is the generated log)
+- `DELETE /api/v1/ai/worklog/days/:date/edits/:editId?baseToken=<token>|none` — removes one saved edit; only the person whose log it is may write
+- `GET`/`PUT /api/v1/ai/worklog/settings` and `POST /api/v1/ai/worklog/days/:date/generate`
+
 **Projects:**
 - `GET /api/v1/projects` — List projects, full detail (`manage`-scoped only)
 - `GET /api/v1/projects/summary` — Observe-safe project list (id/name/defaults, redacted `githubRepoUrl`)
