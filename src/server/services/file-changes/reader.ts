@@ -538,7 +538,7 @@ function firstPatchLines(files: readonly RecordedFileChange[], max: number): Rec
 	let left = max;
 	return files.map((file) => ({
 		...file,
-		blocks: file.blocks.flatMap((block) => {
+		blocks: file.blocks.flatMap((block): RecordedFileChange["blocks"] => {
 			if (block.kind !== "patch") return [block];
 			const lines = block.lines.slice(0, left);
 			left -= lines.length;

@@ -388,7 +388,8 @@ let linkedSqlite: string | undefined;
 function sqliteVersion(): string {
 	if (linkedSqlite === undefined) {
 		const db = new Database(":memory:");
-		linkedSqlite = (db.query("SELECT sqlite_version() AS v").get() as { v: string }).v;
+		// A private in-memory database, not the app's: nothing here runs on Postgres.
+		linkedSqlite = String(db.query("SELECT sqlite_version()").values()[0]?.[0]);
 		db.close();
 	}
 	return linkedSqlite;

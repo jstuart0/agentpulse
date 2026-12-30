@@ -291,7 +291,7 @@ describe("useFileChanges: reading", () => {
 	test("load older appends from the cursor and says how many prompts it added", async () => {
 		pages = [indexPage([prompt(10)], [edit(11)], 10), indexPage([prompt(1)], [edit(2)])];
 		const h = await mount();
-		let added: number | null = null;
+		let added: unknown = null;
 		await act(async () => {
 			added = await h.value().actions.loadOlder();
 		});

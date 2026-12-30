@@ -84,6 +84,8 @@
  * session page only the lazy boundary and its panel branch, the newest-edit check with the shared file-change
  * module it reads, the tab button's scroll into view and the "Too different" note: SessionDetailPage measured
  * 40,770, so its limit moved to 41,100 (measured + about 330). index is 122,041 and was not moved.
+ * AGEN-183 review fixes (markers and buttons for edits missing from an open file, focus on what a button
+ * brings, spoken notices, the quiet-stretch note) measured SessionChangesTab 7,901. Its limit moved to 8,200.
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -109,7 +111,7 @@ export interface Finding {
 export const BUDGETS: Budget[] = [
 	{ chunk: "SessionDetailPage", maxGzip: 41_100, measured: 40_770 },
 	{ chunk: "SessionSummaryTab", maxGzip: 12_500, measured: 11_582 },
-	{ chunk: "SessionChangesTab", maxGzip: 7_400, measured: 7_004 },
+	{ chunk: "SessionChangesTab", maxGzip: 8_200, measured: 7_901 },
 	{ chunk: "CodexApprovalCard", maxGzip: 15_300, measured: 15_022 },
 	{ chunk: "SessionTakeoverCard", maxGzip: 8_200, measured: 7_904 },
 	// AGEN-164: +200 over the quick-launch limit (27,200). It pays for the usage overview and the card chip lazy
