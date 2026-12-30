@@ -5,6 +5,7 @@ import type { LaunchRequest, SupervisorRecord } from "../../shared/types.js";
 import { HostUpdateNotice } from "../components/HostUpdateNotice.js";
 import { InsecureCookiesNotice } from "../components/InsecureCookiesNotice.js";
 import { LabsBadge } from "../components/LabsBadge.js";
+import { LayoutSwitchPanelSlot } from "../components/LayoutSwitchSlot.js";
 import { AccountPanel } from "../components/settings/AccountPanel.js";
 import { AdminSettingsGroup } from "../components/settings/AdminSettingsGroup.js";
 import { AiSettingsPanel } from "../components/settings/AiSettingsPanel.js";
@@ -227,6 +228,7 @@ export function SettingsPage() {
 						</button>
 					</div>
 					<ProjectColorsToggle />
+					<LayoutSwitchPanelSlot />
 				</section>
 			</>
 		),

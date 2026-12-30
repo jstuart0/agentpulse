@@ -21,8 +21,8 @@
  *   - Layout use (UI usability campaign), once the server flag below is on: how many identities reported each
  *     layout (Classic or Current) in the last 30 days, and how many switched to Classic. Counts only, clamped
  *     integers, self-reported by browsers; no id, name or key leaves the server. With auth off every browser
- *     reports as one identity ("local"), so an auth-off instance counts as one. The field is off by default
- *     (`UI_LAYOUTS_IN_PING`) until the collection worker accepts it. While opted out nothing is stored: the
+ *     reports as one identity ("local"), so an auth-off instance counts as one.  The field is on by default
+ *     (`UI_LAYOUTS_IN_PING`). While opted out nothing is stored: the
  *     reports and counters are emptied at boot and on each retention pass, and the field is removed from the
  *     saved last payload (and never returned by diagnostics or `GET /settings`).
  *
@@ -58,10 +58,10 @@ const LAST_EVENT_KIND_KEY = "telemetry:last_event_kind";
 const LAST_PAYLOAD_KEY = "telemetry:last_payload";
 
 /**
- * Whether the ping carries `ui_layouts`. Off until the collection worker accepts the field (Phase 6 of the
- * campaign); `AGENTPULSE_TELEMETRY_UI_LAYOUTS=on` turns it on, read on every ping.
+ * Whether the ping carries `ui_layouts`. On: the collection worker accepts the field. Opting out of telemetry
+ * still suppresses it entirely; `AGENTPULSE_TELEMETRY_UI_LAYOUTS=off` turns just this field off, read on every ping.
  */
-export const UI_LAYOUTS_IN_PING = false;
+export const UI_LAYOUTS_IN_PING = true;
 
 /** The saved last payload's field, and the only key of it this module ever strips. */
 const UI_LAYOUTS_FIELD = "ui_layouts";

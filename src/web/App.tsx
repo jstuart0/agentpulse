@@ -4,6 +4,7 @@ import { Toaster } from "sonner";
 import { Layout } from "./components/Layout.js";
 import { ServerUnreachableNotice } from "./components/ServerUnreachableNotice.js";
 import { useIdentityRecheck } from "./hooks/useIdentityRecheck.js";
+import { useLayoutReporting } from "./hooks/useLayoutReporting.js";
 import { useOwnershipUi } from "./hooks/useOwnershipUi.js";
 import { useNotificationPermission, useWebSocket } from "./hooks/useWebSocket.js";
 import { api } from "./lib/api.js";
@@ -159,6 +160,7 @@ export function App() {
 		"app";
 	useWebSocket(appReady);
 	useIdentityRecheck(appReady);
+	useLayoutReporting(appReady);
 
 	useEffect(() => {
 		void loadUser();

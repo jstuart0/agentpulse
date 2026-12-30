@@ -238,29 +238,29 @@ describe("opt-out", () => {
 });
 
 describe("what leaves the server", () => {
-	test("the ping carries counts only (never an identity) once the server flag is on, and nothing while it is off or opted out", async () => {
+	test("the ping carries counts only (never an identity); the field flag, and opting out, each remove it", async () => {
 		const key = await seedKey("ul-exposure", ["manage"]);
 		await post(bearer(key.key));
-		const off = await telemetry.collectPing();
-		expect(off.ui_layouts).toBeUndefined();
 
-		process.env.AGENTPULSE_TELEMETRY_UI_LAYOUTS = "on";
+		const on = await telemetry.collectPing();
+		expect(on.ui_layouts).toEqual({
+			current: 0,
+			classic: 1,
+			switched_to_classic: 1,
+			window_days: 30,
+		});
+		expect(JSON.stringify(on)).not.toContain(key.id);
+		const diag = await telemetry.getTelemetryDiagnostics();
+		expect(JSON.stringify(diag)).not.toContain(key.id);
+		const admin = await seedKey("ul-exp-admin", ["manage"]);
+		const status = await app.request("/api/v1/telemetry/status", { headers: bearer(admin.key) });
+		expect(JSON.stringify(await status.json())).not.toContain(key.id);
+		const all = await app.request("/api/v1/settings", { headers: bearer(admin.key) });
+		expect(JSON.stringify(await all.json())).not.toContain(key.id);
+
+		process.env.AGENTPULSE_TELEMETRY_UI_LAYOUTS = "off";
 		try {
-			const on = await telemetry.collectPing();
-			expect(on.ui_layouts).toEqual({
-				current: 0,
-				classic: 1,
-				switched_to_classic: 1,
-				window_days: 30,
-			});
-			expect(JSON.stringify(on)).not.toContain(key.id);
-			const diag = await telemetry.getTelemetryDiagnostics();
-			expect(JSON.stringify(diag)).not.toContain(key.id);
-			const admin = await seedKey("ul-exp-admin", ["manage"]);
-			const status = await app.request("/api/v1/telemetry/status", { headers: bearer(admin.key) });
-			expect(JSON.stringify(await status.json())).not.toContain(key.id);
-			const all = await app.request("/api/v1/settings", { headers: bearer(admin.key) });
-			expect(JSON.stringify(await all.json())).not.toContain(key.id);
+			expect((await telemetry.collectPing()).ui_layouts).toBeUndefined();
 		} finally {
 			Reflect.deleteProperty(process.env, "AGENTPULSE_TELEMETRY_UI_LAYOUTS");
 		}

@@ -17,6 +17,7 @@ import { useLabsStore } from "../stores/labs-store.js";
 import { useUserStore } from "../stores/user-store.js";
 import { DbSplitWarningBanner } from "./DbSplitWarningBanner.js";
 import { LabsBadge } from "./LabsBadge.js";
+import { LayoutSwitchDrawerSlot } from "./LayoutSwitchSlot.js";
 import { SessionTabs } from "./SessionTabs.js";
 import { TopBar } from "./TopBar.js";
 import { UpdateBadge } from "./UpdateBadge.js";
@@ -327,6 +328,7 @@ export function Layout() {
 										{item.label}
 									</NavLink>
 								))}
+								<LayoutSwitchDrawerSlot onDone={() => setMobileMenuOpen(false)} />
 								{user && (
 									<button
 										type="button"
