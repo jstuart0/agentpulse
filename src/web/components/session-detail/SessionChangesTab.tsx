@@ -284,7 +284,7 @@ function File({
 				onClick={() => actions.toggle(row.key)}
 				className="flex min-h-[44px] w-full items-start gap-2 px-2 py-2 text-left hover:bg-accent/50 md:min-h-0"
 			>
-				<span aria-hidden="true" className="w-3 shrink-0 text-muted-foreground">
+				<span aria-hidden="true" className="w-3 shrink-0 text-xs text-muted-foreground">
 					{open ? "▾" : "▸"}
 				</span>
 				<span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3">
