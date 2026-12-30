@@ -7,12 +7,13 @@ import { useInboxSignalStore } from "../stores/inbox-signal-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { _resetIdentityRecheckForTest, useUserStore } from "../stores/user-store.js";
 import {
+	fireVisibilityChange,
 	installDomStubs,
 	removeDomStubs,
 	renderHook,
 	setDocumentHidden,
 } from "../test-utils/render-hook.js";
-import { useWebSocket } from "./useWebSocket.js";
+import { INBOX_READ_MIN_GAP_MS, _setInboxReadGapForTest, useWebSocket } from "./useWebSocket.js";
 
 const ME = "me-id";
 const ALICE = "alice-id";
@@ -240,7 +241,10 @@ describe("a socket that reconnects re-asks who the viewer is", () => {
 		meCalls = 0;
 		_resetIdentityRecheckForTest();
 		useConnectionStore.setState({ lastConnectedAt: null });
-		globalThis.fetch = (() => {
+		globalThis.fetch = ((url: string) => {
+			if (!String(url).includes("/auth/me")) {
+				return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
+			}
 			meCalls += 1;
 			return Promise.resolve(
 				new Response(
@@ -419,8 +423,49 @@ describe("New session notifications are this browser's opt-in", () => {
 	});
 });
 
+/** A fetch stub that answers the inbox and the session detail read, and counts each. */
+const server = {
+	inbox: [] as unknown[],
+	inboxCalls: 0,
+	sessionCalls: [] as string[],
+	sessions: new Map<string, unknown>(),
+	inboxFails: false,
+};
+const realFetch = globalThis.fetch;
+function installServerStub() {
+	server.inbox = [];
+	server.inboxCalls = 0;
+	server.sessionCalls = [];
+	server.sessions = new Map();
+	server.inboxFails = false;
+	globalThis.fetch = (async (url: string) => {
+		const json = (body: unknown, status = 200) =>
+			new Response(JSON.stringify(body), {
+				status,
+				headers: { "content-type": "application/json" },
+			});
+		if (String(url).includes("/ai/inbox")) {
+			server.inboxCalls++;
+			if (server.inboxFails) return json({ error: "boom" }, 500);
+			return json({ items: server.inbox, total: server.inbox.length, byKind: {} });
+		}
+		const id = decodeURIComponent(String(url).split("/sessions/")[1] ?? "");
+		server.sessionCalls.push(id);
+		const session = server.sessions.get(id);
+		return session ? json({ session, events: [] }) : json({ error: "not_found" }, 404);
+	}) as unknown as typeof fetch;
+}
+const flush = () =>
+	act(async () => {
+		for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0));
+	});
+
 describe("a settled turn for a session the list leaves out (own-session policy, not the list)", () => {
 	const settled = (sessionId: string) => ({ type: "turn_settled", data: { sessionId } });
+	beforeEach(installServerStub);
+	afterEach(() => {
+		globalThis.fetch = realFetch;
+	});
 
 	test("the viewer's own session on another machine than the one on screen still says 'your turn'", async () => {
 		useDashboardScopeStore.setState({ host: "edge-02" });
@@ -429,16 +474,41 @@ describe("a settled turn for a session the list leaves out (own-session policy, 
 		expect(useSessionStore.getState().sessions).toEqual([]);
 		notifications.length = 0;
 		await deliver(socket, settled("s-mine"));
+		await flush();
 		expect(notifications.map((n) => n.title)).toEqual(["s-mine: your turn"]);
+		expect(server.sessionCalls).toEqual([]);
 	});
 
-	test("someone else's session, and a session no frame has ever shown, say nothing in team mode", async () => {
-		await deliver(socket, {
-			type: "session_updated",
-			data: { session: row("s-hers", ALICE, false) },
-		});
+	test("a team-mode cache miss makes one authorized read and applies the own-session policy to it", async () => {
+		server.sessions.set("s-mine", { ...row("s-mine", ME, false), machine: "build-01" });
+		server.sessions.set("s-hers", row("s-hers", ALICE, false));
+		await deliver(socket, settled("s-mine"));
 		await deliver(socket, settled("s-hers"));
-		await deliver(socket, settled("s-never-seen"));
+		await flush();
+		expect(notifications.map((n) => n.title)).toEqual(["s-mine: your turn"]);
+		expect(server.sessionCalls).toEqual(["s-mine", "s-hers"]);
+	});
+
+	test("a failed or refused read never notifies", async () => {
+		await deliver(socket, settled("s-gone")); // 404
+		await flush();
+		expect(notifications).toEqual([]);
+		expect(server.sessionCalls).toEqual(["s-gone"]);
+	});
+
+	test("solo needs no read: there is no owner to judge", async () => {
+		useUserStore.setState({ mode: "solo", userId: null } as never);
+		await deliver(socket, settled("s-any"));
+		await flush();
+		expect(notifications.map((n) => n.title)).toEqual(["s-any: your turn"]);
+		expect(server.sessionCalls).toEqual([]);
+	});
+
+	test("a visible tab reads nothing", async () => {
+		setDocumentHidden(false);
+		await deliver(socket, settled("s-mine"));
+		await flush();
+		expect(server.sessionCalls).toEqual([]);
 		expect(notifications).toEqual([]);
 	});
 });
@@ -450,36 +520,20 @@ describe("a session that needs the person: a hidden tab hears it, on by default"
 	});
 	const update = (session: unknown) => ({ type: "session_updated", data: { session } });
 	const inboxChanged = { type: "inbox_changed", data: { at: "2026-10-01T00:10:00Z" } };
-	const flush = () =>
-		act(async () => {
-			for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
-		});
-	const hitl = (id: string, sessionId: string, openedAt = "2026-10-01T00:09:30Z") => ({
+	const hitl = (id: string, sessionId: string) => ({
 		kind: "hitl",
 		id,
 		sessionId,
-		sessionName: sessionId,
-		openedAt,
+		sessionName: `name-${sessionId}`,
+		openedAt: "2026-10-01T00:09:30Z",
 	});
-	let inboxItems: unknown[] = [];
-	let inboxCalls = 0;
-	const realFetch = globalThis.fetch;
 	beforeEach(() => {
-		inboxItems = [];
-		inboxCalls = 0;
-		globalThis.fetch = (async () => {
-			inboxCalls++;
-			return new Response(
-				JSON.stringify({ items: inboxItems, total: inboxItems.length, byKind: {} }),
-				{
-					status: 200,
-					headers: { "content-type": "application/json" },
-				},
-			);
-		}) as unknown as typeof fetch;
+		installServerStub();
+		_setInboxReadGapForTest(0);
 	});
 	afterEach(() => {
 		globalThis.fetch = realFetch;
+		_setInboxReadGapForTest(INBOX_READ_MIN_GAP_MS);
 	});
 
 	test("a permission wait opening on the viewer's session notifies a hidden tab, with every-turn off", async () => {
@@ -487,14 +541,27 @@ describe("a session that needs the person: a hidden tab hears it, on by default"
 		expect(notifications).toEqual([{ title: "s-mine needs your approval", body: "In proj" }]);
 	});
 
-	test("the same wait redelivered, or a second update of it, gives no second notification; a new wait does", async () => {
+	test("the same wait redelivered gives no second notification; a new wait id does", async () => {
 		await deliver(socket, update(waiting("s-mine", ME, ["t1"])));
 		await deliver(socket, update(waiting("s-mine", ME, ["t1"])));
-		await deliver(socket, update(waiting("s-mine", ME, ["t1"], 0)));
 		expect(notifications).toHaveLength(1);
 		await deliver(socket, update(row("s-mine", ME, true)));
 		await deliver(socket, update(waiting("s-mine", ME, ["t2"])));
 		expect(notifications).toHaveLength(2);
+	});
+
+	test("resolving a while b remains does not alert; a third id does; the anonymous count only when it rises", async () => {
+		await deliver(socket, update(waiting("s-mine", ME, ["a", "b"])));
+		expect(notifications).toHaveLength(1);
+		await deliver(socket, update(waiting("s-mine", ME, ["b"])));
+		expect(notifications).toHaveLength(1);
+		await deliver(socket, update(waiting("s-mine", ME, ["b", "c"])));
+		expect(notifications).toHaveLength(2);
+		await deliver(socket, update(waiting("s-mine", ME, ["b", "c"], 1)));
+		expect(notifications).toHaveLength(3);
+		await deliver(socket, update(waiting("s-mine", ME, ["b", "c"], 1)));
+		await deliver(socket, update(waiting("s-mine", ME, ["b", "c"], 0)));
+		expect(notifications).toHaveLength(3);
 	});
 
 	test("an anonymous wait counts, and every-turn on doesn't change it", async () => {
@@ -519,33 +586,90 @@ describe("a session that needs the person: a hidden tab hears it, on by default"
 		expect(notifications.map((n) => n.title)).toEqual(["s-hers-2 needs your approval"]);
 	});
 
-	test("a watcher request opening on the viewer's session notifies a hidden tab, once", async () => {
-		await deliver(socket, update(row("s-mine", ME, false)));
-		inboxItems = [hitl("h1", "s-mine")];
+	test("a watcher request is announced from the inbox item itself, with no session in the list or the frames", async () => {
+		await act(async () => fireVisibilityChange(true)); // baseline: nothing open yet
+		await flush();
+		notifications.length = 0;
+		server.inbox = [hitl("h1", "s-unseen")];
 		await deliver(socket, inboxChanged);
 		await flush();
-		expect(notifications).toEqual([{ title: "s-mine needs your reply", body: "In proj" }]);
+		expect(notifications.map((n) => n.title)).toEqual(["name-s-unseen needs your reply"]);
+		expect(server.sessionCalls).toEqual([]);
+	});
+
+	test("the same request is announced once, a second request is announced too", async () => {
+		await act(async () => fireVisibilityChange(true));
+		await flush();
+		server.inbox = [hitl("h1", "s-1")];
+		await deliver(socket, inboxChanged);
+		await flush();
 		await deliver(socket, inboxChanged);
 		await flush();
 		expect(notifications).toHaveLength(1);
-		inboxItems = [hitl("h1", "s-mine"), hitl("h2", "s-mine")];
+		server.inbox = [hitl("h1", "s-1"), hitl("h2", "s-1")];
 		await deliver(socket, inboxChanged);
 		await flush();
 		expect(notifications).toHaveLength(2);
 	});
 
-	test("a visible tab doesn't even ask the inbox; an old request and someone else's say nothing", async () => {
+	test("a request that was already open when the tab went hidden is never announced; one opened after is", async () => {
 		setDocumentHidden(false);
-		inboxItems = [hitl("h1", "s-mine")];
-		await deliver(socket, inboxChanged);
+		server.inbox = [hitl("h-open", "s-1")];
+		await act(async () => fireVisibilityChange(true)); // the hide records what is open
 		await flush();
-		expect(inboxCalls).toBe(0);
-		setDocumentHidden(true);
-		await deliver(socket, update(row("s-mine", ME, false)));
-		await deliver(socket, update(row("s-hers", ALICE, false)));
-		inboxItems = [hitl("h-old", "s-mine", "2026-09-30T00:00:00Z"), hitl("h-hers", "s-hers")];
-		await deliver(socket, inboxChanged);
+		await deliver(socket, inboxChanged); // an unrelated change
 		await flush();
 		expect(notifications).toEqual([]);
+		server.inbox = [hitl("h-open", "s-1"), hitl("h-new", "s-2")];
+		await deliver(socket, inboxChanged);
+		await flush();
+		expect(notifications.map((n) => n.title)).toEqual(["name-s-2 needs your reply"]);
+	});
+
+	test("a visible tab, or a tab without notification permission, reads nothing", async () => {
+		setDocumentHidden(false);
+		await deliver(socket, inboxChanged);
+		await flush();
+		expect(server.inboxCalls).toBe(0);
+		setDocumentHidden(true);
+		(globalThis as unknown as { Notification: { permission: string } }).Notification.permission =
+			"denied";
+		try {
+			await deliver(socket, inboxChanged);
+			await act(async () => fireVisibilityChange(true));
+			await flush();
+			expect(server.inboxCalls).toBe(0);
+		} finally {
+			(globalThis as unknown as { Notification: { permission: string } }).Notification.permission =
+				"granted";
+		}
+	});
+
+	test("a burst coalesces into one read in flight plus one trailing read, and a failed read says nothing", async () => {
+		await act(async () => fireVisibilityChange(true));
+		await flush();
+		const before = server.inboxCalls;
+		server.inbox = [hitl("h1", "s-1")];
+		await act(async () => {
+			for (let i = 0; i < 6; i++) socket.onmessage?.({ data: JSON.stringify(inboxChanged) });
+		});
+		await flush();
+		expect(server.inboxCalls - before).toBeLessThanOrEqual(2);
+		expect(notifications).toHaveLength(1);
+		server.inboxFails = true;
+		await deliver(socket, inboxChanged);
+		await flush();
+		expect(notifications).toHaveLength(1);
+	});
+
+	test("reads are at most one per gap: a second change inside the gap waits for it", async () => {
+		_setInboxReadGapForTest(60_000);
+		await act(async () => fireVisibilityChange(true));
+		await flush();
+		const before = server.inboxCalls;
+		await deliver(socket, inboxChanged);
+		await deliver(socket, inboxChanged);
+		await flush();
+		expect(server.inboxCalls - before).toBe(0);
 	});
 });

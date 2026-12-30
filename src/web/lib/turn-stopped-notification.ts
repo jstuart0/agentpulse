@@ -101,11 +101,12 @@ const BLOCKED_TRACKER_LIMIT = 1000;
 
 /**
  * Remembers which waits were already announced, so one wait gives one notification however many times its
- * session is redelivered. A wait is the session's outstanding permission ids (and anonymous count) and an
- * opened watcher request's id; it is forgotten when it clears.
+ * session is redelivered. A permission wait is announced only when an id appears that the previous update
+ * didn't have, or when the anonymous count goes up: resolving one of two waits is not a new wait. Watcher
+ * request ids are remembered as seen in every tab state, and only an id never seen is announced.
  */
 export function createBlockedTracker() {
-	const permission = new Map<string, string>();
+	const permission = new Map<string, { ids: Set<string>; anon: number }>();
 	const watcher = new Set<string>();
 	return {
 		/** True when this update opens a wait not announced before. Call it for every update, hidden tab or not. */
@@ -114,31 +115,36 @@ export function createBlockedTracker() {
 				| { ids?: unknown; anon?: unknown }
 				| null
 				| undefined;
-			const ids = Array.isArray(wait?.ids) ? wait.ids.map(String).sort() : [];
-			const anon = typeof wait?.anon === "number" ? wait.anon : 0;
-			if (ids.length === 0 && anon <= 0) {
+			const ids = new Set(Array.isArray(wait?.ids) ? wait.ids.map(String) : []);
+			const anon = typeof wait?.anon === "number" && wait.anon > 0 ? wait.anon : 0;
+			const before = permission.get(session.sessionId);
+			if (ids.size === 0 && anon === 0) {
 				permission.delete(session.sessionId);
 				return false;
 			}
-			const signature = `${ids.join(",")}|${anon}`;
-			if (permission.get(session.sessionId) === signature) return false;
 			permission.delete(session.sessionId);
-			permission.set(session.sessionId, signature);
+			permission.set(session.sessionId, { ids, anon });
 			if (permission.size > BLOCKED_TRACKER_LIMIT) {
 				const oldest = permission.keys().next().value;
 				if (oldest !== undefined) permission.delete(oldest);
 			}
-			return true;
+			if (!before) return true;
+			const added = [...ids].some((id) => !before.ids.has(id));
+			return added || anon > before.anon;
 		},
-		/** True the first time a watcher request id is seen. */
-		watcherOpened(requestId: string): boolean {
-			if (watcher.has(requestId)) return false;
-			watcher.add(requestId);
-			if (watcher.size > BLOCKED_TRACKER_LIMIT) {
-				const oldest = watcher.values().next().value;
-				if (oldest !== undefined) watcher.delete(oldest);
+		/** Marks every id seen and returns those never seen before, in the order given. */
+		unseenWatcherIds(requestIds: readonly string[]): string[] {
+			const fresh: string[] = [];
+			for (const id of requestIds) {
+				if (watcher.has(id)) continue;
+				watcher.add(id);
+				fresh.push(id);
+				if (watcher.size > BLOCKED_TRACKER_LIMIT) {
+					const oldest = watcher.values().next().value;
+					if (oldest !== undefined) watcher.delete(oldest);
+				}
 			}
-			return true;
+			return fresh;
 		},
 	};
 }
