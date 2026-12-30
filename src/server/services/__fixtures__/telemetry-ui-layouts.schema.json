@@ -1,0 +1,17 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema#",
+	"$id": "agentpulse-telemetry-ping-ui-layouts",
+	"title": "The ui_layouts field of an AgentPulse telemetry ping",
+	"description": "Counts of identities (never ids) by layout over the last window_days days. Kept equal to what collectPing emits (telemetry-ping.test.ts) and to what the collection worker's validateUiLayouts reads: it requires the three counts as finite numbers, floors and clamps each to [0, 1,000,000], and drops every other key (window_days included).",
+	"type": "object",
+	"additionalProperties": false,
+	"required": ["current", "classic", "switched_to_classic", "window_days"],
+	"properties": {
+		"current": { "type": "integer", "minimum": 0 },
+		"classic": { "type": "integer", "minimum": 0 },
+		"switched_to_classic": { "type": "integer", "minimum": 0 },
+		"window_days": { "type": "integer", "minimum": 1 }
+	},
+	"x-worker-required": ["current", "classic", "switched_to_classic"],
+	"x-worker-max": 1000000
+}
