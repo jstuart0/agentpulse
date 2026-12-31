@@ -151,7 +151,8 @@ describe("session-tracker attention", () => {
 		_setWatcherHeldCapForTest(1);
 		const bounded = await getStats({ viewer: ALICE });
 		expect(bounded.attention.truncated).toBe(true);
-		expect(bounded.attention.blocked).toBe(2);
+		// Both held rows are in the scan, so the check on the scanned rows finds the one the cap cut.
+		expect(bounded.attention.blocked).toBe(3);
 		expect((await getSessions({ attention: "blocked", viewer: ALICE })).truncated).toBe(true);
 		markPassed("session-tracker attention > the cap does not displace waiting rows");
 	});
@@ -166,6 +167,17 @@ describe("session-tracker attention", () => {
 		expect(stats.truncated).toBe(true);
 		expect(await blockedIds(ALICE)).toEqual(["cap-held-idle", "cap-permission"]);
 		expect(stats.attention.blocked).toBe(2);
+	});
+
+	test("an open request outside the held cap on a scanned waiting row is Blocked, never Your turn", async () => {
+		await seed("ov-a", TURN, true);
+		await seed("ov-b", TURN, true);
+		await seed("ov-c", TURN, true);
+		await seed("ov-plain", TURN);
+		_setWatcherHeldCapForTest(1);
+		const stats = await getStats({ viewer: ALICE });
+		expect(stats.attention).toEqual({ blocked: 3, yourTurn: 1, unknown: 0, truncated: true });
+		expect(await blockedIds(ALICE)).toEqual(["ov-a", "ov-b", "ov-c"]);
 	});
 
 	test("one list page and one stats call each cost one statement more with a viewer", async () => {

@@ -1195,6 +1195,36 @@ async function listWatcherHeldSessions(
 	return { rows: rows.slice(0, cap), truncated: rows.length > cap };
 }
 
+const OPEN_MEMBERSHIP_CHUNK = 500;
+
+/**
+ * Which of these scanned sessions hold an open watcher request this viewer may read. Used when the
+ * held set was cut at its cap: membership of a scanned row must not depend on what fit under the cap.
+ */
+async function openAmong(
+	filters: SessionListFilters,
+	sessionIds: readonly string[],
+	now: Date,
+): Promise<Set<string>> {
+	const viewer = filters.viewer;
+	const open = new Set<string>();
+	if (!viewer) return open;
+	for (let i = 0; i < sessionIds.length; i += OPEN_MEMBERSHIP_CHUNK) {
+		const rows = await getDb()
+			.select({ sessionId: sessions.sessionId })
+			.from(sessions)
+			.where(
+				and(
+					inArray(sessions.sessionId, sessionIds.slice(i, i + OPEN_MEMBERSHIP_CHUNK)),
+					readableByCondition(viewer),
+					openWatcherCondition(sessions.sessionId, now),
+				),
+			);
+		for (const row of rows) open.add(row.sessionId);
+	}
+	return open;
+}
+
 interface AttentionReading {
 	/** The Blocked sessions, by id, with the time that orders them. */
 	blocked: Map<string, string>;
@@ -1205,7 +1235,8 @@ interface AttentionReading {
 
 /**
  * Blocked / Your turn / Unknown over one candidate scan (S12, D25). A scan row is judged with the
- * watcher state this viewer may know: open when its id is in the held set, closed when readable and
+ * watcher state this viewer may know: open when it holds a request (the held set, or a membership check of
+ * the scanned rows when the held set was cut at its cap), closed when readable and
  * not, withheld when unreadable. The held set is then unioned in, each member passing through
  * `getAttention(row, "open")`, so a working, failed or completed session that holds a request drops
  * out and an acknowledged idle one counts as Blocked.
@@ -1216,8 +1247,18 @@ async function readAttention(
 	scan: ClassifiedCandidates,
 ): Promise<AttentionReading> {
 	const viewer = filters.viewer;
-	const held = await listWatcherHeldSessions(filters, scratchProjectIds, new Date());
-	const heldIds = new Set(held.rows.map((row) => row.sessionId));
+	const now = new Date();
+	const held = await listWatcherHeldSessions(filters, scratchProjectIds, now);
+	// Whole when the held set fit under its cap; otherwise the scanned rows are checked on their own.
+	const heldIds = held.truncated
+		? await openAmong(
+				filters,
+				scan.rows
+					.filter((row) => row.operational !== "working" && row.operational !== "error")
+					.map((row) => row.sessionId),
+				now,
+			)
+		: new Set(held.rows.map((row) => row.sessionId));
 	const reading: AttentionReading = {
 		blocked: new Map(),
 		yourTurn: 0,
