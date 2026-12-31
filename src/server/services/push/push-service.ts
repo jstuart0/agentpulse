@@ -253,7 +253,7 @@ export class WorkPool {
 interface PendingActivity {
 	device: PushDevice;
 	update: ActivityUpdate;
-	resolvers: ((outcome: ActivityOutcome) => void)[];
+	resolve: (outcome: ActivityOutcome) => void;
 }
 
 export class PushService {
@@ -618,8 +618,8 @@ export class PushService {
 
 	/**
 	 * A Live Activity update for one device. Updates for the same slot that are
-	 * still waiting are merged (the newest wins; an `end` is never overwritten by
-	 * an update), the device is held to the relay's own activity rate, and the work
+	 * still waiting are merged (the newest wins and holds the only waiter, the ones it
+	 * replaces resolve `coalesced` at once; an `end` is never overwritten by an update), the device is held to the relay's own activity rate, and the work
 	 * runs on its own workers.
 	 */
 	sendActivityUpdate(device: PushDevice, update: ActivityUpdate): Promise<ActivityOutcome> {
@@ -641,8 +641,11 @@ export class PushService {
 					resolve({ deviceId: device.id, slot, status: "coalesced" });
 					return;
 				}
+				// The newest update alone carries the delivery's outcome; the one it replaces is told now,
+				// so a burst behind a held post holds one waiter, not one per update.
+				waiting.resolve({ deviceId: device.id, slot, status: "coalesced" });
 				waiting.update = update;
-				waiting.resolvers.push(resolve);
+				waiting.resolve = resolve;
 			});
 		}
 		if (
@@ -664,7 +667,7 @@ export class PushService {
 			return Promise.resolve({ deviceId: device.id, slot, status: "rate_limited" });
 		}
 		return new Promise((resolve) => {
-			this.activityWaiting.set(key, { device, update, resolvers: [resolve] });
+			this.activityWaiting.set(key, { device, update, resolve });
 			this.pumpActivities();
 		});
 	}
@@ -702,7 +705,7 @@ export class PushService {
 					return { deviceId: entry.device.id, slot: entry.update.slot, status: "unavailable" };
 				})
 				.then((outcome) => {
-					for (const resolve of entry.resolvers) resolve(outcome);
+					entry.resolve(outcome);
 				})
 				.finally(() => {
 					this.activityRunning -= 1;
