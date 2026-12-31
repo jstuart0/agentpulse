@@ -41,6 +41,7 @@ const {
 	initWsBroadcaster,
 	WS_CLOSE_AUTHORITY_CHANGED,
 } = await import("./handler.js");
+const apiKeyModule = await import("../auth/api-key.js");
 const { apiKeys, users } = await import("../db/schema/index.js");
 const { eq } = await import("drizzle-orm");
 
@@ -95,7 +96,10 @@ async function openSocket(identity: {
 	await handleWsMessage(ws as any, JSON.stringify({ type: "subscribe", channels: ["sessions"] }));
 	// biome-ignore lint/suspicious/noExplicitAny: a minimal ServerWebSocket stand-in
 	closers.push(() => handleWsClose(ws as any));
-	return { frames, closes };
+	return {
+		frames,
+		closes,
+	};
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
@@ -307,5 +311,115 @@ describe("frames for one session carry readings in delivery order", () => {
 		releases[1]?.();
 		await settle();
 		expect(socket.frames.map((f) => f.data.session.watcherOpen)).toEqual([true, false]);
+	});
+});
+
+describe("overlapping authority refreshes: only the newest may apply", () => {
+	/** The first read of key states waits for `release`; later reads, or `second`, go through as they are. */
+	function slowFirstRead(second?: () => never) {
+		const real = apiKeyModule.getApiKeyLiveStates;
+		let calls = 0;
+		let release: () => void = () => undefined;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const spy = spyOn(apiKeyModule, "getApiKeyLiveStates").mockImplementation(async (ids) => {
+			calls += 1;
+			if (calls === 1) {
+				const stale = await real(ids); // read before the change below
+				await gate;
+				return stale;
+			}
+			if (second) return second();
+			return real(ids);
+		});
+		return { release: () => release(), restore: () => spy.mockRestore() };
+	}
+
+	test("an older refresh that read an admin finishes after a demotion was applied: the stale admin reader is not restored", async () => {
+		await setStoredMode("team");
+		const boss = await seedLocalUser("rc-boss", "admin");
+		const bob = await seedLocalUser("rc-bob");
+		const key = await seedKey("rc-manage", ["manage"], boss.id);
+		await seedSession("r1", bob.id);
+		await openHitlRequest({ proposalId: "p-r1", sessionId: "r1" });
+		const socket = await openSocket({ userId: boss.id, keyId: key.id, scopes: ["manage"] });
+		const bus = broadcaster();
+		const slow = slowFirstRead();
+		try {
+			const older = heartbeatTick(); // reads boss as admin, then waits
+			await settle();
+			await getDb().update(users).set({ role: "user" }).where(eq(users.id, boss.id));
+			await heartbeatTick(); // the newer refresh applies the demotion
+			slow.release();
+			await older;
+		} finally {
+			slow.restore();
+		}
+		await frameFor(bus, "r1");
+		expect("watcherOpen" in (socket.frames.at(-1)?.data.session ?? {})).toBe(false);
+	});
+
+	test("an older refresh that succeeded finishes after a newer one failed and cleared the reader: it does not bring it back", async () => {
+		await seedSession("r2", null);
+		await openHitlRequest({ proposalId: "p-r2", sessionId: "r2" });
+		const key = await seedKey("rc-fail", ["manage"], null);
+		const socket = await openSocket({ keyId: key.id, scopes: ["manage"] });
+		const bus = broadcaster();
+		const slow = slowFirstRead(() => {
+			throw new Error("db down");
+		});
+		try {
+			const older = heartbeatTick();
+			await settle();
+			await heartbeatTick(); // fails and clears
+			slow.release();
+			await older;
+		} finally {
+			slow.restore();
+		}
+		await frameFor(bus, "r2");
+		expect("watcherOpen" in (socket.frames.at(-1)?.data.session ?? {})).toBe(false);
+	});
+});
+
+describe("a slow annotator can't build a backlog", () => {
+	test("a burst for one session leaves one row in flight and the latest waiting; events keep their place", async () => {
+		await seedSession("b1", null);
+		const socket = await openSocket({ scopes: ["*"] });
+		const gates: Array<() => void> = [];
+		let asked = 0;
+		const bus = broadcaster({
+			annotate: (session) => {
+				asked += 1;
+				return new Promise<Session>((resolve) => gates.push(() => resolve(session)));
+			},
+			annotateTimeoutMs: 10_000,
+		});
+		const [row] = await getDb().select().from(sessions);
+		const emit = (n: number) =>
+			bus.emit("session_updated", {
+				...(mapSessionDto(row as never) as unknown as Session),
+				displayName: `u${n}`,
+			});
+		socket.frames.length = 0;
+		for (let n = 1; n <= 50; n++) emit(n);
+		await settle();
+		expect(asked).toBe(1); // only the first lookup has started
+		bus.emit("session_event", { sessionId: "b1", event: { id: 1 } as never });
+		emit(51);
+		emit(52);
+		gates[0]?.();
+		await settle();
+		// u1 is out; the 49 that waited behind it are one row: u50, then the event, then u52.
+		gates[1]?.();
+		await settle();
+		gates[2]?.();
+		await settle();
+		const seen = socket.frames.map((f) =>
+			f.type === "new_event" ? "event" : (f.data.session.displayName as string),
+		);
+		expect(seen).toEqual(["u1", "u50", "event", "u52"]);
+		expect(asked).toBe(3);
 	});
 });

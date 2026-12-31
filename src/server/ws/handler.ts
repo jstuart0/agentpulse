@@ -61,6 +61,8 @@ interface WsClient {
 	 * into this, best effort: null means unresolved, and an unresolved socket is told nothing.
 	 */
 	watcherReader: RestrictedReader | null;
+	/** Ticket of the newest `watcherReader` refresh to start; an older one that finishes late is discarded. */
+	watcherRefreshSeq: number;
 	/**
 	 * True for a key without manage: it may subscribe only to `sessions` and to
 	 * `session:<id>` channels it can read, never `*`, and in team mode sees only
@@ -104,6 +106,7 @@ export async function handleWsOpen(ws: ServerWebSocket<unknown>): Promise<void> 
 		profile: data?.profile ?? "web",
 		scopes,
 		watcherReader: null,
+		watcherRefreshSeq: 0,
 		restricted: !scopesIncludeManage(scopes),
 		reader: null,
 		epoch: 0,
@@ -646,6 +649,11 @@ async function refreshRestrictedReaders(targets: WsClient[]): Promise<void> {
 async function refreshWatcherReaders(targets: WsClient[]): Promise<void> {
 	const plain = targets.filter((client) => !client.restricted);
 	if (plain.length === 0) return;
+	// Heartbeats and explicit revalidations overlap. Each socket takes a ticket now, and only the
+	// newest ticket may apply a result, so a slow older read can't restore a reader a newer refresh
+	// demoted or cleared.
+	const tickets = new Map(plain.map((client) => [client, ++client.watcherRefreshSeq] as const));
+	const newest = (client: WsClient) => tickets.get(client) === client.watcherRefreshSeq;
 	try {
 		const keyIds = [...new Set(plain.flatMap((c) => (c.keyId ? [c.keyId] : [])))];
 		const humanIds = [...new Set(plain.flatMap((c) => (!c.keyId && c.userId ? [c.userId] : [])))];
@@ -664,6 +672,7 @@ async function refreshWatcherReaders(targets: WsClient[]): Promise<void> {
 		]);
 		const humanRoles = new Map(humanRows.map((row) => [row.id, row.role]));
 		for (const client of plain) {
+			if (!newest(client)) continue;
 			const keyState = client.keyId ? keyStates.get(client.keyId) : undefined;
 			if (client.keyId && !keyState?.isActive) {
 				client.watcherReader = null;
@@ -689,13 +698,14 @@ async function refreshWatcherReaders(targets: WsClient[]): Promise<void> {
 						: "user",
 			};
 			const role = await resolveEffectiveRole(identity, mode);
+			if (!newest(client)) continue;
 			client.watcherReader = {
 				actor: { userId: client.userId, label: client.keyId ? "api_key" : "user", role, mode },
 				mode,
 			};
 		}
 	} catch (err) {
-		for (const client of plain) client.watcherReader = null;
+		for (const client of plain) if (newest(client)) client.watcherReader = null;
 		logSweepFailure("ws_watcher_reader_failed", err);
 	}
 }
@@ -875,15 +885,33 @@ export function initWsBroadcaster(bus: SessionBusLike, options?: WsBroadcasterOp
 		});
 	};
 
+	// The one session row waiting per session, not yet started. A newer row for the same session replaces
+	// its payload, so a slow lookup leaves at most one row in flight and one waiting, the latest. An
+	// event queued after it closes it: a later row must not be delivered ahead of that event.
+	const waitingRows = new Map<
+		string,
+		{ type: "session_created" | "session_updated"; session: Session }
+	>();
+
 	const pushSession = (type: "session_created" | "session_updated", session: Session) => {
 		if (!annotate) {
 			broadcast(type, { session });
 			return;
 		}
+		const id = session.sessionId;
+		const waiting = waitingRows.get(id);
+		if (waiting && waiting.type === "session_updated" && type === "session_updated") {
+			waiting.session = session;
+			return;
+		}
+		const entry = { type, session };
+		// With nothing in flight for the session the row starts at once and has no waiting phase.
+		if (chains.has(id)) waitingRows.set(id, entry);
 		// The lookup starts inside the chain, so a frame delivered later never carries an older reading.
-		sendInOrder(session.sessionId, async () =>
-			broadcast(type, { session: await stamped(session) }),
-		);
+		sendInOrder(id, async () => {
+			if (waitingRows.get(id) === entry) waitingRows.delete(id);
+			broadcast(entry.type, { session: await stamped(entry.session) });
+		});
 	};
 
 	bus.on("session_created", (session) => pushSession("session_created", session));
@@ -892,6 +920,7 @@ export function initWsBroadcaster(bus: SessionBusLike, options?: WsBroadcasterOp
 
 	bus.on("session_event", ({ sessionId, event }) => {
 		if (annotate && chains.has(sessionId)) {
+			waitingRows.delete(sessionId);
 			sendInOrder(sessionId, () => broadcastToSession(sessionId, "new_event", event));
 			return;
 		}
