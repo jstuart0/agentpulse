@@ -9,14 +9,6 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ### Upgrade notes
 
-- Server-only, no migration, and single replica. The settled "Your turn" push keeps its candidates in memory, so a restart drops the ones armed in the last window. An app that hasn't been updated still gets the "Your turn" push (now at normal level, once the agent has settled) and nothing new.
-- **The Current layout is now the default**, for everyone who hasn't chosen one. Anyone can go back in Settings → Appearance (or the mobile drawer), and Classic stays available. A stored choice always wins.
-- Migration `0029_ui_layout_reports`, both dialects, applied at boot: new tables `ui_layout_reports` and `ui_layout_counters` (which layout, and for Current which session list, each person or key last used; capped at 10,000 rows and pruned after 30 days, even with event retention off). Only the server needs upgrading. Rolling back below it leaves the tables in place. See [Upgrading to migration 0029](deploy/k8s/README.md#upgrading-to-migration-0029-sqlite-and-postgres-layout-reports).
-  - The migration is unreleased and was edited in place to add `session_list`: a development database that already ran an earlier 0029 needs its two tables dropped before the next start.
-- **Layout telemetry.** The browser reports which layout it uses to `POST /api/v1/ui-layout` (manage-scoped, 10 a minute per caller), and the telemetry ping gains an optional counts-only `ui_layouts` field (never an identity; sent by default). `DO_NOT_TRACK=1`, `AGENTPULSE_TELEMETRY=off` or `AGENTPULSE_TELEMETRY_UI_LAYOUTS=off` (environment, applied on restart) means not collected: the route stores nothing, both tables are emptied, and the field is removed from the saved last payload. With auth off the whole instance counts as one identity. `/health`'s `retention.lastRun` gains `uiLayoutReportsDeleted`.
-- **Fixed:** a successful telemetry ping no longer fails afterwards writing a null `telemetry:last_error` (the value column is NOT NULL), which made `sendTelemetryNow` report an error for a ping that had been sent.
-- Migration `0028_analysis_worklog_edits`, both dialects, applied at boot: new tables `analysis_worklog_edits` and `analysis_worklog_standing`, and the column `ai_analysis_runs.last_edit_version`. Only the server needs upgrading.
-- Rolling back below it requires deleting the rows of both new tables first, which destroys every saved edit. See [Upgrading to migration 0028](deploy/k8s/README.md#upgrading-to-migration-0028-sqlite-and-postgres-work-log-editing).
 - **Deploy order for session attention (S12): the relay first, then this server.** A relay that doesn't know the Live Activity `attention` key refuses it. The server then sends that device's states without the key and retries once without it, so the gap is 15-30 s plus any rate-limit hold. No migration. Known residual: a fresh Drizzle SQLite install has no index on `ai_hitl_requests(session_id)` (only legacy-init installs have one, and `main` has the same gap); the watcher lookup still avoids a full table scan, and the index is a follow-up.
 
 ### Added (session attention, S12)
@@ -28,50 +20,48 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 - New capability `sessionAttention`.
 - **WebSocket.** `watcherOpen` is stamped on each frame and removed per recipient who can't read the session. When frames for a session queue up, one lookup covers the batch and every frame is still sent, in order. Authority refreshes take a per-socket ticket and fail closed, with a 5 s deadline. A socket whose key changes owner closes with 4003, now for unrestricted sockets as well as restricted ones.
 
-### Added (notification noise)
+## [0.15.0] — 2026-12-30
+
+### Upgrade notes
+
+- **Only the server needs upgrading.** Relays, supervisors and the installers are unchanged from 0.14.0. Two migrations, both dialects, applied in order at boot (`0028`, then `0029`).
+- **Push notifications (single replica).** The settled "Your turn" push keeps its candidates in memory, so a restart drops the ones armed in the last window. An app that hasn't been updated still gets the "Your turn" push (now at normal level, once the agent has settled) and nothing new. New environment variables `AGENTPULSE_PUSH_TURN_SETTLE_MS` (default 30000) and `AGENTPULSE_PUSH_TURN_PENDING_SETTLE_MS` (default 600000).
+- Migration `0028_analysis_worklog_edits`, both dialects, applied at boot: new tables `analysis_worklog_edits` and `analysis_worklog_standing`, and the column `ai_analysis_runs.last_edit_version`.
+  Rolling back below it requires deleting the rows of both new tables first, which destroys every saved edit. See [Upgrading to migration 0028](deploy/k8s/README.md#upgrading-to-migration-0028-sqlite-and-postgres-work-log-editing).
+- Migration `0029_ui_layout_reports`, both dialects, applied at boot: new tables `ui_layout_reports` and `ui_layout_counters` (which layout, and for Current which session list, each person or key last used; capped at 10,000 rows and pruned after 30 days, even with event retention off). Rolling back below it leaves the tables in place. See [Upgrading to migration 0029](deploy/k8s/README.md#upgrading-to-migration-0029-sqlite-and-postgres-layout-reports).
+  A development database that ran an early build of 0029 (before `session_list` was added) needs its two tables dropped before the next start.
+- **The Current layout is now the default**, for everyone who hasn't chosen one. Anyone can go back in Settings → Appearance (or the mobile drawer), and Classic stays available. A stored choice always wins.
+- **Layout telemetry.** The browser reports which layout it uses to `POST /api/v1/ui-layout` (manage-scoped, 10 a minute per caller), and the telemetry ping gains an optional counts-only `ui_layouts` field (never an identity; sent by default). `DO_NOT_TRACK=1`, `AGENTPULSE_TELEMETRY=off` or `AGENTPULSE_TELEMETRY_UI_LAYOUTS=off` (environment, applied on restart) means not collected: the route stores nothing, both tables are emptied, and the field is removed from the saved last payload. With auth off the whole instance counts as one identity. `/health`'s `retention.lastRun` gains `uiLayoutReportsDeleted`.
+
+### Added
 
 - **Every-turn push is its own opt-in.** A new category `TURN_ENDED` (event `turn_ended`, off by default, at most 5 an hour per session) is sent at once on every finished turn of a hook-reporting agent or a managed session, to devices that turn it on. New capability `settledTurnPush`. No payload member was added.
-- Environment variables `AGENTPULSE_PUSH_TURN_SETTLE_MS` (30000) and `AGENTPULSE_PUSH_TURN_PENDING_SETTLE_MS` (600000).
-
-### Changed (notification noise)
-
-- **⚠ "Your turn" is sent once, after the agent has settled, at normal level.** `turn_completed` / `NEEDS_YOU_TURN` used to fire on every Stop at time-sensitive level. It now waits about 30 seconds after the agent stops, or up to 10 minutes while its subagents or scheduled work are reported in flight, and is skipped when you've answered, started a new turn, or the session is waiting on a permission or a watcher request. Best effort: an agent that reports no pending work (Codex, OpenCode, managed sessions, an older Claude Code) can get it early. A device that gets the every-turn push for a turn doesn't also get "Your turn" for it. A session ending sends it at once.
-- **The dashboard follows the same rule in a hidden tab.** It says "<name>: your turn" once the turn settles, and "<name> needs your approval" or "<name> needs your reply" when a permission wait or a watcher request opens. The needs-approval and needs-reply alerts are on by default. Two browser-local opt-ins, both off by default and kept in this browser only, change the rest: "Notify on every turn" swaps the settled notice for a "stopped" one on each turn, and "Notify when a session starts" turns on the "New session" notification. In team mode a tab alerts only for the viewer's own sessions.
-- **New WebSocket frame `turn_settled`, body `{ sessionId }` and nothing else.** The server sends it when a turn settles (the same moment as the "Your turn" push, whether or not push is set up). It goes only to web readers who can read the session: in solo mode every web socket, in team mode only a reader of that session, and never to a mobile socket. The dashboard uses it to show the hidden-tab "your turn" notice.
-
-### Added (UI usability campaign)
-
 - **Two layouts, Classic and Current.** Current is the default; switch in Settings → Appearance or the bottom of the mobile drawer, keeping your page, drafts and filters (with Undo). People who used AgentPulse before this release see a one-time banner offering Classic. Your choice is stored per person on the browser.
 - **A session list beside session pages (Current).** Sessions grouped as Needs you, Working, and Idle, with search, a `[` shortcut to fold it, and a sheet, overlay or inline panel by screen size. Settings → Appearance can show it as a **project tree** instead. It replaces Live Sessions on the dashboard, and the open-session strip becomes an optional pinned row.
 - **The dashboard filters by project** (`/?project=<id>`, with a Clear chip); the status cards and counts still cover every project and say so.
 - **The layout counts include which session list each Current identity uses** (by status or project tree). The browser reports it with its layout report, the ping carries it as `list_status` and `list_tree`, and Settings → Telemetry shows the counts to admins. Counts only; the same opt-outs apply.
+- **A Changes tab on each session** shows the file edits made after each prompt: files, line counts and a line diff, newest prompt first. Counts too different to compare line by line read "about", a change to the final line break alone is said, and a notebook edit says whether the cell was added, replaced or deleted. It is read from events already stored, so it covers past sessions and needs no migration. New endpoints `GET /sessions/:id/file-changes` and `/file-changes/detail`, readable by whoever can read the timeline; new capability `fileChanges`.
+- Only edits the agent's hooks reported from its edit tools are shown. Changes from shell commands (a patch run through a shell tool included), formatters, git or by hand aren't recorded. Continued Claude sessions and managed Codex sessions keep no diffs, and the Codex observer reports no edits (AGEN-186). An edit after a prompt with no text that was never sent (always so in OpenCode) is listed under the prompt before it. A failed Copilot edit, or an aborted OpenCode call that ended without an error, may be listed as made.
+- **Edit the daily work log (same Labs flag, `analysisReports`).** Edit your own day's log as plain text, keep earlier versions, choose which one is in use, and delete any edit you saved. The last 20 edits of each generated log are kept, up to 64,000 characters each. An edit is removed with the log it came from. **What you type is stored as typed: passwords and keys are not masked**, and in team mode an admin can read saved versions (logged). API keys and MCP can't read or write them. Capability `analysisWorklogEdit`. (AGEN-166) An open day is read again when you return to the page and every 30 seconds while it's visible, so a log removed elsewhere leaves the screen.
 
-### Changed (UI usability campaign)
+### Changed
 
+- **⚠ "Your turn" is sent once, after the agent has settled, at normal level.** `turn_completed` / `NEEDS_YOU_TURN` used to fire on every Stop at time-sensitive level. It now waits about 30 seconds after the agent stops, or up to 10 minutes while its subagents or scheduled work are reported in flight, and is skipped when you've answered, started a new turn, or the session is waiting on a permission or a watcher request. Best effort: an agent that reports no pending work (Codex, OpenCode, managed sessions, an older Claude Code) can get it early. A device that gets the every-turn push for a turn doesn't also get "Your turn" for it. A session ending sends it at once.
+- **The dashboard follows the same rule in a hidden tab.** It says "<name>: your turn" once the turn settles, and "<name> needs your approval" or "<name> needs your reply" when a permission wait or a watcher request opens. The needs-approval and needs-reply alerts are on by default. Two browser-local opt-ins, both off by default and kept in this browser only, change the rest: "Notify on every turn" swaps the settled notice for a "stopped" one on each turn, and "Notify when a session starts" turns on the "New session" notification. In team mode a tab alerts only for the viewer's own sessions.
+- **New WebSocket frame `turn_settled`, body `{ sessionId }` and nothing else.** The server sends it when a turn settles (the same moment as the "Your turn" push, whether or not push is set up). It goes only to web readers who can read the session: in solo mode every web socket, in team mode only a reader of that session, and never to a mobile socket. The dashboard uses it to show the hidden-tab "your turn" notice.
 - **One tab bar on a session page** (Current), with an Activity toolbar for the Prompts, Conversation and Progress views, a Filters popover, and rare header actions in an overflow menu. Both layouts share one accessible tab control, now also used for the dashboard's Active, Completed and Archived tabs.
 - **A failure summary under the session header** lists failed prompts, tool calls and launches and jumps to each; failures show in every view, and a failed Bash call names the command.
 - **A shorter dashboard (Current):** the status cards are the only summary and apply on Active; other stats sit behind "Show usage"; cards drop the field they are grouped by; one "Mark all as seen" replaces the per-card button on waiting sessions (errors keep "Dismiss error"). A count mismatch ("All 8" against "Total 9") is fixed in both layouts.
 - **Grouped navigation** (Work, Library, Setup) in the sidebar and drawer, and a section index on Settings. The nav is links; `/sessions` now redirects to the dashboard.
 - **Pages say why AI features are empty** when AI isn't set up, is switched off or is paused (and say who can turn it on), and hide the Ask composer and Analysis form until AI can run.
 - **Plainer words and empty states:** one state word per session, dated and pluralised text, a labelled card menu, page headings that don't repeat the nav label, and empty states instead of rows of zeros on Hosts, Templates and Projects.
-
-### Added (AGEN-183)
-
-- **A Changes tab on each session** shows the file edits made after each prompt: files, line counts and a line diff, newest prompt first. Counts too different to compare line by line read "about", a change to the final line break alone is said, and a notebook edit says whether the cell was added, replaced or deleted. It is read from events already stored, so it covers past sessions and needs no migration. New endpoints `GET /sessions/:id/file-changes` and `/file-changes/detail`, readable by whoever can read the timeline; new capability `fileChanges`.
-- Only edits the agent's hooks reported from its edit tools are shown. Changes from shell commands (a patch run through a shell tool included), formatters, git or by hand aren't recorded. Continued Claude sessions and managed Codex sessions keep no diffs, and the Codex observer reports no edits (AGEN-186). An edit after a prompt with no text that was never sent (always so in OpenCode) is listed under the prompt before it. A failed Copilot edit, or an aborted OpenCode call that ended without an error, may be listed as made.
 - Edit blocks in the timeline now use a real line diff: changing one line of a block counts as one added and one removed.
-
-### Added
-
-- **Edit the daily work log (same Labs flag, `analysisReports`).** Edit your own day's log as plain text, keep earlier versions, choose which one is in use, and delete any edit you saved. The last 20 edits of each generated log are kept, up to 64,000 characters each. An edit is removed with the log it came from. **What you type is stored as typed: passwords and keys are not masked**, and in team mode an admin can read saved versions (logged). API keys and MCP can't read or write them. Capability `analysisWorklogEdit`. (AGEN-166) An open day is read again when you return to the page and every 30 seconds while it's visible, so a log removed elsewhere leaves the screen.
-
-### Changed
-
 - On a day's work log, **Copy** now gives plain text (links and `@` signs broken up, no list of sessions that weren't read) instead of escaped markdown. **Download** of a generated log is unchanged.
 - The work log's list of days now shows a day you can't fully read as removed, as opening it already did.
 
 ### Fixed
 
+- A successful telemetry ping no longer fails afterwards writing a null `telemetry:last_error` (the value column is NOT NULL), which made `sendTelemetryNow` report an error for a ping that had been sent.
 - A work-log date that doesn't exist, such as month 13, now answers `400 invalid_date` instead of a server error.
 
 ## [0.14.0] — 2026-12-29

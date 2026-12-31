@@ -92,9 +92,12 @@ describe("the updates panel (AGEN-155)", () => {
 
 describe("notify on every turn toggle", () => {
 	const g = globalThis as unknown as Record<string, unknown>;
-	const saved = { window: g.window, localStorage: g.localStorage };
+	// Saved per test, not when the file loads: a value another file set before this test must come back,
+	// and one that wasn't there must stay absent.
+	let saved: Record<string, unknown> = {};
 	const store = new Map<string, string>();
 	beforeEach(() => {
+		saved = { window: g.window, localStorage: g.localStorage };
 		store.clear();
 		g.window = globalThis;
 		g.localStorage = {
