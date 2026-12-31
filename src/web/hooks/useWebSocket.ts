@@ -1,14 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
-import type { Inbox, Session } from "../../shared/types.js";
-import { request } from "../lib/api.js";
+import type { HiddenTabAlerts } from "../lib/hidden-tab-alerts.js";
 import { BROWSER_WS_PATH } from "../lib/paths.js";
-import {
-	blockedNotification,
-	createBlockedTracker,
-	hiddenTabNotification,
-	notifyEveryTurn,
-	notifyNewSession,
-} from "../lib/turn-stopped-notification.js";
 import { useConnectionStore } from "../stores/connection-store.js";
 import { useDashboardScopeStore } from "../stores/dashboard-scope-store.js";
 import { useEventStore } from "../stores/event-store.js";
@@ -23,36 +15,8 @@ import {
 	shouldAcceptLiveEvent,
 } from "./ws-owner-filter.js";
 
-function sendNotification(title: string, body?: string) {
-	if (!("Notification" in window)) return;
-	if (Notification.permission === "granted") {
-		new Notification(title, { body, icon: "/assets/agentpulse-social.jpg" });
-	}
-}
-
-/** Sessions remembered from the live frames, which arrive whether or not the list shows them. */
-const KNOWN_SESSIONS_LIMIT = 500;
-/** A request opened this long before the tab hid still counts as new: server and browser clocks differ a little. */
-const BASELINE_SKEW_MS = 1000;
-
-/** Inbox reads for watcher requests are at most this often per tab. */
-export const INBOX_READ_MIN_GAP_MS = 2000;
-/** A failed inbox read is tried once more after this. */
-export const INBOX_RETRY_MS = 5000;
-let inboxReadGapMs = INBOX_READ_MIN_GAP_MS;
-let inboxRetryMs = INBOX_RETRY_MS;
-/** Test seam: a shorter retry delay. */
-export function _setInboxRetryForTest(ms: number): void {
-	inboxRetryMs = ms;
-}
-/** Test seam: a shorter gap so a burst can be shown to coalesce without waiting seconds. */
-export function _setInboxReadGapForTest(ms: number): void {
-	inboxReadGapMs = ms;
-}
-
-function notificationsGranted(): boolean {
-	return "Notification" in window && Notification.permission === "granted";
-}
+/** The hidden-tab alert engine is its own chunk: loaded on first use, then the same instance for this mount. */
+const loadAlerts = () => import("../lib/hidden-tab-alerts.js");
 
 /** What the dashboard is showing and who is looking, read at the moment a message arrives. */
 function socketContext(): SocketContext {
@@ -91,32 +55,14 @@ export function useWebSocket(enabled = true) {
 	const markConnected = useConnectionStore((s) => s.markConnected);
 	const setWsState = useConnectionStore((s) => s.setWsState);
 
-	// Track previous isWorking state to detect transitions
-	const workingRef = useRef<Map<string, boolean>>(new Map());
-	// The latest frame of each session, kept apart from the filtered list: a session the view leaves out
-	// (another machine, another owner's tab) can still be the viewer's own and still need them.
-	const knownRef = useRef<Map<string, Session>>(new Map());
-	const blockedRef = useRef(createBlockedTracker());
-	const inboxReadRef = useRef<{
-		inFlight: boolean;
-		trailing: boolean;
-		lastReadAt: number;
-		/** When the tab went hidden, until the read that follows has recorded what was already open. */
-		baselineAt: number | null;
-		hiddenPeriod: boolean;
-		retryUsed: boolean;
-		retryTimer: ReturnType<typeof setTimeout> | undefined;
-		timer: ReturnType<typeof setTimeout> | undefined;
-	}>({
-		inFlight: false,
-		trailing: false,
-		lastReadAt: 0,
-		baselineAt: null,
-		hiddenPeriod: false,
-		retryUsed: false,
-		retryTimer: undefined,
-		timer: undefined,
-	});
+	const alertsRef = useRef<Promise<HiddenTabAlerts> | null>(null);
+	/** Runs `use` on this mount's alert engine (created on first use); frames are handled in the order they arrived. */
+	const withAlerts = useCallback((use: (alerts: HiddenTabAlerts) => unknown) => {
+		alertsRef.current ??= loadAlerts().then((m) =>
+			m.createHiddenTabAlerts({ context: socketContext, plan: planSessionMessage }),
+		);
+		void alertsRef.current.then(use, () => undefined);
+	}, []);
 	// Count of consecutive WS failures with no successful open between
 	// them. After a few in a row we assume the SSO session expired and
 	// ask the app to reload (top-level nav completes the reauth dance).
@@ -124,187 +70,6 @@ export function useWebSocket(enabled = true) {
 	const FAILURE_RELOAD_THRESHOLD = 3;
 	// A paused socket's own slow attempt is under way: it stays "paused" unless it opens.
 	const pausedAttemptRef = useRef(false);
-
-	const remember = useCallback((session: Session) => {
-		const known = knownRef.current;
-		known.delete(session.sessionId);
-		known.set(session.sessionId, session);
-		if (known.size > KNOWN_SESSIONS_LIMIT) {
-			const oldest = known.keys().next().value;
-			if (oldest !== undefined) known.delete(oldest);
-		}
-	}, []);
-
-	/** The session as the list holds it, else as the live frames last showed it. */
-	const lookupSession = useCallback(
-		(sessionId: string): { session: Session; inStore: boolean } | undefined => {
-			const stored = useSessionStore.getState().sessions.find((s) => s.sessionId === sessionId);
-			if (stored) return { session: stored, inStore: true };
-			const known = knownRef.current.get(sessionId);
-			return known ? { session: known, inStore: false } : undefined;
-		},
-		[],
-	);
-
-	/** A settled turn for a session neither the list nor the frames know: one authorized read of it. */
-	const readSession = useCallback(async (sessionId: string): Promise<Session | null> => {
-		try {
-			const detail = await request<{ session: Session }>(
-				`/sessions/${encodeURIComponent(sessionId)}`,
-				undefined,
-				{ background: true },
-			);
-			return detail.session ?? null;
-		} catch {
-			return null;
-		}
-	}, []);
-
-	/**
-	 * One inbox read: every watcher request the server returns is already authorized for this viewer, so each
-	 * one never seen before is announced from its own fields (it need not be in the list or the frame cache).
-	 * A baseline read only records the ids, so a request that opened while the tab was visible isn't announced
-	 * when the tab hides.
-	 */
-	const readWatcherRequests = useCallback(
-		async (baselineAt: number | null): Promise<boolean> => {
-			const inbox = await request<Inbox>("/ai/inbox?kinds=hitl&limit=20", undefined, {
-				background: true,
-			}).catch(() => null);
-			if (!inbox) return false;
-			const items = inbox.items.filter((item) => item.kind === "hitl");
-			const fresh = new Set(blockedRef.current.unseenWatcherIds(items.map((item) => item.id)));
-			if (!document.hidden) return true;
-			// A baseline read only records what was open before the tab hid (with a second of clock skew leaning
-			// toward announcing); a request opened at or after that moment, even during this read, is announced.
-			const cutoff = baselineAt === null ? null : baselineAt - BASELINE_SKEW_MS;
-			for (const item of items) {
-				if (!fresh.has(item.id)) continue;
-				if (cutoff !== null && !(Date.parse(item.openedAt) >= cutoff)) continue;
-				// The inbox may show more than the viewer's own sessions (an admin reads everyone's): the same
-				// own-session policy as every other alert decides. A session nothing knows is read once; a
-				// failed read says nothing.
-				const ctx = socketContext();
-				let found = lookupSession(item.sessionId);
-				if (!found && ctx.teamMode) {
-					const read = await readSession(item.sessionId);
-					if (read) {
-						remember(read);
-						found = { session: read, inStore: false };
-					}
-				}
-				const inScope = ctx.teamMode
-					? found !== undefined && planSessionMessage(found.session, found.inStore, ctx).notify
-					: true;
-				const note = blockedNotification(
-					"watcher",
-					{
-						sessionId: item.sessionId,
-						displayName: item.sessionName,
-						cwd: found?.session.cwd,
-					},
-					{ hidden: document.hidden, inScope },
-				);
-				if (note) sendNotification(note.title, note.body);
-			}
-			return true;
-		},
-		[lookupSession, readSession, remember],
-	);
-
-	/**
-	 * Asks for an inbox read, at most one in flight plus one trailing, and no more than one per
-	 * `INBOX_READ_MIN_GAP_MS`. Nothing is read unless the tab is hidden and notifications are allowed.
-	 */
-	const requestInboxRead = useCallback(() => {
-		if (!document.hidden || !notificationsGranted()) return;
-		const gate = inboxReadRef.current;
-		if (gate.inFlight) {
-			gate.trailing = true;
-			return;
-		}
-		const wait = gate.lastReadAt + inboxReadGapMs - Date.now();
-		if (wait > 0) {
-			if (!gate.timer) {
-				gate.timer = setTimeout(() => {
-					gate.timer = undefined;
-					requestInboxRead();
-				}, wait);
-			}
-			return;
-		}
-		gate.inFlight = true;
-		gate.lastReadAt = Date.now();
-		const baselineAt = gate.baselineAt;
-		gate.baselineAt = null;
-		void readWatcherRequests(baselineAt).then((ok) => {
-			gate.inFlight = false;
-			if (ok) {
-				gate.retryUsed = false;
-			} else {
-				// A failed baseline keeps the hide time, so the read that finally works still applies the cutoff.
-				if (baselineAt !== null && gate.baselineAt === null) gate.baselineAt = baselineAt;
-				// One bounded retry, then wait for the next change or visibility event.
-				if (!gate.retryUsed) {
-					gate.retryUsed = true;
-					gate.retryTimer = setTimeout(() => {
-						gate.retryTimer = undefined;
-						requestInboxRead();
-					}, inboxRetryMs);
-				}
-			}
-			if (gate.trailing) {
-				gate.trailing = false;
-				requestInboxRead();
-			}
-		});
-	}, [readWatcherRequests]);
-
-	/** The tab went hidden (or loaded hidden): the next read records what is already open instead of announcing it. */
-	const baselineWatcherRequests = useCallback(() => {
-		const gate = inboxReadRef.current;
-		if (!document.hidden) {
-			gate.hiddenPeriod = false;
-			return;
-		}
-		// A socket reopening while the tab stays hidden keeps the hide time and the seen set: it only catches up.
-		if (!gate.hiddenPeriod) {
-			gate.hiddenPeriod = true;
-			gate.baselineAt = Date.now();
-		}
-		requestInboxRead();
-	}, [requestInboxRead]);
-
-	/**
-	 * "Your turn" for a hidden tab. The list may leave the session out, so the live frames are asked, and then
-	 * (team mode) one authorized read of the session; a failed read says nothing. Solo has no owner to judge.
-	 */
-	const announceSettledTurn = useCallback(
-		async (sessionId: string) => {
-			if (!document.hidden) return;
-			const ctx = socketContext();
-			let found = lookupSession(sessionId);
-			if (!found && ctx.teamMode) {
-				const read = await readSession(sessionId);
-				if (!read) return;
-				remember(read);
-				found = { session: read, inStore: false };
-			}
-			const note = hiddenTabNotification(
-				{ type: "turn_settled" },
-				{
-					hidden: document.hidden,
-					inScope: found
-						? planSessionMessage(found.session, found.inStore, socketContext()).notify
-						: true,
-					stored: found?.session ?? { sessionId },
-				},
-				notifyEveryTurn(),
-			);
-			if (note) sendNotification(note.title, note.body);
-		},
-		[lookupSession, readSession, remember],
-	);
 
 	const connect = useCallback(() => {
 		const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -323,7 +88,7 @@ export function useWebSocket(enabled = true) {
 			markConnected();
 			if (isReconnect) useUserStore.getState().recheck();
 			ws.send(JSON.stringify({ type: "subscribe", channels: ["sessions"] }));
-			baselineWatcherRequests();
+			withAlerts((alerts) => alerts.visibilityChanged());
 		};
 
 		ws.onmessage = (event) => {
@@ -337,46 +102,17 @@ export function useWebSocket(enabled = true) {
 						// whether it may also raise a notification (the viewer's own sessions
 						// in team mode, everything in solo).
 						const plan = planSessionMessage(newSession, false, socketContext());
-						remember(newSession);
 						applySessionUpdate(newSession);
-						// Off until this browser opts in: starting a session is not a moment that needs the person.
-						if (plan.notify && notifyNewSession()) {
-							sendNotification(
-								"New session",
-								`${newSession.displayName || "Session"} started in ${newSession.cwd?.split("/").pop() || "unknown"}`,
-							);
-						}
+						withAlerts((alerts) => alerts.sessionCreated(newSession, plan.notify));
 						break;
 					}
 					case "session_updated": {
 						const session = msg.data.session;
-						const wasWorking = workingRef.current.get(session.sessionId);
-
 						const wasInStore = useSessionStore
 							.getState()
 							.sessions.some((existing) => existing.sessionId === session.sessionId);
 						const plan = planSessionMessage(session, wasInStore, socketContext());
-
-						// With "Notify on every turn" on: each working-to-idle change says "stopped" (it can't tell how
-						// the turn ended). Otherwise the settled frame below is the one notification.
-						const note = hiddenTabNotification(
-							{ type: "session_updated", session },
-							{ hidden: document.hidden, inScope: plan.notify, wasWorking },
-							notifyEveryTurn(),
-						);
-						if (note) sendNotification(note.title, note.body);
-
-						// A wait that opened on this update: tracked for every update, announced only to a hidden tab.
-						if (blockedRef.current.permissionOpened(session)) {
-							const blocked = blockedNotification("permission", session, {
-								hidden: document.hidden,
-								inScope: plan.notify,
-							});
-							if (blocked) sendNotification(blocked.title, blocked.body);
-						}
-
-						workingRef.current.set(session.sessionId, session.isWorking);
-						remember(session);
+						withAlerts((alerts) => alerts.sessionUpdated(session, plan.notify));
 						applySessionUpdate(session);
 						break;
 					}
@@ -396,11 +132,11 @@ export function useWebSocket(enabled = true) {
 						}
 						break;
 					case "turn_settled":
-						void announceSettledTurn(msg.data.sessionId);
+						withAlerts((alerts) => alerts.turnSettled(msg.data.sessionId));
 						break;
 					case "inbox_changed":
 						useInboxSignalStore.getState().bump();
-						requestInboxRead();
+						withAlerts((alerts) => alerts.inboxChanged());
 						break;
 					case "heartbeat":
 						break;
@@ -445,29 +181,19 @@ export function useWebSocket(enabled = true) {
 		ws.onerror = () => {
 			ws.close();
 		};
-	}, [
-		applySessionUpdate,
-		addLiveEvent,
-		markConnected,
-		setWsState,
-		remember,
-		announceSettledTurn,
-		requestInboxRead,
-		baselineWatcherRequests,
-	]);
+	}, [withAlerts, applySessionUpdate, addLiveEvent, markConnected, setWsState]);
 
 	useEffect(() => {
 		if (!enabled) return;
 		consecutiveFailuresRef.current = 0;
 		connect();
-		const onVisibility = () => baselineWatcherRequests();
+		const onVisibility = () => withAlerts((alerts) => alerts.visibilityChanged());
 		document.addEventListener("visibilitychange", onVisibility);
 		return () => {
 			document.removeEventListener("visibilitychange", onVisibility);
-			clearTimeout(inboxReadRef.current.timer);
-			clearTimeout(inboxReadRef.current.retryTimer);
-			inboxReadRef.current.retryTimer = undefined;
-			inboxReadRef.current.timer = undefined;
+			// Its timers stop with this mount; the next mount makes a fresh engine.
+			void alertsRef.current?.then((alerts) => alerts.dispose());
+			alertsRef.current = null;
 			if (wsRef.current) {
 				// Closing on purpose (sign-out, a gate that closed): no reconnect.
 				wsRef.current.onclose = null;
@@ -477,7 +203,7 @@ export function useWebSocket(enabled = true) {
 				clearTimeout(reconnectTimeoutRef.current);
 			}
 		};
-	}, [connect, enabled, baselineWatcherRequests]);
+	}, [connect, enabled, withAlerts]);
 
 	// After an outage the socket has usually given up ("paused" after three failures, about nine seconds in),
 	// and nothing reloads the page now to bring it back. When the server is reachable again, start over. Only

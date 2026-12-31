@@ -9,6 +9,12 @@ import {
 	test,
 } from "bun:test";
 import { act } from "react";
+import {
+	INBOX_READ_MIN_GAP_MS,
+	INBOX_RETRY_MS,
+	_setInboxReadGapForTest,
+	_setInboxRetryForTest,
+} from "../lib/hidden-tab-alerts.js";
 import { useConnectionStore } from "../stores/connection-store.js";
 import { useDashboardScopeStore } from "../stores/dashboard-scope-store.js";
 import { useEventStore } from "../stores/event-store.js";
@@ -22,13 +28,7 @@ import {
 	renderHook,
 	setDocumentHidden,
 } from "../test-utils/render-hook.js";
-import {
-	INBOX_READ_MIN_GAP_MS,
-	INBOX_RETRY_MS,
-	_setInboxReadGapForTest,
-	_setInboxRetryForTest,
-	useWebSocket,
-} from "./useWebSocket.js";
+import { useWebSocket } from "./useWebSocket.js";
 
 const ME = "me-id";
 const ALICE = "alice-id";
@@ -77,6 +77,8 @@ function row(id: string, owner: string | null, isWorking: boolean): any {
 async function deliver(socket: FakeSocket, message: unknown) {
 	await act(async () => {
 		socket.onmessage?.({ data: JSON.stringify(message) });
+		// The alert engine is its own chunk: let a frame's alert (and the first load of the chunk) land.
+		await new Promise((r) => setTimeout(r, 0));
 	});
 }
 

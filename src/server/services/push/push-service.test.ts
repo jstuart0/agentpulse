@@ -2107,7 +2107,10 @@ describe("every-turn push supersedes the settled one (D18)", () => {
 			const { service } = makeService(relay);
 			const ended = service.sendToDevices([device], turn("turn_ended", "s1", "k1"));
 			const settled = service.sendToDevices([device], turn("turn_completed", "s1", "k1"));
-			for (let i = 0; i < 2000 && posts.length < 1; i++) await new Promise((r) => setImmediate(r));
+			// Sealing is real async crypto: wait on the post itself (bounded), not on a count of event-loop turns.
+			const deadline = performance.now() + 10_000;
+			while (posts.length < 1 && performance.now() < deadline)
+				await new Promise((r) => setTimeout(r, 1));
 			for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
 			expect(posts.length).toBe(1); // the settled push is still waiting, not racing ahead
 			release();
