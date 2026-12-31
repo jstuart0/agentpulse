@@ -23,8 +23,12 @@ import { parseForkOptionsRequest } from "../../shared/session-resume.js";
 import {
 	ACTIVE_OPERATIONAL_STATUSES,
 	type ActiveOperationalStatus,
+	DEFAULT_RECENT_WINDOW,
+	RECENT_WINDOWS,
+	type RecentWindow,
 	SESSION_LIST_TABS,
 	type SessionListTab,
+	isRecentWindow,
 } from "../../shared/session-state.js";
 import type { SessionStatus } from "../../shared/types.js";
 import { actorFromAuthUser } from "../auth/actor.js";
@@ -592,20 +596,44 @@ sessionsRouter.get("/sessions", async (c) => {
 	// The dashboard's tabs: exactly what the matching stats count describes. They
 	// are their own question, so combining one with a status or an operational
 	// filter is refused rather than half-honoured.
+	// `recent` is the Completed tab narrowed to a window of last activity
+	// (`window`, default 24h): a view of Completed, not a fourth tab of the partition.
 	const tabParam = c.req.query("tab");
+	const windowParam = c.req.query("window");
 	let tab: SessionListTab | undefined;
+	let recentWindow: RecentWindow | undefined;
 	if (tabParam !== undefined) {
-		if (!(SESSION_LIST_TABS as readonly string[]).includes(tabParam)) {
+		if (tabParam === "recent") {
+			tab = "completed";
+			recentWindow = DEFAULT_RECENT_WINDOW;
+			if (windowParam !== undefined) {
+				if (!isRecentWindow(windowParam)) {
+					return c.json(
+						{ error: "invalid_window", value: echoed(windowParam), allowed: RECENT_WINDOWS },
+						400,
+					);
+				}
+				recentWindow = windowParam;
+			}
+		} else if (!(SESSION_LIST_TABS as readonly string[]).includes(tabParam)) {
 			return c.json(
-				{ error: "invalid_tab", value: echoed(tabParam), allowed: SESSION_LIST_TABS },
+				{
+					error: "invalid_tab",
+					value: echoed(tabParam),
+					allowed: [...SESSION_LIST_TABS, "recent"],
+				},
 				400,
 			);
+		} else {
+			tab = tabParam as SessionListTab;
 		}
-		tab = tabParam as SessionListTab;
 		const conflicting = status !== undefined ? "status" : operational ? "operational" : undefined;
 		if (conflicting) {
 			return c.json({ error: "unsupported_combination", params: ["tab", conflicting] }, 400);
 		}
+	}
+	if (windowParam !== undefined && recentWindow === undefined) {
+		return c.json({ error: "unsupported_combination", params: ["window", "tab"] }, 400);
 	}
 
 	// AGEN: server-side search (displayName/cwd/gitBranch), composes with
@@ -664,7 +692,19 @@ sessionsRouter.get("/sessions", async (c) => {
 			return c.json({ sessions: [], ownerScope, hostFilter });
 		}
 		const rows = await getSessionSummaries(
-			{ status, tab, agentType, projectId, q, excludeScratch, owner, host, limit, offset },
+			{
+				status,
+				tab,
+				recentWindow,
+				agentType,
+				projectId,
+				q,
+				excludeScratch,
+				owner,
+				host,
+				limit,
+				offset,
+			},
 			fields as SessionListField[],
 		);
 		return c.json({ sessions: rows, ownerScope, hostFilter });
@@ -678,6 +718,7 @@ sessionsRouter.get("/sessions", async (c) => {
 		const result = await (card ? getSessionCards : getSessions)({
 			status,
 			tab,
+			recentWindow,
 			agentType,
 			projectId,
 			operational,

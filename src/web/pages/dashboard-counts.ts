@@ -1,4 +1,8 @@
-import type { ActiveOperationalStatus } from "../../shared/session-state.js";
+import {
+	type ActiveOperationalStatus,
+	DEFAULT_RECENT_WINDOW,
+	type RecentWindow,
+} from "../../shared/session-state.js";
 import type { DashboardStats, SessionTabCounts } from "../../shared/types.js";
 import { activeCount } from "./dashboard-scope.js";
 
@@ -39,9 +43,12 @@ export function tabBadgeCount(
 	tab: string,
 	stats: StatsWithTabs | null,
 	status: ActiveOperationalStatus | null,
+	/** The Recent tab's window: its badge is that window's count. */
+	recentWindow: RecentWindow = DEFAULT_RECENT_WINDOW,
 ): number | undefined {
 	if (!stats) return undefined;
 	if (status !== null) return stats.operational[status];
+	if (tab === "recent") return stats.recentCounts?.[recentWindow];
 	const counts = tabCountsOf(stats);
 	if (tab === "active") return counts.active;
 	if (tab === "completed") return counts.completed;
@@ -70,12 +77,13 @@ export function expectedListTotal(input: {
 	stats: StatsWithTabs | null;
 	/** A text search narrows the list below every count: there is nothing to compare it with. */
 	searching?: boolean;
+	recentWindow?: RecentWindow;
 }): number | undefined {
 	const { tab, status, stats, searching } = input;
 	if (!stats || searching) return undefined;
 	if (status !== null) return stats.operational[status];
 	if (tab === "all") return stats.total;
-	return tabBadgeCount(tab, stats, null);
+	return tabBadgeCount(tab, stats, null, input.recentWindow);
 }
 
 /**

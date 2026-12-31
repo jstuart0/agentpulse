@@ -15,13 +15,14 @@ import { groupByProjectKey, groupSessionsStable } from "./dashboard-view-state.j
  * Project is today's grouping, unchanged; User and Agent reuse the same stable
  * ordering machinery with a different key. Urgency never reorders groups.
  */
-export type GroupBy = "project" | "user" | "agent" | "machine";
+export type GroupBy = "project" | "user" | "agent" | "machine" | "day";
 
 export const GROUP_BY_LABEL: Record<GroupBy, string> = {
 	project: "Project",
 	user: "User",
 	agent: "Agent",
 	machine: "Machine",
+	day: "Day",
 };
 
 export interface GroupableSession {
@@ -57,8 +58,28 @@ export function groupByStorageKey(userId: string | null): string {
 	return `${GROUP_BY_STORAGE_BASE}.${userId ?? "anonymous"}`;
 }
 
+/** The Active tab's grouping (and Archived's and All's). Day is never one of them: active work is about now. */
 export function parseGroupBy(raw: string | null): GroupBy {
 	return raw === "user" || raw === "agent" || raw === "machine" ? raw : "project";
+}
+
+const FINISHED_GROUP_BY_BASE = "agentpulse.dashboard.finishedGroupBy";
+
+/**
+ * The Recent and Completed tabs keep their own grouping, Day unless the person
+ * chose another, so picking Project for finished work doesn't regroup the Active tab.
+ */
+export function finishedGroupByStorageKey(userId: string | null): string {
+	return `${FINISHED_GROUP_BY_BASE}.${userId ?? "anonymous"}`;
+}
+
+export function parseFinishedGroupBy(raw: string | null): GroupBy {
+	return raw === "project" || raw === "user" || raw === "agent" || raw === "machine" ? raw : "day";
+}
+
+/** The tabs whose cards are finished work, grouped by Day by default. */
+export function isFinishedTab(tab: string): boolean {
+	return tab === "recent" || tab === "completed";
 }
 
 function ownerKey(session: GroupableSession): string {
@@ -242,6 +263,8 @@ export function ownerGroupTotal(
 	statusFilter: ActiveOperationalStatus | null,
 ): number | null {
 	if (statusFilter) return group[statusFilter];
+	// Per-owner and per-machine counts aren't kept per Recent window: no count beats a wrong one.
+	if (tab === "recent") return null;
 	// This owner's size of the same tab the list shows; an older server sends no tab counts.
 	const tabs = group.tabCounts as HostStatsGroup["tabCounts"] | undefined;
 	if (tab === "active") return tabs?.active ?? group.active;
@@ -389,7 +412,7 @@ export type CardDrop = "project" | "agent" | "machine" | null;
 
 /** Grouping by user already shows the owner on the header, and the card's owner chip is off then, so there is nothing to drop. */
 export function cardDropFor(groupBy: GroupBy): CardDrop {
-	return groupBy === "user" ? null : groupBy;
+	return groupBy === "user" || groupBy === "day" ? null : groupBy;
 }
 
 /**

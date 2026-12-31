@@ -62,6 +62,13 @@ interface SessionCardProps {
 	dense?: boolean;
 	/** The Current layout: a waiting card has no "Mark as seen" button; opening the session and "Mark all as seen" do it. */
 	hideMarkSeen?: boolean;
+	/**
+	 * In place of "N ago": the time a day section's card shows ("3:42 PM · ran 42m"),
+	 * the section header already saying which day. Absent: the card is unchanged.
+	 */
+	timeLabel?: string | null;
+	/** The tooltip that goes with `timeLabel`. */
+	timeTitle?: string;
 }
 
 export function SessionCard({
@@ -71,6 +78,8 @@ export function SessionCard({
 	drop = null,
 	dense = false,
 	hideMarkSeen = false,
+	timeLabel = null,
+	timeTitle,
 }: SessionCardProps) {
 	const intelligenceEnabled = useLabsStore((s) => s.isEnabled("intelligenceBadges"));
 	const navigate = useNavigate();
@@ -718,8 +727,12 @@ export function SessionCard({
 				</div>
 			)}
 
-			{/* Agent type + mode + intelligence + duration + tools */}
-			<div className="flex items-center gap-2">
+			{/* Agent type + mode + intelligence + duration + tools. A day section's longer time line may wrap the row rather than squeeze the badge. */}
+			<div
+				className={
+					timeLabel ? "flex flex-wrap items-center gap-x-2 gap-y-1" : "flex items-center gap-2"
+				}
+			>
 				{drop !== "agent" && <AgentTypeBadge agentType={session.agentType} />}
 				{modeChipText(modeStyle) && (
 					<span
@@ -732,12 +745,21 @@ export function SessionCard({
 				{intelligenceEnabled && intelligence && !hasPendingCodexApproval(session) && (
 					<IntelligenceBadge intelligence={intelligence} />
 				)}
-				<span
-					className="text-xs text-muted-foreground"
-					title={`Last activity ${session.lastActivityAt} · started ${session.startedAt}`}
-				>
-					{formatDuration(session.lastActivityAt)} ago
-				</span>
+				{timeLabel ? (
+					<span
+						className="whitespace-nowrap text-xs text-muted-foreground tabular-nums"
+						title={timeTitle}
+					>
+						{timeLabel}
+					</span>
+				) : (
+					<span
+						className="text-xs text-muted-foreground"
+						title={`Last activity ${session.lastActivityAt} · started ${session.startedAt}`}
+					>
+						{formatDuration(session.lastActivityAt)} ago
+					</span>
+				)}
 				{session.usage && <LazyUsageChip usage={session.usage} />}
 				<span className="text-xs text-muted-foreground ml-auto">
 					{toolCountLabel(session.totalToolUses)}

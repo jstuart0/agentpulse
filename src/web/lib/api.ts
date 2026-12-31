@@ -350,6 +350,7 @@ function sessionsQueryString(params: SessionFilters & ScopeQuery): string {
 	if (params.projectId) query.set("projectId", params.projectId);
 	if (params.operational) query.set("operational", params.operational);
 	if (params.tab) query.set("tab", params.tab);
+	if (params.tab === "recent" && params.window) query.set("window", params.window);
 	if (params.q) query.set("q", params.q);
 	if (params.view) query.set("view", params.view);
 	if (params.excludeScratch) query.set("excludeScratch", "true");

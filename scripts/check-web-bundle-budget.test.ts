@@ -41,6 +41,7 @@ describe("checkBudget", () => {
 			"CodexApprovalCard",
 			"SessionTakeoverCard",
 			"DashboardPage",
+			"FinishedWork",
 			"index",
 			"SetupPage",
 			"OpenCodePluginFiles",

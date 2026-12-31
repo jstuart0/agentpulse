@@ -134,6 +134,15 @@ export class TimeoutError extends Error {
  */
 export interface ListSessionsParams {
 	status?: SessionStatus;
+	/**
+	 * One of the dashboard's lists: `active`, `completed`, `archived`, or `recent`
+	 * (completed sessions last active within `window`). Not combined with `status`
+	 * or `operational` (the server answers 400). A server predating `recent`
+	 * answers it with 400 `invalid_tab`, never with a wrong list.
+	 */
+	tab?: "active" | "recent" | "completed" | "archived";
+	/** With `tab: "recent"` only: `24h` (the default), `7d` or `30d`. */
+	window?: "24h" | "7d" | "30d";
 	agentType?: AgentType;
 	projectId?: string;
 	/**
@@ -619,6 +628,8 @@ export function createHttpClient(options: CreateHttpClientOptions): AgentPulseCl
 			request<ListSessionsResult>(
 				`/sessions${toQuery({
 					status: params?.status,
+					tab: params?.tab,
+					window: params?.window,
 					agent_type: params?.agentType,
 					projectId: params?.projectId,
 					operational: params?.operational,

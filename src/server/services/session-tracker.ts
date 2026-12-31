@@ -27,6 +27,8 @@ import type { OwnerScope } from "../../shared/owner-scope.js";
 import {
 	type ActiveOperationalStatus,
 	type OperationalStatusInput,
+	RECENT_WINDOW_MS,
+	type RecentWindow,
 	type SessionListTab,
 	getAttention,
 	getOperationalStatus,
@@ -461,6 +463,11 @@ type SessionListFilters = {
 	 */
 	tab?: SessionListTab;
 	/**
+	 * The Recent tab (with `tab: "completed"`): last activity within this window of
+	 * the server's clock, judged when the query runs.
+	 */
+	recentWindow?: RecentWindow;
+	/**
 	 * Who is asking (S12). Decides which rows may carry `watcherOpen` and whose open watcher requests
 	 * count toward Blocked; it narrows no row set. Omitted = nobody: no watcher component is served.
 	 */
@@ -543,9 +550,42 @@ function sharedFilterConditions(
 	const host = hostScopeCondition(filters?.host);
 	if (host) conditions.push(host);
 	if (filters?.cwd) conditions.push(likeContains(sessions.cwd, filters.cwd));
-	if (filters?.since) conditions.push(sql`${sessions.lastActivityAt} >= ${filters.since}`);
-	if (filters?.until) conditions.push(sql`${sessions.lastActivityAt} < ${filters.until}`);
+	if (filters?.recentWindow) conditions.push(recentWindowCondition(filters.recentWindow));
+	if (filters?.since) conditions.push(lastActivityAtOrAfter(filters.since));
+	if (filters?.until) conditions.push(lastActivityBefore(filters.until));
 	return conditions;
+}
+
+/**
+ * `last_activity_at` as a comparable `YYYY-MM-DDTHH:MM:SS` (UTC). The column holds two
+ * shapes: ISO text with `T` and `Z` from the writers, and `YYYY-MM-DD HH:MM:SS` from the
+ * column default (Postgres's adds fractions and `+00`). A plain text compare puts the
+ * space form before any `T` bound on the same day, so a session last active this
+ * morning could fall outside "the last 24 hours". Both dialects have substr and replace.
+ */
+function normalizedLastActivity(): SQL {
+	return sql`replace(substr(${sessions.lastActivityAt}, 1, 19), ' ', 'T')`;
+}
+
+/** The bound in the same 19-character form; an unparseable bound is passed through as written. */
+function normalizedBound(iso: string): string {
+	const ms = Date.parse(iso);
+	return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 19) : iso;
+}
+
+/** Last activity at or after `iso`, whichever shape the row's timestamp is stored in. */
+export function lastActivityAtOrAfter(iso: string): SQL {
+	return sql`${normalizedLastActivity()} >= ${normalizedBound(iso)}`;
+}
+
+/** Last activity before `iso`, whichever shape the row's timestamp is stored in. */
+export function lastActivityBefore(iso: string): SQL {
+	return sql`${normalizedLastActivity()} < ${normalizedBound(iso)}`;
+}
+
+/** The Recent tab's window as a predicate, from the server's clock now. */
+function recentWindowCondition(window: RecentWindow, nowMs = Date.now()): SQL {
+	return lastActivityAtOrAfter(new Date(nowMs - RECENT_WINDOW_MS[window]).toISOString());
 }
 
 /**
@@ -995,6 +1035,7 @@ function filtersKey(filters: SessionListFilters | undefined): string {
 	return JSON.stringify([
 		filters?.status ?? null,
 		filters?.tab ?? null,
+		filters?.recentWindow ?? null,
 		filters?.agentType ?? null,
 		filters?.projectId ?? null,
 		filters?.q?.trim() || null,
@@ -1641,6 +1682,7 @@ async function computeStats(options?: {
 		completedCount: totals.completed,
 		archivedCount: totals.archived,
 		tabCounts: totals.tabCounts,
+		recentCounts: totals.recentCounts,
 		totalToolUsesToday: totals.toolUsesToday,
 		byAgentType: totals.activeByAgentType,
 		truncated,
@@ -1722,6 +1764,8 @@ interface StatsTotals {
 	archived: number;
 	/** The three tab counts: they partition `total`. */
 	tabCounts: SessionTabCounts;
+	/** The Recent tab's sizes per window (subsets of `tabCounts.completed`). */
+	recentCounts: Record<RecentWindow, number>;
 	/** Active sessions per agent type: every known type (zero-filled), plus any unrecognised one that has some. */
 	activeByAgentType: Record<string, number>;
 }
@@ -1750,6 +1794,7 @@ async function queryAggregateTotals(
 	scratchProjectIds: readonly string[],
 ): Promise<StatsTotals> {
 	const todayStart = startOfTodayIso();
+	const nowMs = Date.now();
 	// The owner scope and the machine narrow every query, so the cards, the tab
 	// counts and the four operational counts all describe the same set of sessions.
 	const scope = allOf(...sharedFilterConditions({ owner: filters.owner, host: filters.host }, []));
@@ -1792,6 +1837,9 @@ async function queryAggregateTotals(
 			tabActive: countWhere(tabs.active),
 			completed: countWhere(tabs.completed),
 			archived: countWhere(tabs.archived),
+			recent24h: countWhere(and(tabs.completed, recentWindowCondition("24h", nowMs)) as SQL),
+			recent7d: countWhere(and(tabs.completed, recentWindowCondition("7d", nowMs)) as SQL),
+			recent30d: countWhere(and(tabs.completed, recentWindowCondition("30d", nowMs)) as SQL),
 			...knownTypeColumns,
 		})
 		.from(sessions)
@@ -1835,6 +1883,11 @@ async function queryAggregateTotals(
 			completed: totals.completed ?? 0,
 			archived: totals.archived ?? 0,
 		},
+		recentCounts: {
+			"24h": totals.recent24h ?? 0,
+			"7d": totals.recent7d ?? 0,
+			"30d": totals.recent30d ?? 0,
+		},
 		activeByAgentType,
 	};
 }
@@ -1851,6 +1904,7 @@ export function emptyStats(): StatsResult {
 		completedCount: 0,
 		archivedCount: 0,
 		tabCounts: { active: 0, completed: 0, archived: 0 },
+		recentCounts: { "24h": 0, "7d": 0, "30d": 0 },
 		totalToolUsesToday: 0,
 		byAgentType: Object.fromEntries(AGENT_TYPES.map((type) => [type, 0])),
 		truncated: false,

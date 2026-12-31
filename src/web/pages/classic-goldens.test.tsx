@@ -75,6 +75,8 @@ beforeEach(() => {
 		loaded: true,
 		userId: "u-1",
 		effectiveRole: "admin",
+		// Pinned: a file run earlier in the same process can leave the store in team mode.
+		mode: "solo",
 	});
 	useLabsStore.setState({ flags: null });
 	useAiStatusStore.setState({

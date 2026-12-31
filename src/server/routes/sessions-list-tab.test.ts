@@ -92,7 +92,7 @@ describe("tab parameter", () => {
 		expect(res.status).toBe(400);
 		expect(res.body.error).toBe("invalid_tab");
 		expect(String(res.body.value).length).toBeLessThanOrEqual(64);
-		expect(res.body.allowed).toEqual(["active", "completed", "archived"]);
+		expect(res.body.allowed).toEqual(["active", "completed", "archived", "recent"]);
 	});
 
 	test("tab with operational or status is refused rather than half-honoured", async () => {

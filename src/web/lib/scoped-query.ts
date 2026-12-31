@@ -1,4 +1,4 @@
-import type { ActiveOperationalStatus } from "../../shared/session-state.js";
+import type { ActiveOperationalStatus, RecentWindow } from "../../shared/session-state.js";
 import { type DashboardScope, type ScopeQuery, scopeQuery } from "./owner-scope.js";
 
 /**
@@ -20,8 +20,10 @@ export interface SessionFilters {
 	agent_type?: string;
 	projectId?: string;
 	operational?: ActiveOperationalStatus;
-	/** The dashboard's Active, Completed or Archived tab, listed by the server. */
-	tab?: "active" | "completed" | "archived";
+	/** The dashboard's Active, Completed or Archived tab, listed by the server; Recent is Completed within `window`. */
+	tab?: "active" | "completed" | "archived" | "recent";
+	/** With `tab: "recent"` only: how far back last activity may be. */
+	window?: RecentWindow;
 	q?: string;
 	/** `card`: the narrow rows a list draws (the server's allowlist), not the full session. */
 	view?: "card";

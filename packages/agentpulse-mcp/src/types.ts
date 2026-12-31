@@ -412,6 +412,8 @@ export interface DashboardStats {
 	archivedCount: number;
 	/** The three tab sizes; they partition `total`. Absent on an older server. */
 	tabCounts?: SessionTabCounts;
+	/** Completed sessions last active within each window (the Recent tab). Absent on an older server. */
+	recentCounts?: Record<"24h" | "7d" | "30d", number>;
 	/** The waiting/working/idle/error counts. Optional: an older server doesn't send them. */
 	operational?: Record<"waiting" | "working" | "idle" | "error", number>;
 	/** True when the server's candidate scan hit its cap and the operational counts may under-report. */

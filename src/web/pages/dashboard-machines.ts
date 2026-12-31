@@ -157,13 +157,21 @@ export function machineAnnouncement(host: HostParam): string {
 }
 
 /** What Group by offers: users only in a team, machines once the Machine control is on offer (see machineControlVisible). */
-export function groupByOptions(input: { team: boolean; machineControl: boolean }): GroupBy[] {
+export function groupByOptions(input: {
+	team: boolean;
+	machineControl: boolean;
+	/** Recent and Completed: finished work, which can also be grouped by Day (first, the default there). */
+	finished?: boolean;
+}): GroupBy[] {
+	const day: GroupBy[] = input.finished ? ["day"] : [];
 	if (input.team) {
 		return input.machineControl
-			? ["project", "user", "agent", "machine"]
-			: ["project", "user", "agent"];
+			? [...day, "project", "user", "agent", "machine"]
+			: [...day, "project", "user", "agent"];
 	}
-	return input.machineControl ? ["project", "machine", "agent"] : ["project", "agent"];
+	return input.machineControl
+		? [...day, "project", "machine", "agent"]
+		: [...day, "project", "agent"];
 }
 
 /**
@@ -182,6 +190,7 @@ export function viewControlsVisible(input: {
 
 const TAB_WORD: Record<string, string> = {
 	active: "active",
+	recent: "recently finished",
 	completed: "completed",
 	archived: "archived",
 };

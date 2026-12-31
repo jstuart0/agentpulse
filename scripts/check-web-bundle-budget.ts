@@ -143,7 +143,10 @@ export const BUDGETS: Budget[] = [
 	// AGEN-164: +200 over the quick-launch limit (27,200). It pays for the usage overview and the card chip lazy
 	// boundaries (about 104 bytes measured at 3184653e: 27,175 on main, 27,304 with usage) plus a small allowance;
 	// the usage code itself lives in the UsageOverview chunk.
-	{ chunk: "DashboardPage", maxGzip: 28_400, measured: 28_076 },
+	// Recent sessions (the Recent tab, its window and the finished-work grouping): 28,338, limit unchanged; the day
+	// sections, the window control and the empty Recent tab are the FinishedWork chunk below.
+	{ chunk: "DashboardPage", maxGzip: 28_400, measured: 28_338 },
+	{ chunk: "FinishedWork", maxGzip: 2_900, measured: 2_667 },
 	// 125,407 with the session-list report (the layout switch reads the stored list to report it); limit moved by 100.
 	{ chunk: "index", maxGzip: 125_500, measured: 125_407 },
 	{ chunk: "SetupPage", maxGzip: 10_300, measured: 9_774 },

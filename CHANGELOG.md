@@ -7,6 +7,16 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ## [Unreleased]
 
+### Added (recent sessions)
+
+- **A Recent tab** on the dashboard (Current layout): finished sessions last active in the last 24 hours, 7 days or 30 days, chosen with a control under the tabs (24 hours by default, remembered per person). Its badge is the server's count for the chosen window. An empty window offers the next wider one and the Completed tab; a complete list says how many older finished sessions Completed holds.
+- **Day sections for finished work.** Recent and Completed group by Day by default: Today, Yesterday, a weekday with its date for the rest of the week, then a section per month. Cards stay in time order and show the time they were last active and how long they ran ("3:42 PM · ran 42m"); a section's count appears once all of it is loaded. Group by still offers Project, Agent and the others, and finished tabs remember their own choice apart from the Active tab's. Classic is unchanged.
+- **`GET /sessions?tab=recent&window=24h|7d|30d`** (window defaults to 24h; an unknown one is 400 `invalid_window`, and `window` without `tab=recent` is 400 `unsupported_combination`) and **`recentCounts`** in `GET /sessions/stats`. MCP `list_sessions` takes `tab` and `window`; `get_stats` returns `recentCounts`. iOS: AGEN-196.
+
+### Fixed (recent sessions)
+
+- **Time-window filters on last activity now hold on the boundary day.** `last_activity_at` is stored both as ISO text and in the column default's `YYYY-MM-DD HH:MM:SS` form, and a plain text comparison put the second before any same-day bound, so Ask's "today" and "in the last N hours" could leave out a session last active that morning. The filters compare a normalised form now.
+
 ### Upgrade notes
 
 - **Deploy order for session attention (S12): the relay first, then this server.** A relay that doesn't know the Live Activity `attention` key refuses it. The server then sends that device's states without the key and retries once without it, so the gap is 15-30 s plus any rate-limit hold. No migration. Known residual: a fresh Drizzle SQLite install has no index on `ai_hitl_requests(session_id)` (only legacy-init installs have one, and `main` has the same gap); the watcher lookup still avoids a full table scan, and the index is a follow-up.
