@@ -9,6 +9,7 @@ const {
 	HITL_TTL_MS,
 	claimHitl,
 	expireOverdueHitl,
+	getOpenHitlForProposal,
 	getOpenHitlForSession,
 	listAllOpenHitl,
 	listOpenHitlForSessions,
@@ -95,7 +96,7 @@ describe("watcher-open", () => {
 			.where(openWatcherCondition(sql`${sessions.sessionId}`, now));
 		expect(new Set(viaCondition.map((r) => r.id))).toEqual(listed);
 
-		// The three re-routed readers agree, and the overdue-but-unswept request is closed to all of them.
+		// Three readers agree, and the overdue-but-unswept request is closed to all of them.
 		const bySession = new Set<string>();
 		for (const id of SESSION_IDS) {
 			if (await getOpenHitlForSession(id)) bySession.add(id);
@@ -105,6 +106,23 @@ describe("watcher-open", () => {
 		expect(byList).toEqual(listed);
 		expect(found.has("w-overdue")).toBe(false);
 		expect(await getOpenHitlForSession("w-overdue")).toBeNull();
+
+		// The fourth reader differs on purpose: a decision on an overdue request must find it to answer
+		// `expired`. It agrees with the others everywhere else, so the overdue one is the whole difference.
+		const byProposal = new Set<string>();
+		for (const proposalId of [
+			"p-open",
+			"p-applied",
+			"p-declined",
+			"p-sup-1",
+			"p-timed",
+			"p-overdue",
+			"p-rel",
+		]) {
+			const record = await getOpenHitlForProposal(proposalId);
+			if (record) byProposal.add(record.sessionId);
+		}
+		expect(byProposal).toEqual(new Set([...listed, "w-overdue"]));
 
 		// The sweep then closes the overdue row and changes nothing a reader saw.
 		expect(await expireOverdueHitl()).toBe(1);

@@ -14,6 +14,9 @@ const { aiHitlRequests, sessions } = await import("../db/schema/index.js");
 const { getSessions, getStats, _setAttentionStatsForTest, _setOperationalCandidateCapForTest } =
 	await import("./session-tracker.js");
 const { countDbCalls } = await import("../test-utils/db-call-counter.js");
+const { sql } = await import("drizzle-orm");
+const { executeRows } = await import("../db/sql-helpers.js");
+const { openWatcherCondition } = await import("./watcher-open.js");
 
 const VIEWER: Actor = { userId: "u-admin", label: "user", role: "admin", mode: "team" };
 const OWNERS = ["u-one", "u-two", "u-three"];
@@ -153,4 +156,74 @@ describe("session attention cost", () => {
 		});
 		expect(four).toBe(one);
 	});
+
+	test("SQLite plans the watcher lookup as a keyed search on session_id, never a table scan per session", async () => {
+		if (!isSqliteTest) return;
+		await executeRows(getDb(), sql`ANALYZE ai_hitl_requests`);
+		const plan = await executeRows<Record<string, unknown>>(
+			getDb(),
+			sql`EXPLAIN QUERY PLAN SELECT ${sessions.sessionId} FROM ${sessions} WHERE ${openWatcherCondition(sql`${sessions.sessionId}`, new Date())}`,
+		);
+		const text = JSON.stringify(plan);
+		// A database that ran the legacy init has idx_ai_hitl_requests_*; a fresh Drizzle-path install has
+		// no index on this table, and SQLite builds an automatic one for the query. Either is a keyed
+		// SEARCH on session_id; what must never appear is a scan of the table per session.
+		expect(text).toMatch(/SEARCH ai_hitl_requests USING .*INDEX \(session_id=\?/);
+		expect(text).not.toMatch(/SCAN ai_hitl_requests(?! USING)/);
+	});
+
+	test(
+		"a larger world with a handful of open requests: counts are right and the cost stays near the base",
+		async () => {
+			const big = 20_000;
+			const sparse = 5;
+			await getDb().delete(aiHitlRequests).execute();
+			await getDb().delete(sessions).execute();
+			const now = Date.now();
+			const stale = new Date(now - 3_600_000).toISOString();
+			for (let from = 0; from < big; from += 200) {
+				await getDb()
+					.insert(sessions)
+					.values(
+						Array.from({ length: Math.min(200, big - from) }, (_, k) => {
+							const i = from + k;
+							return {
+								sessionId: `big-${i}`,
+								displayName: `big-${i}`,
+								agentType: "claude_code",
+								status: "active",
+								metadata: {},
+								ownerUserId: OWNERS[i % OWNERS.length] as string,
+								lastActivityAt: new Date(now - i * 1_000).toISOString(),
+								lastAgentTurnCompletedAt: stale,
+								...(i < sparse
+									? { lastUserAcknowledgedAt: new Date(now - 1_800_000).toISOString() }
+									: {}),
+							};
+						}) as never,
+					)
+					.execute();
+			}
+			await getDb()
+				.insert(aiHitlRequests)
+				.values(
+					Array.from({ length: sparse }, (_, i) => ({
+						proposalId: `big-p-${i}`,
+						sessionId: `big-${i}`,
+						status: "awaiting_reply",
+						expiresAt: new Date(now + 3_600_000).toISOString(),
+					})),
+				)
+				.execute();
+			const stats = await getStats({ viewer: VIEWER });
+			expect(stats.attention.blocked).toBe(sparse);
+			expect((await getSessions({ attention: "blocked", viewer: VIEWER })).total).toBe(sparse);
+			const withAttention = await medianMs(() => getStats({ viewer: VIEWER }));
+			_setAttentionStatsForTest(false);
+			const without = await medianMs(() => getStats({ viewer: VIEWER }));
+			_setAttentionStatsForTest(true);
+			judge(`${big} sessions, ${sparse} requests getStats`, withAttention, without);
+		},
+		HEAVY_MS,
+	);
 });
