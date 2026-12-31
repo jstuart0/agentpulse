@@ -5,6 +5,10 @@
 	"revokedKeyIds": [],
 	"releases": [
 		{
+			"version": "0.16.0",
+			"commit": "dffb91abe8612cf35a51054447059952a7c2ad97"
+		},
+		{
 			"version": "0.15.0",
 			"commit": "94a0855dc089b77946b08472f3959c056dd5c497"
 		},
