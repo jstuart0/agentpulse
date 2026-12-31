@@ -98,7 +98,8 @@ export const useUserStore = create<UserState>((set, get) => {
 		set({ ...patch, loading: false, loaded: loadedAfter(get().loaded, outcome) });
 		// Every other store holds the previous viewer's data: start over with a
 		// full page load rather than trying to clear them one by one.
-		if (reset) window.location.assign(resetTarget(reset));
+		// typeof guard: under the test runner a load that outlives its test can settle with no window.
+		if (reset && typeof window !== "undefined") window.location.assign(resetTarget(reset));
 		return outcome.kind === "ok";
 	});
 
