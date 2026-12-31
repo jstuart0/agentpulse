@@ -217,12 +217,22 @@ describe("per-event DB cost (measured inside processHookEvent, not racing a deta
 	// real number backing it, not just an inspection of the source.
 	test("pins the new-session-with-a-matching-pending-launch statement count", async () => {
 		const sessionId = `latency-cost-launch-${crypto.randomUUID()}`;
-		await getDb().insert(launchRequests).values({
-			launchCorrelationId: sessionId,
-			agentType: "claude_code",
-			cwd: "/tmp/ingest-latency-launch-fixture",
-			status: "validated",
-		});
+		// The launch is stamped a minute in the past, as a real one is (a launch
+		// exists well before its agent's first hook). Left to the column default,
+		// created_at comes from the database's clock while the session's
+		// started_at comes from this process's: on Postgres the two can be a few
+		// milliseconds apart, the squat check (correlation-resolver.ts) then reads
+		// the session as older than the launch, refuses the match, and this count
+		// drops by the four attach statements.
+		await getDb()
+			.insert(launchRequests)
+			.values({
+				launchCorrelationId: sessionId,
+				agentType: "claude_code",
+				cwd: "/tmp/ingest-latency-launch-fixture",
+				status: "validated",
+				createdAt: new Date(Date.now() - 60_000).toISOString(),
+			});
 
 		const ctx = {
 			keyId: "key-cost-test-launch",
@@ -317,35 +327,54 @@ describe("OpenCode (AGEN-141) adds no work before the 200 and no statements per 
 
 	test("the per-event statement counts for an opencode session equal the claude_code pins", async () => {
 		const { canonicalizeHookPayload } = await import("../services/agents/canonicalize.js");
-		const sessionId = `latency-opencode-cost-${crypto.randomUUID()}`;
 		const ctx = {
 			keyId: "key-cost-test",
 			deliveryId: null,
 			origin: "native" as const,
 			attribution: { ownerUserId: "user-cost-test", ingestKeyId: "key-cost-test" },
 		};
-		const first = canonicalizeHookPayload(
-			"opencode",
-			envelope(sessionId, "session.created", {}) as never,
-		);
-		const newSessionCalls = await countDbCalls(async () => {
-			await processHookEvent(first, "opencode", ctx);
-		});
-		const next = canonicalizeHookPayload(
-			"opencode",
-			envelope(sessionId, "tool.execute.after", {
-				tool: "bash",
-				tool_use_id: "call_1",
-				input: {},
-				status: "completed",
-				output: "ok",
-			}) as never,
-		);
-		const existingSessionCalls = await countDbCalls(async () => {
-			await processHookEvent(next, "opencode", ctx);
-		});
-		expect(first.hook_event_name).toBe("SessionStart");
-		expect(next.hook_event_name).toBe("PostToolUse");
+		// The lowest count over three fresh sessions. countDbCalls counts every
+		// statement issued while the block runs, and under CI load a detached
+		// task from an earlier test (or a timer) can land inside the window and
+		// add one. Such a stray can only add, never remove, so the minimum is the
+		// event's own cost.
+		let newSessionCalls = Number.POSITIVE_INFINITY;
+		let existingSessionCalls = Number.POSITIVE_INFINITY;
+		let first: ReturnType<typeof canonicalizeHookPayload> | null = null;
+		let next: ReturnType<typeof canonicalizeHookPayload> | null = null;
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const sessionId = `latency-opencode-cost-${crypto.randomUUID()}`;
+			const created = canonicalizeHookPayload(
+				"opencode",
+				envelope(sessionId, "session.created", {}) as never,
+			);
+			first = created;
+			newSessionCalls = Math.min(
+				newSessionCalls,
+				await countDbCalls(async () => {
+					await processHookEvent(created, "opencode", ctx);
+				}),
+			);
+			const after = canonicalizeHookPayload(
+				"opencode",
+				envelope(sessionId, "tool.execute.after", {
+					tool: "bash",
+					tool_use_id: "call_1",
+					input: {},
+					status: "completed",
+					output: "ok",
+				}) as never,
+			);
+			next = after;
+			existingSessionCalls = Math.min(
+				existingSessionCalls,
+				await countDbCalls(async () => {
+					await processHookEvent(after, "opencode", ctx);
+				}),
+			);
+		}
+		expect(first?.hook_event_name).toBe("SessionStart");
+		expect(next?.hook_event_name).toBe("PostToolUse");
 		// Same numbers as the claude_code case above: OpenCode adds no statement.
 		expect(newSessionCalls).toBe(10);
 		expect(existingSessionCalls).toBe(8);

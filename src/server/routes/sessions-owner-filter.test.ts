@@ -20,7 +20,7 @@ import {
 } from "../test-utils/team-fixtures.js";
 
 const { initializeDatabase, getDb } = await import("../db/client.js");
-const { sessions, projects } = await import("../db/schema/index.js");
+const { sessions, projects, launchRequests } = await import("../db/schema/index.js");
 const { app } = await import("../app.js");
 const { countDbCalls } = await import("../test-utils/db-call-counter.js");
 
@@ -33,6 +33,10 @@ async function reset() {
 	await clearInstanceSettings();
 	await getDb().delete(sessions);
 	await getDb().delete(projects);
+	// The unscoped poll counts every launch requested today. On Postgres one
+	// database serves the whole run, so a launch an earlier file left behind
+	// would otherwise show up here as launchesToday: 1.
+	await getDb().delete(launchRequests);
 }
 beforeEach(reset);
 afterEach(reset);
