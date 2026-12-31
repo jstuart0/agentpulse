@@ -603,7 +603,6 @@ interface GroupRow {
 	idle: number;
 	completed: number;
 	tabCounts: { active: number; completed: number; archived: number };
-	recentCounts: Record<"24h" | "7d" | "30d", number>;
 	working: number;
 	waiting: number;
 	error: number;
