@@ -10,6 +10,7 @@ import type { Session } from "../../../shared/types.js";
 import type { LabsFlags } from "../../lib/api.js";
 import { resetAiStatusStore, useAiStatusStore } from "../../stores/ai-status-store.js";
 import { useLabsStore } from "../../stores/labs-store.js";
+import { useUiVariantStore } from "../../stores/ui-variant-store.js";
 import { followLiveState } from "../../test-utils/live-stores.js";
 import { SessionHeader } from "./SessionHeader.js";
 
@@ -56,11 +57,15 @@ function render(summaryBadge: string | null = null) {
 	);
 }
 
+// This is the Classic header's test; a static render reads the store's initial state, which is Current by default.
+const realVariant = useUiVariantStore.getInitialState().variant;
 beforeEach(() => {
+	Object.assign(useUiVariantStore.getInitialState(), { variant: "classic" });
 	undo = followLiveState(useLabsStore, useAiStatusStore);
 	resetAiStatusStore();
 });
 afterEach(() => {
+	Object.assign(useUiVariantStore.getInitialState(), { variant: realVariant });
 	undo();
 	resetAiStatusStore();
 	useLabsStore.setState({ flags: null });

@@ -4,6 +4,8 @@ import { toast } from "sonner";
 import { AGENT_METADATA } from "../../shared/constants.js";
 import { type OperationalStatus, getOperationalStatus } from "../../shared/session-state.js";
 import type { AgentType, ControlAction, Session, SessionEvent } from "../../shared/types.js";
+import { StatusBadge } from "../components/StatusBadge.js";
+import { tabPanelProps } from "../components/Tabs.js";
 import { ActivityTimeline } from "../components/session-detail/ActivityTimeline.js";
 import { ControlHistory } from "../components/session-detail/ControlHistory.js";
 import {
@@ -57,6 +59,7 @@ import {
 	stopTurnRequestFailure,
 	stoppingText,
 } from "../components/session-detail/stop-view.js";
+import { WORKSPACE_TAB_PREFIX } from "../components/session-detail/workspace-tabs.js";
 import { useDirectoryInitials } from "../hooks/useDirectoryInitials.js";
 import { useEventReveal } from "../hooks/useEventReveal.js";
 import { useOwnershipUi, useViewerIsAdmin } from "../hooks/useOwnershipUi.js";
@@ -71,7 +74,9 @@ import {
 	hasPendingCodexApproval,
 	showsApprovalCard,
 } from "../lib/codex-approval-wait.js";
+import { formatWhen } from "../lib/display-text.js";
 import { EVENT_LOAD_FAILED_COPY } from "../lib/event-deep-link.js";
+import { hasFailureSignal } from "../lib/failure-signal.js";
 import { focusLandingAfterRender } from "../lib/focus-landing.js";
 import { forkInfo, forkSourceOf } from "../lib/fork-session.js";
 import { applyManualRename } from "../lib/name-source.js";
@@ -90,10 +95,13 @@ import { useUserStore } from "../stores/user-store.js";
 import { useUsersStore } from "../stores/users-store.js";
 import {
 	AUTO_ACK_DWELL_MS,
+	type AutoAckState,
 	UNDO_WINDOW_MS,
 	ackToastText,
+	attemptAutoAck,
 	classifyAckResponse,
 	deriveAckActionForViewer,
+	isAutoAckArmed,
 	shouldAutoAcknowledge,
 } from "./dashboard-view-state.js";
 
@@ -113,6 +121,13 @@ const SessionSummaryTab = lazy(() =>
 const SessionChangesTab = lazy(() =>
 	import("../components/session-detail/SessionChangesTab.js").then((m) => ({
 		default: m.SessionChangesTab,
+	})),
+);
+
+// M7: the failure summary loads only for a session that has something to say.
+const FailureSummary = lazy(() =>
+	import("../components/session-detail/FailureSummary.js").then((m) => ({
+		default: m.FailureSummary,
 	})),
 );
 
@@ -183,6 +198,9 @@ function flashEvent(eventId: number): boolean {
 	const el = document.getElementById(`event-${eventId}`);
 	if (!el) return false;
 	el.scrollIntoView({ behavior: "smooth", block: "center" });
+	// A keyboard or screen-reader user who followed "Show in activity" lands on the row, not on a link that has gone.
+	el.tabIndex = -1;
+	el.focus({ preventScroll: true });
 	el.classList.add("event-flash");
 	setTimeout(() => el.classList.remove("event-flash"), 2200);
 	return true;
@@ -409,6 +427,15 @@ export function SessionDetailPage() {
 	const noteUnknownUser = useUsersStore((s) => s.noteUnknown);
 	const applySessionUpdate = useSessionStore((s) => s.applySessionUpdate);
 	const ackedTurnKeyRef = useRef<string | null>(null);
+	// This visit's auto-acknowledge (M8): "ran" hides the Current header's "Mark as seen"; an Undo ("undone")
+	// shows it again and keeps auto-acknowledge from running again until the person leaves the session.
+	const [autoAck, setAutoAck] = useState<AutoAckState>("none");
+	const autoAckUndoneRef = useRef(false);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new session is a new visit
+	useEffect(() => {
+		autoAckUndoneRef.current = false;
+		setAutoAck("none");
+	}, [sessionId]);
 	const sessionRef = useRef<Session | null>(session);
 	useEffect(() => {
 		sessionRef.current = session;
@@ -461,6 +488,8 @@ export function SessionDetailPage() {
 				toast.error("Couldn't undo");
 				return;
 			}
+			autoAckUndoneRef.current = true;
+			setAutoAck("undone");
 			const current = sessionRef.current;
 			if (current && current.sessionId === sessionId) {
 				const stamped = { ...current, lastUserAcknowledgedAt: null };
@@ -488,26 +517,25 @@ export function SessionDetailPage() {
 
 		function fire() {
 			ackedTurnKeyRef.current = ackKey;
-			api
-				.acknowledgeSession(sessionId as string)
-				.then((result) => {
-					if (classifyAckResponse(result) !== "applied") return;
-					const now = new Date().toISOString();
-					const current = sessionRef.current;
-					if (!current || current.sessionId !== sessionId) return;
-					const stamped = { ...current, lastUserAcknowledgedAt: now };
-					setSession(stamped);
-					workspace.markApplied();
-					applySessionUpdate(stamped);
-					setLiveAnnouncement("Marked as seen");
-					toast.success("Marked as seen", {
-						action: { label: "Undo", onClick: () => void undoAutoAck() },
-						duration: UNDO_WINDOW_MS,
-					});
-				})
-				.catch(() => {
-					if (ackedTurnKeyRef.current === ackKey) ackedTurnKeyRef.current = null;
+			void attemptAutoAck(() => api.acknowledgeSession(sessionId as string)).then((outcome) => {
+				const current = sessionRef.current;
+				if (!current || current.sessionId !== sessionId) return;
+				if (outcome === "failed") {
+					// State, not only the ref: the header must draw again with its own "Mark as seen".
+					setAutoAck("failed");
+					return;
+				}
+				const stamped = { ...current, lastUserAcknowledgedAt: new Date().toISOString() };
+				setSession(stamped);
+				workspace.markApplied();
+				applySessionUpdate(stamped);
+				setAutoAck("ran");
+				setLiveAnnouncement("Marked as seen");
+				toast.success("Marked as seen", {
+					action: { label: "Undo", onClick: () => void undoAutoAck() },
+					duration: UNDO_WINDOW_MS,
 				});
+			});
 		}
 
 		function evaluate() {
@@ -522,7 +550,7 @@ export function SessionDetailPage() {
 				canAcknowledge: canAck,
 				tabVisible,
 				dwellMs,
-				alreadyAckedThisTurn: ackedTurnKeyRef.current === ackKey,
+				alreadyAckedThisTurn: ackedTurnKeyRef.current === ackKey || autoAckUndoneRef.current,
 			});
 			if (should) {
 				fire();
@@ -819,6 +847,14 @@ export function SessionDetailPage() {
 				})
 			: null,
 	});
+	// While the dwell timer runs the page marks the session seen itself, so the header doesn't offer the button.
+	const autoAckArmed = isAutoAckArmed({
+		state: autoAck,
+		operationalStatus: opStatus,
+		canAcknowledge: canAck,
+		tabVisible: document.visibilityState === "visible",
+		alreadyTriedThisTurn: ackedTurnKeyRef.current === `${sessionId}:${turnKey ?? "none"}`,
+	});
 	const ackActionHandlers: Record<(typeof ackDerivation)["kind"] & string, () => void> = {
 		mark_seen: () => handleMarkSeen(ackDerivation.forOwnerName),
 		dismiss_error: () => handleDismissError(ackDerivation.forOwnerName),
@@ -870,6 +906,8 @@ export function SessionDetailPage() {
 				}}
 				mayStop={mayChangeSession}
 				ackAction={ackAction}
+				autoAcknowledged={autoAck === "ran"}
+				autoAckArmed={autoAckArmed}
 				headerRef={headerRef}
 				permissionWaitNote={
 					hasPendingCodexApproval(session) ? null : ackDerivation.permissionWaitNote
@@ -885,6 +923,17 @@ export function SessionDetailPage() {
 						: null
 				}
 			/>
+
+			{hasFailureSignal(allEvents, controlActions, session.status) ? (
+				<Suspense fallback={null}>
+					<FailureSummary
+						events={allEvents}
+						controlActions={controlActions}
+						sessionStatus={session.status}
+						loadedEventCount={events.length}
+					/>
+				</Suspense>
+			) : null}
 
 			{showsStatusHint(attempt)
 				? (() => {
@@ -941,7 +990,11 @@ export function SessionDetailPage() {
 				</div>
 			) : null}
 
-			<div className="flex-1 min-h-0" data-tab-panel="">
+			<div
+				className="flex-1 min-h-0"
+				data-tab-panel=""
+				{...(workspaceTab ? tabPanelProps(WORKSPACE_TAB_PREFIX, workspaceTab) : {})}
+			>
 				{workspaceTab === null ? (
 					<div aria-busy="true" className="space-y-3 p-6">
 						<div className="h-4 w-1/3 rounded bg-muted motion-safe:animate-pulse" />
@@ -954,8 +1007,11 @@ export function SessionDetailPage() {
 							label="Agent"
 							value={AGENT_METADATA[session.agentType as AgentType]?.label ?? session.agentType}
 						/>
-						<SummaryField label="Started" value={session.startedAt} />
-						<SummaryField label="Status" value={session.status} />
+						<SummaryField label="Started" value={formatWhen(session.startedAt)} />
+						<SummaryField
+							label="Status"
+							value={<StatusBadge status={opStatus as OperationalStatus} />}
+						/>
 						{showOwnerFields && (
 							<SummaryField
 								label="Owner"

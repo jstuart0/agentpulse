@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { parseAskMeta } from "../../shared/ask-meta.js";
+import { AiGatedPage } from "../components/AiGatedPage.js";
 import { AskProjectPicker } from "../components/AskProjectPicker.js";
 import { AskWorkspaceCloner } from "../components/AskWorkspaceCloner.js";
 import { AskWorkspaceScaffolder } from "../components/AskWorkspaceScaffolder.js";
 import { MarkdownContent } from "../components/MarkdownContent.js";
+import { PageHeading } from "../components/PageHeading.js";
 import { askThreadLoadMessage, plainErrorMessage } from "../lib/api-errors.js";
 import {
 	type AskMessage,
@@ -30,6 +32,14 @@ import {
  */
 
 export function AskPage() {
+	return (
+		<AiGatedPage page="ask" title="Ask" onRetry={() => {}}>
+			{() => <AskView />}
+		</AiGatedPage>
+	);
+}
+
+function AskView() {
 	const [searchParams, setSearchParams] = useSearchParams();
 	const activeThreadId = searchParams.get("thread");
 	const [threads, setThreads] = useState<AskThread[]>([]);
@@ -373,7 +383,9 @@ export function AskPage() {
 			<div className="flex-1 flex flex-col min-w-0">
 				<div className="px-4 py-3 border-b border-border flex items-center justify-between">
 					<div>
-						<h1 className="text-sm font-semibold text-foreground">Ask</h1>
+						<PageHeading page="ask" className="text-sm font-semibold text-foreground">
+							Ask
+						</PageHeading>
 						<p className="text-[11px] text-muted-foreground">
 							Chat about your running sessions. Uses the default LLM provider configured in Settings
 							→ AI.

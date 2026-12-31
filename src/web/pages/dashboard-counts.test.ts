@@ -138,3 +138,15 @@ describe("tabHint", () => {
 		expect(page.match(/tabHint\(/g)?.length).toBeGreaterThanOrEqual(2);
 	});
 });
+
+describe("the Total Sessions note (All 8 vs Total 9)", () => {
+	test("says how many archived sessions the total includes, and nothing when none", async () => {
+		const { totalSessionsSub } = await import("./dashboard-counts.js");
+		const base = { total: 9, tabCounts: { active: 5, completed: 3, archived: 1 } } as never;
+		expect(totalSessionsSub(base)).toBe("1 archived included");
+		expect(
+			totalSessionsSub({ total: 8, tabCounts: { active: 5, completed: 3, archived: 0 } } as never),
+		).toBeUndefined();
+		expect(totalSessionsSub(null)).toBeUndefined();
+	});
+});

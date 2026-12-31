@@ -8,6 +8,7 @@ import { type PushLogger, createConsoleLogger } from "../util/interval-scheduler
 /** Event types the server can push about. Open set on the wire; these are the ones this server emits. */
 export const PUSH_EVENT_TYPES = [
 	"turn_completed",
+	"turn_ended",
 	"permission_wait",
 	"session_failed",
 	"session_completed",
@@ -26,6 +27,7 @@ export type PushEventType = (typeof PUSH_EVENT_TYPES)[number];
 /** The notification category the phone's extension applies (the outer alert is always the generic Open-only one). */
 export const PUSH_CATEGORIES = [
 	"NEEDS_YOU_TURN",
+	"TURN_ENDED",
 	"NEEDS_YOU_PERMISSION",
 	"SESSION_FAILED",
 	"SESSION_COMPLETED",
@@ -66,7 +68,13 @@ interface SessionScoped {
  * reaches a device whose owner turned on "Include agent text".
  */
 export type PushEvent =
-	| ({ type: "turn_completed"; text?: string | null } & SessionScoped)
+	/**
+	 * "Your turn": the agent stopped and nothing it waits on is still running, judged after a settle window.
+	 * `turnKey` names the finish for dedupe only; it is never put on the wire.
+	 */
+	| ({ type: "turn_completed"; turnKey?: string; text?: string | null } & SessionScoped)
+	/** Every-turn opt-in: sent at once on each accepted finish. `turnKey` as for `turn_completed`. */
+	| ({ type: "turn_ended"; turnKey?: string; text?: string | null } & SessionScoped)
 	| ({ type: "permission_wait"; text?: string | null } & SessionScoped)
 	| ({
 			type: "session_failed";

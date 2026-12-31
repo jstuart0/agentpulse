@@ -312,7 +312,7 @@ export function FirstRunWelcome({ serverUrl }: { serverUrl: string }) {
 					Open Claude Code, Codex CLI, Copilot CLI, or OpenCode in any project. Within a second or
 					two this dashboard will light up with the session. Claude Code and Codex sessions can be
 					pinned, renamed, or opened to chat alongside the transcript — Copilot and OpenCode
-					sessions are observed only.
+					sessions show up here but can't be steered from here.
 				</p>
 			</div>
 		</div>

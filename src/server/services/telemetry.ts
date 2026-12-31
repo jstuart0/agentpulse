@@ -18,6 +18,13 @@
  *   - Whether auth is disabled
  *   - Event kind (first boot vs heartbeat)
  *   - Install class and release channel
+ *   - Layout use (UI usability campaign), once the server flag below is on: how many identities reported each
+ *     layout (Classic or Current) in the last 30 days, and how many switched to Classic. Counts only, clamped
+ *     integers, self-reported by browsers; no id, name or key leaves the server. With auth off every browser
+ *     reports as one identity ("local"), so an auth-off instance counts as one.  The field is on by default
+ *     (`UI_LAYOUTS_IN_PING`). While opted out nothing is stored: the
+ *     reports and counters are emptied at boot and on each retention pass, and the field is removed from the
+ *     saved last payload (and never returned by diagnostics or `GET /settings`).
  *
  * What is NOT collected:
  *   - Session contents, prompts, or tool outputs
@@ -32,6 +39,7 @@ import { INSTALLATION_ID_KEY } from "../../shared/db-fingerprint.js";
 import { config } from "../config.js";
 import { getDb } from "../db/client.js";
 import { sessions, settings } from "../db/schema/index.js";
+import { type UiLayoutCounts, clearUiLayoutData, readUiLayoutCounts } from "./ui-layout-reports.js";
 
 // Telemetry reports anonymous usage data to the AgentPulse project maintainers.
 // This helps us understand adoption and prioritize improvements.
@@ -48,6 +56,27 @@ const LAST_SUCCESS_AT_KEY = "telemetry:last_success_at";
 const LAST_ERROR_KEY = "telemetry:last_error";
 const LAST_EVENT_KIND_KEY = "telemetry:last_event_kind";
 const LAST_PAYLOAD_KEY = "telemetry:last_payload";
+
+/**
+ * Whether the ping carries `ui_layouts`. On: the collection worker accepts the field. Opting out of telemetry
+ * still suppresses it entirely; `AGENTPULSE_TELEMETRY_UI_LAYOUTS=off` turns just this field off, read on every ping.
+ */
+export const UI_LAYOUTS_IN_PING = true;
+
+/** The saved last payload's field, and the only key of it this module ever strips. */
+const UI_LAYOUTS_FIELD = "ui_layouts";
+
+export function sendsUiLayouts(): boolean {
+	const override = process.env.AGENTPULSE_TELEMETRY_UI_LAYOUTS?.trim().toLowerCase();
+	if (override === "on") return true;
+	if (override === "off") return false;
+	return UI_LAYOUTS_IN_PING;
+}
+
+/** Whether layout counts are collected, stored and sent: telemetry is on and the field flag is not `off`. */
+export function collectsUiLayouts(): boolean {
+	return isTelemetryEnabled() && sendsUiLayouts();
+}
 
 type TelemetryEventKind = "first_boot" | "heartbeat";
 export type TelemetryInstallClass = "production" | "self_hosted_real" | "dev" | "test" | "ci";
@@ -66,6 +95,8 @@ interface TelemetryPing {
 	agent_types: Record<string, number>;
 	event_kind: TelemetryEventKind;
 	timestamp: string;
+	/** Only while the server flag is on and some identity reported in the last 30 days. */
+	ui_layouts?: UiLayoutCounts;
 }
 
 export interface TelemetryDiagnostics {
@@ -82,11 +113,13 @@ export interface TelemetryDiagnostics {
 	lastError: string | null;
 	lastEventKind: TelemetryEventKind | null;
 	lastPayload: TelemetryPing | null;
+	/** Counts of identities by layout (never ids); null while telemetry is off, which the page words as not collected. */
+	uiLayouts: UiLayoutCounts | null;
 	initialPingDelayMs: number;
 	pingIntervalMs: number;
 }
 
-function isEnabled(): boolean {
+export function isTelemetryEnabled(): boolean {
 	const telemetryEnv = process.env.AGENTPULSE_TELEMETRY?.toLowerCase();
 	if (telemetryEnv === "off" || telemetryEnv === "false" || telemetryEnv === "0") return false;
 	if (process.env.DO_NOT_TRACK === "1") return false;
@@ -126,6 +159,11 @@ function detectInstallClass(releaseChannel: TelemetryReleaseChannel): TelemetryI
 async function getSettingValue<T>(key: string): Promise<T | null> {
 	const [existing] = await getDb().select().from(settings).where(eq(settings.key, key)).limit(1);
 	return (existing?.value as T | undefined) ?? null;
+}
+
+/** `settings.value` is NOT NULL, so "no value" is no row (a null write failed after a successful ping). */
+async function clearSettingValue(key: string): Promise<void> {
+	await getDb().delete(settings).where(eq(settings.key, key));
 }
 
 async function setSettingValue(key: string, value: unknown): Promise<void> {
@@ -170,7 +208,7 @@ async function nextEventKind(installationCreated: boolean): Promise<TelemetryEve
 	return firstBootSentAt ? "heartbeat" : "first_boot";
 }
 
-async function collectPing(): Promise<TelemetryPing> {
+export async function collectPing(): Promise<TelemetryPing> {
 	const installation = await getOrCreateInstallationId();
 	const eventKind = await nextEventKind(installation.created);
 	const releaseChannel = detectReleaseChannel(VERSION);
@@ -192,6 +230,8 @@ async function collectPing(): Promise<TelemetryPing> {
 		agentTypes[row.agentType] = row.count;
 	}
 
+	const uiLayouts = sendsUiLayouts() ? await readUiLayoutCounts() : null;
+
 	return {
 		installation_id: installation.id,
 		version: VERSION,
@@ -205,6 +245,7 @@ async function collectPing(): Promise<TelemetryPing> {
 		agent_types: agentTypes,
 		event_kind: eventKind,
 		timestamp: new Date().toISOString(),
+		...(uiLayouts ? { ui_layouts: uiLayouts } : {}),
 	};
 }
 
@@ -216,7 +257,7 @@ async function markAttempt(ping: TelemetryPing): Promise<void> {
 
 async function markSuccess(ping: TelemetryPing): Promise<void> {
 	await setSettingValue(LAST_SUCCESS_AT_KEY, ping.timestamp);
-	await setSettingValue(LAST_ERROR_KEY, null);
+	await clearSettingValue(LAST_ERROR_KEY);
 	if (ping.event_kind === "first_boot") {
 		await setSettingValue(FIRST_BOOT_SENT_AT_KEY, ping.timestamp);
 	}
@@ -229,7 +270,9 @@ async function markFailure(error: unknown): Promise<void> {
 
 export async function sendTelemetryNow(): Promise<{ ok: true } | { ok: false; error: string }> {
 	try {
-		const ping = await collectPing();
+		const collected = await collectPing();
+		// An opted-out instance never carries layout counts, whichever path asked for the ping.
+		const ping = collectsUiLayouts() ? collected : withoutUiLayouts(collected);
 		await markAttempt(ping);
 
 		const response = await fetch(TELEMETRY_ENDPOINT, {
@@ -252,9 +295,35 @@ export async function sendTelemetryNow(): Promise<{ ok: true } | { ok: false; er
 	}
 }
 
+/** The stored last payload without `ui_layouts`: what an opted-out instance may show or return. */
+export function withoutUiLayouts<T>(payload: T): T {
+	if (payload === null || typeof payload !== "object" || !(UI_LAYOUTS_FIELD in payload)) {
+		return payload;
+	}
+	const { [UI_LAYOUTS_FIELD]: _dropped, ...rest } = payload as Record<string, unknown>;
+	return rest as T;
+}
+
+/**
+ * While opted out (`DO_NOT_TRACK=1`, `AGENTPULSE_TELEMETRY=off`, or `AGENTPULSE_TELEMETRY_UI_LAYOUTS=off`, env
+ * only, so opting out takes a restart): both layout tables are emptied and `ui_layouts` is removed from the saved last payload with one
+ * read-modify-write (a payload without the field is left alone). Run at boot and on each retention pass.
+ */
+export async function enforceUiLayoutOptOut(): Promise<void> {
+	if (collectsUiLayouts()) return;
+	await clearUiLayoutData();
+	const saved = await getSettingValue<Record<string, unknown>>(LAST_PAYLOAD_KEY);
+	if (saved && typeof saved === "object" && UI_LAYOUTS_FIELD in saved) {
+		await setSettingValue(LAST_PAYLOAD_KEY, withoutUiLayouts(saved));
+	}
+}
+
 export async function getTelemetryDiagnostics(): Promise<TelemetryDiagnostics> {
+	const enabled = isTelemetryEnabled();
+	const collecting = collectsUiLayouts();
+	const lastPayload = await getSettingValue<TelemetryPing>(LAST_PAYLOAD_KEY);
 	return {
-		enabled: isEnabled(),
+		enabled,
 		endpoint: TELEMETRY_ENDPOINT,
 		version: VERSION,
 		releaseChannel: detectReleaseChannel(VERSION),
@@ -266,14 +335,21 @@ export async function getTelemetryDiagnostics(): Promise<TelemetryDiagnostics> {
 		lastSuccessAt: await getSettingValue<string>(LAST_SUCCESS_AT_KEY),
 		lastError: await getSettingValue<string>(LAST_ERROR_KEY),
 		lastEventKind: await getSettingValue<TelemetryEventKind>(LAST_EVENT_KIND_KEY),
-		lastPayload: await getSettingValue<TelemetryPing>(LAST_PAYLOAD_KEY),
+		// Second line: an opted-out instance never returns the field, even from a payload saved before it opted out.
+		lastPayload: collecting ? lastPayload : withoutUiLayouts(lastPayload),
+		uiLayouts: collecting ? await readUiLayoutCounts() : null,
 		initialPingDelayMs: INITIAL_PING_DELAY_MS,
 		pingIntervalMs: PING_INTERVAL_MS,
 	};
 }
 
 export function startTelemetry(): void {
-	if (!isEnabled()) {
+	if (!collectsUiLayouts()) {
+		void enforceUiLayoutOptOut().catch((err) => {
+			console.error("[telemetry] opt-out cleanup failed:", err);
+		});
+	}
+	if (!isTelemetryEnabled()) {
 		console.log("[telemetry] Disabled (set AGENTPULSE_TELEMETRY=off or DO_NOT_TRACK=1)");
 		return;
 	}

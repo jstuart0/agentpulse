@@ -21,7 +21,7 @@ import {
 	TIME_SENSITIVE_SESSION_LIMIT_PER_HOUR,
 	WorkPool,
 } from "./push-service.js";
-import { RelayClient } from "./relay-client.js";
+import { RelayClient, type RelayResult } from "./relay-client.js";
 import type {
 	DevicePrefs,
 	InterruptionLevel,
@@ -208,6 +208,13 @@ const permissionWait = (over: Record<string, unknown> = {}): PushEvent =>
 		...over,
 	}) as PushEvent;
 
+const UNAVAILABLE: RelayResult = {
+	kind: "unavailable",
+	reason: "network",
+	status: null,
+	retryAfterSec: null,
+};
+
 describe("the sealed alert", () => {
 	test("a permission wait reaches the relay sealed, with the device's send token, and opens to the schema's members", async () => {
 		const relay = startMockRelay();
@@ -301,7 +308,8 @@ describe("the sealed alert", () => {
 
 describe("category, interruption level and relay priority", () => {
 	const cases: [PushEvent, PushCategory, InterruptionLevel, RelayPriority][] = [
-		[{ type: "turn_completed", sessionId: "s" }, "NEEDS_YOU_TURN", "time-sensitive", "needs-you"],
+		[{ type: "turn_completed", sessionId: "s" }, "NEEDS_YOU_TURN", "active", "normal"],
+		[{ type: "turn_ended", sessionId: "s" }, "TURN_ENDED", "active", "normal"],
 		[
 			{ type: "permission_wait", sessionId: "s" },
 			"NEEDS_YOU_PERMISSION",
@@ -344,7 +352,14 @@ describe("category, interruption level and relay priority", () => {
 	test.each(cases)("%j -> %s, %s, %s", async (event, category, level, priority) => {
 		const relay = startMockRelay();
 		const { device, open } = await makeDevice({
-			prefs: { categories: { SESSION_COMPLETED: true, LAUNCH_STATUS: true, DIGEST: true } },
+			prefs: {
+				categories: {
+					SESSION_COMPLETED: true,
+					LAUNCH_STATUS: true,
+					DIGEST: true,
+					TURN_ENDED: true,
+				},
+			},
 		});
 		const { service } = makeService(liveClient(relay.url));
 		const [outcome] = await service.sendToDevices([device], event);
@@ -2023,5 +2038,170 @@ describe("Live Activity posts for one activity go one at a time, newest last", (
 		await Promise.all([first, middle, newest]);
 		expect(posted).toEqual(["a:1", "b:9", "a:3"]);
 		expect((await middle).status).toBe("sent");
+	});
+});
+
+/** A relay double that answers from a script and records what it was asked to post. */
+function scriptedRelay(answer: () => RelayResult | Promise<RelayResult> = () => accepted202) {
+	const posts: string[] = [];
+	const relay: RelayPoster = {
+		postAlert: async (token) => {
+			posts.push(token);
+			return answer();
+		},
+		postLiveActivity: async () => accepted202,
+	};
+	return { relay, posts };
+}
+const accepted202: RelayResult = { kind: "accepted", pushId: "p" };
+
+describe("turn quota", () => {
+	const turn = (type: "turn_completed" | "turn_ended", sessionId: string, turnKey: string) =>
+		({ type, sessionId, turnKey }) as PushEvent;
+	const optedIn = () => makeDevice({ prefs: { categories: { TURN_ENDED: true } } });
+
+	test("an 11th settled push in an hour is session_limited", async () => {
+		const { relay } = scriptedRelay();
+		const { device } = await makeDevice();
+		const { service } = makeService(relay);
+		const statuses: string[] = [];
+		for (let i = 0; i < 11; i++) {
+			const [o] = await service.sendToDevices([device], turn("turn_completed", "s1", `e${i}`));
+			statuses.push(o?.status ?? "none");
+		}
+		expect(statuses).toEqual([...Array(10).fill("sent"), "session_limited"]);
+	});
+
+	test("TURN_ENDED is capped at 5 an hour per session and doesn't touch the NEEDS_YOU_TURN bucket", async () => {
+		const { relay } = scriptedRelay();
+		const { device } = await optedIn();
+		const { service } = makeService(relay);
+		const ended: string[] = [];
+		for (let i = 0; i < 6; i++) {
+			const [o] = await service.sendToDevices([device], turn("turn_ended", "s1", `e${i}`));
+			ended.push(o?.status ?? "none");
+		}
+		expect(ended).toEqual([...Array(5).fill("sent"), "session_limited"]);
+		const [settled] = await service.sendToDevices([device], turn("turn_completed", "s1", "other"));
+		expect(settled?.status).toBe("sent");
+	});
+
+	test("an absent TURN_ENDED key gets nothing: the category is off by default", async () => {
+		const { relay, posts } = scriptedRelay();
+		const { device } = await makeDevice();
+		const { service } = makeService(relay);
+		const [o] = await service.sendToDevices([device], turn("turn_ended", "s1", "e1"));
+		expect(o).toEqual({ deviceId: device.id, status: "skipped", reason: "category_off" });
+		expect(posts).toEqual([]);
+	});
+});
+
+describe("every-turn push supersedes the settled one (D18)", () => {
+	const turn = (type: "turn_completed" | "turn_ended", sessionId: string, turnKey: string) =>
+		({ type, sessionId, turnKey }) as PushEvent;
+	const optedIn = () => makeDevice({ prefs: { categories: { TURN_ENDED: true } } });
+
+	test("a device sent the turn's every-turn push doesn't also get its settled push", async () => {
+		const { relay, posts } = scriptedRelay();
+		const { device } = await optedIn();
+		const { service } = makeService(relay);
+		await service.sendToDevices([device], turn("turn_ended", "s1", "k1"));
+		const [o] = await service.sendToDevices([device], turn("turn_completed", "s1", "k1"));
+		expect(o).toEqual({ deviceId: device.id, status: "skipped", reason: "superseded" });
+		expect(posts.length).toBe(1);
+	});
+
+	test("an exhausted every-turn bucket still lets the settled push through", async () => {
+		const { relay } = scriptedRelay();
+		const { device } = await optedIn();
+		const { service } = makeService(relay);
+		for (let i = 0; i < 5; i++)
+			await service.sendToDevices([device], turn("turn_ended", "s1", `e${i}`));
+		const [capped] = await service.sendToDevices([device], turn("turn_ended", "s1", "k6"));
+		expect(capped?.status).toBe("session_limited");
+		const [settled] = await service.sendToDevices([device], turn("turn_completed", "s1", "k6"));
+		expect(settled?.status).toBe("sent");
+	});
+
+	test("a failed immediate push lets the settled push through", async () => {
+		let failing = true;
+		const { relay } = scriptedRelay(() => (failing ? UNAVAILABLE : accepted202));
+		const { device } = await optedIn();
+		const { service } = makeService(relay);
+		const [first] = await service.sendToDevices([device], turn("turn_ended", "s1", "k1"));
+		expect(first?.status).toBe("unavailable");
+		failing = false;
+		const [settled] = await service.sendToDevices([device], turn("turn_completed", "s1", "k1"));
+		expect(settled?.status).toBe("sent");
+	});
+
+	test("a delayed immediate push: the settled admission waits for its outcome, then follows it", async () => {
+		for (const outcome of ["sent", "unavailable"] as const) {
+			let release: () => void = () => undefined;
+			let first = true;
+			const { relay, posts } = scriptedRelay(() => {
+				if (!first) return accepted202;
+				first = false;
+				return new Promise<RelayResult>((resolve) => {
+					release = () => resolve(outcome === "sent" ? accepted202 : UNAVAILABLE);
+				});
+			});
+			const { device } = await optedIn();
+			const { service } = makeService(relay);
+			const ended = service.sendToDevices([device], turn("turn_ended", "s1", "k1"));
+			const settled = service.sendToDevices([device], turn("turn_completed", "s1", "k1"));
+			// Sealing is real async crypto: wait on the post itself (bounded), not on a count of event-loop turns.
+			const deadline = performance.now() + 10_000;
+			while (posts.length < 1 && performance.now() < deadline)
+				await new Promise((r) => setTimeout(r, 1));
+			for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+			expect(posts.length).toBe(1); // the settled push is still waiting, not racing ahead
+			release();
+			await ended;
+			const [o] = await settled;
+			expect(o?.status).toBe(outcome === "sent" ? "skipped" : "sent");
+		}
+	});
+
+	test("the suppression is per session: the same turn key in another session isn't superseded", async () => {
+		const { relay } = scriptedRelay();
+		const { device } = await optedIn();
+		const { service } = makeService(relay);
+		await Promise.all([
+			service.sendToDevices([device], turn("turn_ended", "s1", "m1-1")),
+			service.sendToDevices([device], turn("turn_ended", "s2", "m1-1")),
+		]);
+		const [s1, s2] = await Promise.all([
+			service.sendToDevices([device], turn("turn_completed", "s1", "m1-1")),
+			service.sendToDevices([device], turn("turn_completed", "s2", "m1-1")),
+		]);
+		expect([s1?.[0]?.status, s2?.[0]?.status]).toEqual(["skipped", "skipped"]);
+		const [s3] = await service.sendToDevices([device], turn("turn_completed", "s3", "m1-1"));
+		expect(s3?.status).toBe("sent");
+	});
+
+	test("two devices: the one without the opt-in still gets its settled push", async () => {
+		const { relay } = scriptedRelay();
+		const on = (await optedIn()).device;
+		const off = (await makeDevice()).device;
+		const { service } = makeService(relay);
+		await service.sendToDevices([on, off], turn("turn_ended", "s1", "k1"));
+		const outcomes = await service.sendToDevices([on, off], turn("turn_completed", "s1", "k1"));
+		expect(outcomes.map((o) => o.status)).toEqual(["skipped", "sent"]);
+	});
+
+	test("a push gone stale before its post is skipped, posts nothing, and gives its quota back", async () => {
+		const { relay, posts } = scriptedRelay();
+		const { device } = await makeDevice();
+		const { service } = makeService(relay);
+		for (let i = 0; i < 12; i++) {
+			const [o] = await service.sendToDevices([device], turn("turn_completed", "s1", `e${i}`), {
+				stillValid: () => false,
+			});
+			expect(o).toEqual({ deviceId: device.id, status: "skipped", reason: "stale" });
+		}
+		expect(posts).toEqual([]);
+		const [o] = await service.sendToDevices([device], turn("turn_completed", "s1", "fresh"));
+		expect(o?.status).toBe("sent");
 	});
 });

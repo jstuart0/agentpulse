@@ -38,13 +38,18 @@ import {
 } from "./services/instance-mode.js";
 import { ensureBootstrapAdmin } from "./services/local-auth-bootstrap.js";
 import { reapExpiredSessions } from "./services/local-auth-service.js";
-import { sessionBus } from "./services/notifier.js";
+import { notifyTurnSettled, sessionBus } from "./services/notifier.js";
 import { loadEager as loadProjectsEager } from "./services/projects/cache.js";
 import {
 	listProjects,
 	resolveAllSessionsForProject,
 } from "./services/projects/projects-service.js";
 import { startPush } from "./services/push/push-runtime.js";
+import {
+	setTurnSettledListener,
+	startTurnSettle,
+	stopTurnSettle,
+} from "./services/push/turn-settle.js";
 import { scheduleRetentionInterval } from "./services/retention-service.js";
 import { buildSqliteScaleWarning, detectOrchestratorHint } from "./services/scale-warning.js";
 import {
@@ -86,6 +91,8 @@ async function gracefulExit(reason: string, code = 0): Promise<never> {
 	await releaseOwnSummaryClaims().catch(() => {});
 	// An analysis run in flight is aborted, its spend settled and the run marked interrupted (bounded to 2 s).
 	stopWorklogScheduler();
+	// A "Your turn" still settling is dropped: nothing fires into a draining process.
+	stopTurnSettle();
 	await stopAnalysisWorker().catch(() => {});
 	const start = Date.now();
 	while (getInFlightCount() > 0 && Date.now() - start < MAX_DRAIN_MS) {
@@ -355,6 +362,9 @@ startUpdateCheck();
 
 // Mobile push: on only when a relay URL and the instance secrets key are both set.
 startPush();
+// The settle window behind "Your turn", on whether or not push is set up (the web dashboard needs it too).
+startTurnSettle();
+setTurnSettledListener(notifyTurnSettled);
 
 console.log("");
 console.log("  ╔═══════════════════════════════════════════╗");

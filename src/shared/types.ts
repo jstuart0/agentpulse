@@ -415,6 +415,11 @@ export interface HookEventPayload {
 	// Compaction events (PreCompact/PostCompact)
 	trigger?: string;
 
+	// Claude Code Stop: work still in flight when the agent stopped. Each is "empty when nothing is in flight
+	// or scheduled"; an older CLI omits them. Read only by the settle classifier, which treats any shape.
+	background_tasks?: unknown;
+	session_crons?: unknown;
+
 	// UserAcknowledge (synthetic): when the acknowledgement happened on the
 	// client, e.g. the transcript record timestamp of a successful /copy.
 	// Informational only — the server stamps its own receive time.
@@ -1059,6 +1064,7 @@ export type WsMessageType =
 	| "new_event"
 	| "stats_updated"
 	| "inbox_changed"
+	| "turn_settled"
 	| "heartbeat";
 
 export interface WsMessage {

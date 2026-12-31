@@ -64,6 +64,12 @@ const TIME_SENSITIVE_CATEGORIES: ReadonlySet<PushCategory> = new Set([
 	"WATCHER_HITL",
 	"RISKY",
 ]);
+/**
+ * How long a sent every-turn push suppresses that turn's "Your turn" push for the same device: the longest
+ * settle window (the pending clamp, one hour) plus a minute.
+ */
+export const TURN_SUPPRESSION_TTL_MS = 3_660_000;
+export const TURN_SUPPRESSION_MAX_KEYS = 10_000;
 export const CATEGORY_WINDOW_MS = 3_600_000;
 export const CATEGORY_MAX_KEYS = 10_000;
 export const ALERT_MAX_PENDING = 1_000;
@@ -94,7 +100,11 @@ export const AMBIGUOUS_OUTCOMES: ReadonlySet<string> = new Set(["unavailable", "
 
 export type AlertOutcome =
 	| { deviceId: string; status: "sent"; pushId: string | null }
-	| { deviceId: string; status: "skipped"; reason: "category_off" | "no_target" }
+	| {
+			deviceId: string;
+			status: "skipped";
+			reason: "category_off" | "no_target" | "superseded" | "stale";
+	  }
 	| { deviceId: string; status: "deduped" }
 	| { deviceId: string; status: "category_limited" }
 	| { deviceId: string; status: "session_limited" }
@@ -176,6 +186,13 @@ class LruMap<V> {
 	}
 }
 
+/** Identifies one device's copy of one turn's finish; null for an event with no turn identity. */
+function turnSuppressionKey(device: PushDevice, event: PushEvent): string | null {
+	if ((event.type !== "turn_completed" && event.type !== "turn_ended") || !event.turnKey)
+		return null;
+	return `${device.id}|${event.sessionId}|${event.turnKey}`;
+}
+
 /** 0 is served first. Alerts the relay calls needs-you take lane 0; everything else lane 1. */
 type Lane = 0 | 1;
 
@@ -254,6 +271,14 @@ export class PushService {
 	private readonly sessionLog = new LruMap<number[]>(SESSION_MAX_KEYS);
 	/** Not-before times the relay asked for (Retry-After), per device and budget. */
 	private readonly holds = new LruMap<number>(HOLD_MAX_KEYS);
+	/**
+	 * `deviceId|sessionId|turnKey` of every-turn pushes that were actually sent, to the time the entry expires.
+	 * A device that was sent a turn's every-turn push doesn't also get that turn's "Your turn" (D18). Recorded
+	 * on `sent` only, so a capped, failed or deduped every-turn push lets the settled one through.
+	 */
+	private readonly turnEndedSent = new LruMap<number>(TURN_SUPPRESSION_MAX_KEYS);
+	/** Every-turn pushes still being delivered, by the same key: a settled push for that turn waits for the outcome. */
+	private readonly turnEndedInFlight = new Map<string, Promise<void>>();
 
 	// The Live Activity line: one waiting entry per (device, slot), newest wins.
 	private readonly activityWaiting = new Map<string, PendingActivity>();
@@ -308,8 +333,15 @@ export class PushService {
 		this.newPushId = options.newPushId ?? defaultPushId;
 	}
 
-	/** Alerts. One outcome per device, in the order given. Never throws. */
-	async sendToDevices(devices: PushDevice[], event: PushEvent): Promise<AlertOutcome[]> {
+	/**
+	 * Alerts. One outcome per device, in the order given. Never throws. `stillValid` is asked right before each
+	 * post: false means the event went stale while it waited, and that push is skipped (`stale`).
+	 */
+	async sendToDevices(
+		devices: PushDevice[],
+		event: PushEvent,
+		opts: { stillValid?: () => boolean } = {},
+	): Promise<AlertOutcome[]> {
 		const category = categoryFor(event);
 		const perUser = new Map<string, number>();
 		const jobs = devices.map((device): Promise<AlertOutcome> => {
@@ -323,30 +355,62 @@ export class PushService {
 				});
 				return Promise.resolve({ deviceId: device.id, status: "capped" });
 			}
-			const admitted = this.admit(device, event, category);
-			if ("outcome" in admitted) return Promise.resolve(admitted.outcome);
-			return this.alertPool
-				.run(
-					() => this.deliverAlert(device, event, category, admitted),
-					relayPriorityFor(admitted.level) === "needs-you" ? 0 : 1,
-				)
-				.then(
-					(result): AlertOutcome =>
-						result === "queue_full" ? { deviceId: device.id, status: "queue_full" } : result,
-				)
-				.catch((err: unknown): AlertOutcome => {
-					this.logger.warn("alert delivery crashed", {
-						device: device.id,
-						error: err instanceof Error ? err.name : "unknown",
-					});
-					return { deviceId: device.id, status: "unavailable" };
-				})
-				.then((outcome) => {
-					if (REFUNDED_OUTCOMES.has(outcome.status)) admitted.release();
-					return outcome;
+			const turnKey = turnSuppressionKey(device, event);
+			const run = () => this.admitAndDeliver(device, event, category, turnKey, opts.stillValid);
+			const earlier =
+				event.type === "turn_completed" && turnKey
+					? this.turnEndedInFlight.get(turnKey)
+					: undefined;
+			if (earlier) return earlier.then(run, run);
+			const job = run();
+			if (event.type === "turn_ended" && turnKey) {
+				const done = job.then(
+					() => undefined,
+					() => undefined,
+				);
+				this.turnEndedInFlight.set(turnKey, done);
+				void done.then(() => {
+					if (this.turnEndedInFlight.get(turnKey) === done) this.turnEndedInFlight.delete(turnKey);
 				});
+			}
+			return job;
 		});
 		return Promise.all(jobs);
+	}
+
+	private admitAndDeliver(
+		device: PushDevice,
+		event: PushEvent,
+		category: PushCategory,
+		turnKey: string | null,
+		stillValid: (() => boolean) | undefined,
+	): Promise<AlertOutcome> {
+		const admitted = this.admit(device, event, category, turnKey);
+		if ("outcome" in admitted) return Promise.resolve(admitted.outcome);
+		return this.alertPool
+			.run(
+				() => this.deliverAlert(device, event, category, admitted, stillValid),
+				relayPriorityFor(admitted.level) === "needs-you" ? 0 : 1,
+			)
+			.then(
+				(result): AlertOutcome =>
+					result === "queue_full" ? { deviceId: device.id, status: "queue_full" } : result,
+			)
+			.catch((err: unknown): AlertOutcome => {
+				this.logger.warn("alert delivery crashed", {
+					device: device.id,
+					error: err instanceof Error ? err.name : "unknown",
+				});
+				return { deviceId: device.id, status: "unavailable" };
+			})
+			.then((outcome) => {
+				const stale = outcome.status === "skipped" && outcome.reason === "stale";
+				if (REFUNDED_OUTCOMES.has(outcome.status) || stale) admitted.release();
+				if (event.type === "turn_ended" && turnKey && outcome.status === "sent") {
+					this.turnEndedSent.set(turnKey, this.clock.now() + TURN_SUPPRESSION_TTL_MS);
+				}
+				return outcome;
+			});
 	}
 
 	/**
@@ -357,6 +421,7 @@ export class PushService {
 		device: PushDevice,
 		event: PushEvent,
 		category: PushCategory,
+		turnKey: string | null,
 	): { outcome: AlertOutcome } | { level: ReturnType<typeof baseLevelFor>; release: () => void } {
 		if (!device.sendTokenCiphertext) {
 			return { outcome: { deviceId: device.id, status: "skipped", reason: "no_target" } };
@@ -365,6 +430,13 @@ export class PushService {
 			return { outcome: { deviceId: device.id, status: "skipped", reason: "category_off" } };
 		}
 		const now = this.clock.now();
+
+		if (event.type === "turn_completed" && turnKey) {
+			const until = this.turnEndedSent.get(turnKey);
+			if (until !== undefined && now < until) {
+				return { outcome: { deviceId: device.id, status: "skipped", reason: "superseded" } };
+			}
+		}
 
 		const heldUntil = this.holds.get(`${device.id}|alert`);
 		if (heldUntil !== undefined && now < heldUntil) {
@@ -441,6 +513,7 @@ export class PushService {
 		event: PushEvent,
 		category: PushCategory,
 		admitted: { level: ReturnType<typeof baseLevelFor> },
+		stillValid?: () => boolean,
 	): Promise<AlertOutcome> {
 		const pushId = this.newPushId();
 		const built = buildPushPayload({
@@ -482,6 +555,10 @@ export class PushService {
 		const token = await this.tokenFor(device);
 		if (token === null) {
 			return { deviceId: device.id, status: "invalid", reason: "send_token_unreadable" };
+		}
+		// The last point a push can be called back: the seal and token read above can take a while.
+		if (stillValid && !stillValid()) {
+			return { deviceId: device.id, status: "skipped", reason: "stale" };
 		}
 		const result = await this.relay.postAlert(token, {
 			envelope: sealed.envelope,

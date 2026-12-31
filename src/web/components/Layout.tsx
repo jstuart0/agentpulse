@@ -1,26 +1,48 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import brandIcon from "../assets/agentpulse-icon.svg";
 import { useOwnershipUi } from "../hooks/useOwnershipUi.js";
+import { useRestoredTabsCheck } from "../hooks/useRestoredTabsCheck.js";
 import { useSignOut } from "../hooks/useSignOut.js";
 import { useUpdateSync } from "../hooks/useUpdateSync.js";
 import { isAiDisabledError } from "../lib/api-errors.js";
 import { type InboxWorkItem, type LabsFlag, api } from "../lib/api.js";
 import { isAnyDialogOpen } from "../lib/dialog-open.js";
+import { WS_DOT_LABELS, WS_DOT_SHORT } from "../lib/display-text.js";
 import { formatProviderLabel } from "../lib/formatProviderLabel.js";
 import { readInboxViewed, writeInboxViewed } from "../lib/inbox-viewed.js";
-import { drawerItems } from "../lib/nav-items.js";
+import { drawerItems, navItemCurrent } from "../lib/nav-items.js";
 import { cn } from "../lib/utils.js";
 import { useConnectionStore } from "../stores/connection-store.js";
 import { useLabsStore } from "../stores/labs-store.js";
+import { listRailsSidebar, useSessionListStore } from "../stores/session-list-store.js";
+import { useUiVariantStore } from "../stores/ui-variant-store.js";
 import { useUserStore } from "../stores/user-store.js";
 import { DbSplitWarningBanner } from "./DbSplitWarningBanner.js";
 import { LabsBadge } from "./LabsBadge.js";
+import { LayoutIntroSlot, LayoutSwitchDrawerSlot } from "./LayoutSwitchSlot.js";
 import { SessionTabs } from "./SessionTabs.js";
 import { TopBar } from "./TopBar.js";
 import { UpdateBadge } from "./UpdateBadge.js";
 import { UpdateNotices } from "./UpdateNotices.js";
+
+// The Current layout's open-session row loads only for people who chose it.
+const OpenSessionsRow = lazy(() =>
+	import("./current/OpenSessionsRow.js").then((m) => ({ default: m.OpenSessionsRow })),
+);
+
+// The session list beside session pages (Current only): the button row and the list load on demand.
+const SessionListBar = lazy(() =>
+	import("./current/session-list/SessionListChrome.js").then((m) => ({
+		default: m.SessionListBar,
+	})),
+);
+const SessionListPane = lazy(() =>
+	import("./current/session-list/SessionListChrome.js").then((m) => ({
+		default: m.SessionListPane,
+	})),
+);
 
 const SIDEBAR_STORAGE_KEY = "agentpulse.sidebarCollapsed";
 
@@ -32,17 +54,61 @@ function loadSidebarCollapsed(): boolean {
 type NavItem = {
 	to: string;
 	label: string;
+	/** An SVG path. */
 	icon: string;
 	labsFlag?: LabsFlag;
 };
 
-const navItems: NavItem[] = [
+/** Current layout (M1): one grouping, Work / Library / Setup, on the desktop sidebar and the phone drawer. */
+const WORK_PATHS = ["/", "/inbox", "/ask", "/search"];
+const LIBRARY_PATHS = ["/projects", "/templates", "/analysis", "/digest"];
+
+const SETUP_ICONS = {
+	hosts:
+		"M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2",
+	setup: "M13 10V3L4 14h7v7l9-11h-7z",
+	settings:
+		"M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065zM15 12a3 3 0 11-6 0 3 3 0 016 0z",
+};
+
+function setupIcon(to: string): string {
+	return to === "/hosts"
+		? SETUP_ICONS.hosts
+		: to === "/setup"
+			? SETUP_ICONS.setup
+			: SETUP_ICONS.settings;
+}
+
+function NavIcon({
+	item,
+	className,
+	decorative,
+}: { item: NavItem; className: string; decorative?: boolean }) {
+	return (
+		<svg
+			aria-hidden={decorative ? "true" : undefined}
+			className={className}
+			fill="none"
+			viewBox="0 0 24 24"
+			stroke="currentColor"
+			strokeWidth={1.5}
+		>
+			<path strokeLinecap="round" strokeLinejoin="round" d={item.icon} />
+		</svg>
+	);
+}
+
+interface NavSection {
+	label: string | null;
+	items: NavItem[];
+}
+
+export const navItems: NavItem[] = [
 	{
 		to: "/",
 		label: "Dashboard",
 		icon: "M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6",
 	},
-	{ to: "/sessions", label: "Sessions", icon: "M4 6h16M4 10h16M4 14h16M4 18h16" },
 	{
 		to: "/search",
 		label: "Search",
@@ -89,6 +155,10 @@ const navItems: NavItem[] = [
 
 export function Layout() {
 	useUpdateSync();
+	// Mounted here, not in either strip, so a restored tab for a deleted session closes whichever layout is shown.
+	useRestoredTabsCheck();
+	const currentLayout = useUiVariantStore((s) => s.variant === "current");
+	const introPending = useUiVariantStore((s) => s.introPending);
 	const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 	const [sidebarCollapsed, setSidebarCollapsed] = useState(loadSidebarCollapsed);
 	const labsFlags = useLabsStore((s) => s.flags);
@@ -102,6 +172,11 @@ export function Layout() {
 		labsFlags === null || labsFlags.inbox !== false,
 		location.pathname === "/inbox",
 	);
+
+	// The Current layout's session list sits beside session pages; drawn inline it folds this sidebar to its icon rail.
+	const onSessionPage = currentLayout && location.pathname.startsWith("/sessions/");
+	const autoRailed = useSessionListStore((s) => onSessionPage && listRailsSidebar(s));
+	const railed = sidebarCollapsed || autoRailed;
 
 	const menuButtonRef = useRef<HTMLButtonElement>(null);
 	const firstNavItemRef = useRef<HTMLAnchorElement>(null);
@@ -172,6 +247,24 @@ export function Layout() {
 		(item) => !item.labsFlag || labsFlags === null || labsFlags[item.labsFlag] !== false,
 	);
 
+	// One rule for Labs items in the Current layout: shown only while the flag is explicitly on (hidden while flags
+	// load), and each carries the Labs badge. Classic keeps its older rule above.
+	const inLabsOrCore = (item: NavItem) => !item.labsFlag || labsFlags?.[item.labsFlag] === true;
+	const byPaths = (paths: string[]) =>
+		paths
+			.map((to) => navItems.find((item) => item.to === to))
+			.filter((item): item is NavItem => item !== undefined && inLabsOrCore(item));
+	const sections: NavSection[] = currentLayout
+		? [
+				{ label: "Work", items: byPaths(WORK_PATHS) },
+				{ label: "Library", items: byPaths(LIBRARY_PATHS) },
+				{
+					label: "Setup",
+					items: drawer.links.map((link) => ({ ...link, icon: setupIcon(link.to) })),
+				},
+			]
+		: [{ label: null, items: visibleNavItems }];
+
 	useEffect(() => {
 		try {
 			localStorage.setItem(SIDEBAR_STORAGE_KEY, sidebarCollapsed ? "1" : "0");
@@ -194,9 +287,6 @@ export function Layout() {
 						<span className="text-sm font-semibold tracking-tight text-foreground truncate">
 							AgentPulse
 						</span>
-						<span className="text-[9px] font-mono text-primary/60 bg-primary/8 px-1 py-0.5 rounded">
-							CMD
-						</span>
 					</div>
 				</div>
 				{/* Mobile WS state dot — mirrors the desktop WsStatusChip color semantics */}
@@ -209,7 +299,10 @@ export function Layout() {
 					aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
 					aria-expanded={mobileMenuOpen}
 					aria-controls="primary-navigation"
-					className="text-muted-foreground p-1.5 hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+					className={cn(
+						"text-muted-foreground p-1.5 hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded",
+						currentLayout && "flex min-h-11 min-w-11 items-center justify-center",
+					)}
 				>
 					<svg
 						aria-hidden="true"
@@ -273,60 +366,72 @@ export function Layout() {
 								</div>
 							)}
 
-							{visibleNavItems.map((item, index) => (
-								<NavLink
-									key={item.to}
-									to={item.to}
-									end={item.to === "/"}
-									ref={index === 0 ? firstNavItemRef : undefined}
-									onClick={() => setMobileMenuOpen(false)}
-									className={({ isActive }) =>
-										cn(
-											"flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all",
-											isActive
-												? "bg-primary/10 text-primary glow-primary-sm"
-												: "text-muted-foreground hover:text-foreground hover:bg-accent/50",
-										)
-									}
-								>
-									<svg
-										className="w-4 h-4 flex-shrink-0"
-										fill="none"
-										viewBox="0 0 24 24"
-										stroke="currentColor"
-										strokeWidth={1.5}
-									>
-										<path strokeLinecap="round" strokeLinejoin="round" d={item.icon} />
-									</svg>
-									<span className="flex-1">{item.label}</span>
-									{item.to === "/inbox" && inboxIndicator && (
-										<InboxNavPills total={inboxIndicator.total} hasNew={inboxIndicator.hasNew} />
+							{sections.map((section, sectionIndex) => (
+								<Fragment key={section.label ?? "all"}>
+									{section.label && (
+										<div
+											className={cn(
+												"px-3 pb-1 text-[10px] uppercase tracking-wider text-muted-foreground",
+												sectionIndex === 0 ? "pt-1" : "pt-3",
+											)}
+										>
+											{section.label}
+										</div>
 									)}
-									{item.labsFlag && <LabsBadge />}
-								</NavLink>
+									{section.items.map((item, index) => (
+										<Link
+											key={item.to}
+											to={item.to}
+											aria-current={navItemCurrent(item.to, location.pathname) ? "page" : undefined}
+											ref={sectionIndex === 0 && index === 0 ? firstNavItemRef : undefined}
+											onClick={() => setMobileMenuOpen(false)}
+											className={cn(
+												"flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all",
+												navItemCurrent(item.to, location.pathname)
+													? "bg-primary/10 text-primary glow-primary-sm"
+													: "text-muted-foreground hover:text-foreground hover:bg-accent/50",
+											)}
+										>
+											<NavIcon item={item} className="w-4 h-4 flex-shrink-0" />
+											<span className="flex-1">{item.label}</span>
+											{item.to === "/inbox" && inboxIndicator && (
+												<InboxNavPills
+													total={inboxIndicator.total}
+													hasNew={inboxIndicator.hasNew}
+												/>
+											)}
+											{item.labsFlag && <LabsBadge />}
+										</Link>
+									))}
+								</Fragment>
 							))}
 
 							<div className="mt-2 pt-2 border-t border-border/70 space-y-0.5">
-								<div className="px-3 py-1 text-[10px] uppercase tracking-wider text-muted-foreground">
-									{drawer.heading}
-								</div>
-								{drawer.links.map((item) => (
-									<NavLink
-										key={item.to}
-										to={item.to}
-										onClick={() => setMobileMenuOpen(false)}
-										className={({ isActive }) =>
-											cn(
-												"block rounded-lg px-3 py-2 text-sm transition-all",
-												isActive
-													? "bg-primary/10 text-primary"
-													: "text-muted-foreground hover:text-foreground hover:bg-accent/50",
-											)
-										}
-									>
-										{item.label}
-									</NavLink>
-								))}
+								{!currentLayout && (
+									<>
+										<div className="px-3 py-1 text-[10px] uppercase tracking-wider text-muted-foreground">
+											{drawer.heading}
+										</div>
+										{drawer.links.map((item) => (
+											<NavLink
+												key={item.to}
+												to={item.to}
+												onClick={() => setMobileMenuOpen(false)}
+												className={({ isActive }) =>
+													cn(
+														"block rounded-lg px-3 py-2 text-sm transition-all",
+														isActive
+															? "bg-primary/10 text-primary"
+															: "text-muted-foreground hover:text-foreground hover:bg-accent/50",
+													)
+												}
+											>
+												{item.label}
+											</NavLink>
+										))}
+									</>
+								)}
+								<LayoutSwitchDrawerSlot onDone={() => setMobileMenuOpen(false)} />
 								{user && (
 									<button
 										type="button"
@@ -346,30 +451,26 @@ export function Layout() {
 			<aside
 				className={cn(
 					"hidden md:flex flex-shrink-0 border-r border-border bg-card/50 flex-col transition-[width] duration-200",
-					sidebarCollapsed ? "w-[56px]" : "w-[220px]",
+					railed ? "w-[56px]" : "w-[220px]",
 				)}
 			>
 				{/* Brand + collapse toggle */}
 				<div
 					className={cn(
 						"border-b border-border flex items-center",
-						sidebarCollapsed ? "px-2 py-4 justify-center" : "px-4 py-5 justify-between gap-2",
+						railed ? "px-2 py-4 justify-center" : "px-4 py-5 justify-between gap-2",
 					)}
 				>
-					<div className={cn("flex items-center min-w-0", sidebarCollapsed ? "" : "gap-2.5")}>
+					<div className={cn("flex items-center min-w-0", railed ? "" : "gap-2.5")}>
 						<div
 							className={cn(
 								"rounded-xl flex items-center justify-center overflow-hidden glow-primary-sm flex-shrink-0",
-								sidebarCollapsed ? "w-8 h-8" : "w-9 h-9",
+								railed ? "w-8 h-8" : "w-9 h-9",
 							)}
 						>
-							<img
-								src={brandIcon}
-								alt=""
-								className={cn(sidebarCollapsed ? "w-8 h-8" : "w-9 h-9")}
-							/>
+							<img src={brandIcon} alt="" className={cn(railed ? "w-8 h-8" : "w-9 h-9")} />
 						</div>
-						{!sidebarCollapsed && (
+						{!railed && (
 							<div className="min-w-0">
 								<span className="text-[13px] font-bold tracking-tight text-foreground">
 									AgentPulse
@@ -382,7 +483,7 @@ export function Layout() {
 							</div>
 						)}
 					</div>
-					{!sidebarCollapsed && (
+					{!railed && (
 						<button
 							type="button"
 							onClick={() => setSidebarCollapsed(true)}
@@ -403,12 +504,28 @@ export function Layout() {
 					)}
 				</div>
 
-				{sidebarCollapsed && (
+				{railed && (
 					<button
 						type="button"
-						onClick={() => setSidebarCollapsed(false)}
-						title="Expand sidebar"
-						aria-label="Expand sidebar"
+						onClick={() => {
+							if (sidebarCollapsed) setSidebarCollapsed(false);
+							else {
+								// The session list folded the sidebar: expanding it puts the list away.
+								const list = useSessionListStore.getState();
+								if (list.mode === "inline") list.setInlineCollapsed(true);
+								else list.setOpen(false);
+							}
+						}}
+						title={
+							autoRailed && !sidebarCollapsed
+								? "Expand sidebar (hides the session list)"
+								: "Expand sidebar"
+						}
+						aria-label={
+							autoRailed && !sidebarCollapsed
+								? "Expand sidebar and hide the session list"
+								: "Expand sidebar"
+						}
 						className="mx-2 mt-2 text-muted-foreground hover:text-foreground hover:bg-accent/50 rounded p-1.5 flex items-center justify-center transition-colors"
 					>
 						<svg
@@ -424,47 +541,62 @@ export function Layout() {
 				)}
 
 				{/* Navigation */}
-				<nav className={cn("flex-1 py-3 space-y-0.5", sidebarCollapsed ? "px-2" : "px-2")}>
-					{visibleNavItems.map((item) => (
-						<NavLink
-							key={item.to}
-							to={item.to}
-							end={item.to === "/"}
-							title={sidebarCollapsed ? item.label : undefined}
-							className={({ isActive }) =>
-								cn(
-									"group flex items-center rounded-lg text-[13px] font-medium transition-all duration-200",
-									sidebarCollapsed ? "justify-center p-2" : "gap-3 px-3 py-2",
-									isActive
-										? "bg-primary/10 text-primary border border-primary/15"
-										: "text-muted-foreground hover:text-foreground hover:bg-accent/50 border border-transparent",
-								)
-							}
-						>
-							<svg
-								className="w-[15px] h-[15px] flex-shrink-0 transition-colors"
-								fill="none"
-								viewBox="0 0 24 24"
-								stroke="currentColor"
-								strokeWidth={1.5}
-							>
-								<path strokeLinecap="round" strokeLinejoin="round" d={item.icon} />
-							</svg>
-							{!sidebarCollapsed && (
-								<>
-									<span className="flex-1">{item.label}</span>
-									{item.to === "/inbox" && inboxIndicator && (
-										<InboxNavPills total={inboxIndicator.total} hasNew={inboxIndicator.hasNew} />
+				<nav className={cn("flex-1 py-3 space-y-0.5", railed ? "px-2" : "px-2")}>
+					{sections.map((section, sectionIndex) => (
+						<Fragment key={section.label ?? "all"}>
+							{section.label &&
+								(railed ? (
+									sectionIndex > 0 && <div className="mx-2 my-2 border-t border-border/70" />
+								) : (
+									<div
+										className={cn(
+											"px-3 pb-1 text-[10px] uppercase tracking-wider text-muted-foreground",
+											sectionIndex === 0 ? "pt-1" : "pt-3",
+										)}
+									>
+										{section.label}
+									</div>
+								))}
+							{section.items.map((item) => (
+								<Link
+									key={item.to}
+									to={item.to}
+									aria-current={navItemCurrent(item.to, location.pathname) ? "page" : undefined}
+									title={railed ? item.label : undefined}
+									aria-label={railed ? item.label : undefined}
+									className={cn(
+										"group flex items-center rounded-lg text-[13px] font-medium transition-all duration-200",
+										railed ? "justify-center p-2" : "gap-3 px-3 py-2",
+										navItemCurrent(item.to, location.pathname)
+											? "bg-primary/10 text-primary border border-primary/15"
+											: "text-muted-foreground hover:text-foreground hover:bg-accent/50 border border-transparent",
 									)}
-									{item.labsFlag && <LabsBadge />}
-								</>
-							)}
-						</NavLink>
+								>
+									<NavIcon
+										item={item}
+										decorative={railed}
+										className="w-[15px] h-[15px] flex-shrink-0 transition-colors"
+									/>
+									{!railed && (
+										<>
+											<span className="flex-1">{item.label}</span>
+											{item.to === "/inbox" && inboxIndicator && (
+												<InboxNavPills
+													total={inboxIndicator.total}
+													hasNew={inboxIndicator.hasNew}
+												/>
+											)}
+											{item.labsFlag && <LabsBadge />}
+										</>
+									)}
+								</Link>
+							))}
+						</Fragment>
 					))}
 				</nav>
 
 				{/* Footer */}
-				{!sidebarCollapsed && (
+				{!railed && (
 					<div className="px-4 py-3 border-t border-border">
 						<p className="text-[10px] font-mono text-muted-foreground/60 tracking-wide uppercase">
 							Open Source &middot; MIT
@@ -473,13 +605,38 @@ export function Layout() {
 				)}
 			</aside>
 
+			{onSessionPage && (
+				<Suspense fallback={null}>
+					<SessionListPane />
+				</Suspense>
+			)}
+
 			{/* Main column: top bar (Admin + User) + tabs strip + scrollable content */}
 			<div className="flex flex-col flex-1 min-w-0 mt-14 md:mt-0">
 				<DbSplitWarningBanner />
 				<UpdateNotices />
-				<TopBar />
-				<SessionTabs />
+				<TopBar hideAdminMenu={currentLayout} />
+				{currentLayout ? (
+					<Suspense fallback={null}>
+						<OpenSessionsRow />
+					</Suspense>
+				) : (
+					<SessionTabs />
+				)}
+				{onSessionPage && (
+					<Suspense fallback={null}>
+						<SessionListBar />
+					</Suspense>
+				)}
+				{/* On a session page the page scrolls itself to its content, which would hide a strip inside main: a fixed-height sibling above it instead. */}
+				{introPending && onSessionPage && (
+					<div className="flex-shrink-0">
+						<LayoutIntroSlot />
+					</div>
+				)}
 				<main className="flex-1 overflow-x-hidden overflow-y-auto bg-dots">
+					{/* Inside main elsewhere, so keyboard focus meets it with the page content instead of skipping past it. */}
+					{introPending && !onSessionPage && <LayoutIntroSlot />}
 					<Outlet />
 				</main>
 			</div>
@@ -489,7 +646,7 @@ export function Layout() {
 
 /**
  * 6px colored dot surfacing WS connection state on mobile (M5 / U-H1-mobile).
- * No tooltip — touch targets can't hover; the color alone signals degradation.
+ * The state is also named (accessible name and tooltip), so it is not signalled by color alone.
  */
 function MobileWsDot() {
 	const wsState = useConnectionStore((s) => s.wsState);
@@ -499,11 +656,21 @@ function MobileWsDot() {
 			: wsState === "reconnecting"
 				? "bg-amber-400 ws-reconnect-pulse"
 				: "bg-red-400/70";
+	const short = WS_DOT_SHORT[wsState];
 	return (
-		<span
-			className={`ml-auto w-1.5 h-1.5 rounded-full flex-shrink-0 ${colorClass}`}
-			aria-hidden="true"
-		/>
+		<span className="ml-auto flex items-center gap-1.5">
+			{short && (
+				<span aria-hidden="true" className="text-[11px] text-muted-foreground">
+					{short}
+				</span>
+			)}
+			<span
+				role="img"
+				aria-label={WS_DOT_LABELS[wsState]}
+				title={WS_DOT_LABELS[wsState]}
+				className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${colorClass}`}
+			/>
+		</span>
 	);
 }
 

@@ -11,10 +11,12 @@ import { join } from "node:path";
 
 const source = readFileSync(join(import.meta.dir, "SessionHeader.tsx"), "utf-8");
 // JSX text and string literals, comments removed
-const code = source
-	.replace(/\{\/\*[\s\S]*?\*\/\}/g, "")
-	.replace(/\/\*[\s\S]*?\*\//g, "")
-	.replace(/(^|[^:])\/\/.*$/gm, "$1");
+const withoutComments = (text: string) =>
+	text
+		.replace(/\{\/\*[\s\S]*?\*\/\}/g, "")
+		.replace(/\/\*[\s\S]*?\*\//g, "")
+		.replace(/(^|[^:])\/\/.*$/gm, "$1");
+const code = withoutComments(source);
 
 describe("SessionHeader says the state once", () => {
 	test("exactly one StatusBadge, fed the operational status", () => {
@@ -22,14 +24,11 @@ describe("SessionHeader says the state once", () => {
 		expect(code).toMatch(/<StatusBadge status=\{operationalStatus\}/);
 	});
 
-	test("no chip is driven by the raw isWorking flag; the only use is the Activity tab's badge", () => {
-		// The header reads no raw flag: it hands WorkspaceTabBar activityTabWorking(session), which drops the flag
-		// while Codex waits on an approval; the tab bar's Activity tab is the one place it is shown.
+	test("no chip is driven by the raw isWorking flag, and the tab bar takes none", () => {
 		expect([...code.matchAll(/session\.isWorking/g)].length).toBe(0);
-		expect(code).toMatch(/<WorkspaceTabBar[\s\S]*?isWorking=\{activityTabWorking\(session\)\}/);
+		expect(code).not.toMatch(/isWorking=/);
 		const tabBar = readFileSync(join(import.meta.dir, "WorkspaceTabBar.tsx"), "utf-8");
-		expect([...tabBar.matchAll(/props\.isWorking/g)].length).toBe(1);
-		expect(tabBar).toMatch(/tab\("activity", "Activity", props\.isWorking \? "Working" : null\)/);
+		expect(tabBar).not.toMatch(/isWorking|Working/);
 		// the removed chip: a pulsing dot beside the word "working"
 		expect(code).not.toMatch(/animate-pulse-dot[\s\S]{0,80}working/);
 	});
@@ -41,5 +40,42 @@ describe("SessionHeader says the state once", () => {
 				found: false,
 			});
 		}
+	});
+});
+
+describe("a state is spelled only by the badge's copy table", () => {
+	const STATE_WORDS = ["working", "waiting", "idle", "error"];
+	const ROOT = join(import.meta.dir, "..", "..");
+	/** The session page's own source: the Overview grid is inline there. */
+	const page = readFileSync(join(ROOT, "pages", "SessionDetailPage.tsx"), "utf-8");
+
+	test("the Overview's Status field is the operational badge, not the raw lifecycle value", () => {
+		expect(page).toMatch(
+			/label="Status"[\s\S]{0,80}<StatusBadge status=\{opStatus as OperationalStatus\}/,
+		);
+		expect(page).not.toMatch(/label="Status" value=\{session\.status\}/);
+	});
+
+	test("no component in the session page folder draws a state word as JSX text or a pill label", () => {
+		const dir = join(ROOT, "components", "session-detail");
+		for (const file of ["WorkspaceTabBar.tsx", "SessionHeader.tsx"]) {
+			const text = withoutComments(readFileSync(join(dir, file), "utf-8"));
+			for (const word of STATE_WORDS) {
+				expect({
+					file,
+					word,
+					found: new RegExp(`["'>]\\s*${word}\\s*["'<]`, "i").test(text),
+				}).toEqual({
+					file,
+					word,
+					found: false,
+				});
+			}
+		}
+	});
+
+	test("the badge's own table is where the state words live", () => {
+		const badge = readFileSync(join(ROOT, "components", "StatusBadge.tsx"), "utf-8");
+		for (const word of STATE_WORDS) expect(badge).toMatch(new RegExp(`\\b${word}:`));
 	});
 });

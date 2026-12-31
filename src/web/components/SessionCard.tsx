@@ -1,5 +1,5 @@
 import { AlertTriangle, Check, Info, Undo2, Wand2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { getOperationalStatus } from "../../shared/session-state.js";
@@ -7,10 +7,12 @@ import type { Session } from "../../shared/types.js";
 import { useOwnershipUi, useViewerIsAdmin } from "../hooks/useOwnershipUi.js";
 import { describeApiError } from "../lib/api-errors.js";
 import { type SessionIntelligence, api } from "../lib/api.js";
+import { type CardMenuItemId, cardMenuItems } from "../lib/card-menu.js";
 import {
 	codexApprovalNoteOtherOwner,
 	hasPendingCodexApproval,
 } from "../lib/codex-approval-wait.js";
+import { modeChipText, toolCountLabel } from "../lib/display-text.js";
 import type { OwnerChipModel } from "../lib/owner-chip.js";
 import { sessionActionAccess } from "../lib/session-action-access.js";
 import { sessionHostLabel } from "../lib/session-host.js";
@@ -21,6 +23,7 @@ import {
 	getSessionMode,
 	projectColor,
 } from "../lib/utils.js";
+import type { CardDrop } from "../pages/dashboard-groups.js";
 import {
 	UNDO_WINDOW_MS,
 	ackActionLabel,
@@ -37,6 +40,11 @@ import { useTabsStore } from "../stores/tabs-store.js";
 import { useUiPrefsStore } from "../stores/ui-prefs-store.js";
 import { useUserStore } from "../stores/user-store.js";
 import { AgentTypeBadge } from "./AgentTypeBadge.js";
+import { CardMenuButton } from "./CardActionMenu.js";
+
+const CardMenuPanel = lazy(() =>
+	import("./CardMenuPanel.js").then((m) => ({ default: m.CardMenuPanel })),
+);
 import { IntelligenceBadge } from "./IntelligenceBadge.js";
 import { LazyUsageChip } from "./LazyUsage.js";
 import { OwnerChip } from "./OwnerChip.js";
@@ -48,9 +56,22 @@ interface SessionCardProps {
 	intelligence?: SessionIntelligence | null;
 	/** Team mode: who owns it. Absent where the cards are already about one owner, and in solo. */
 	ownerChip?: OwnerChipModel | null;
+	/** The Current layout: the field the group header above this card already says (the card leaves it out). Absent: the card says everything. */
+	drop?: CardDrop;
+	/** The Current layout: a compact row for a group of one (no path, no task line). */
+	dense?: boolean;
+	/** The Current layout: a waiting card has no "Mark as seen" button; opening the session and "Mark all as seen" do it. */
+	hideMarkSeen?: boolean;
 }
 
-export function SessionCard({ session, intelligence, ownerChip }: SessionCardProps) {
+export function SessionCard({
+	session,
+	intelligence,
+	ownerChip,
+	drop = null,
+	dense = false,
+	hideMarkSeen = false,
+}: SessionCardProps) {
 	const intelligenceEnabled = useLabsStore((s) => s.isEnabled("intelligenceBadges"));
 	const navigate = useNavigate();
 	const removeSession = useSessionStore((s) => s.removeSession);
@@ -120,6 +141,18 @@ export function SessionCard({ session, intelligence, ownerChip }: SessionCardPro
 	const linkedProject = useProjectsStore((s) => s.getById(session.projectId));
 	const isScratch = (linkedProject?.tags ?? []).includes("scratch");
 	const hostLabel = sessionHostLabel(session);
+	// The Current layout's grouped cards leave out what their header says; a card with nothing else under that
+	// line draws no line at all. A card with no `drop` (Classic, a flat grid) always draws it.
+	const metaRow =
+		drop === null ||
+		Boolean(
+			ownerChip ||
+				(drop !== "project" && !dense) ||
+				(hostLabel && drop !== "machine") ||
+				session.gitBranch ||
+				linkedProject ||
+				isScratch,
+		);
 	const opStatus = getOperationalStatus(session);
 	// Dimmed (60% opacity) treatment is for operationally COMPLETED sessions
 	// (including an acknowledged failure) and archived ones — never for an
@@ -149,6 +182,18 @@ export function SessionCard({ session, intelligence, ownerChip }: SessionCardPro
 	// In team mode rename, pin, archive and delete belong to the owner or an
 	// admin: on someone else's session they aren't offered at all.
 	const access = sessionActionAccess(ownership, session, { userId: viewerUserId, effectiveRole });
+	const menuItems = cardMenuItems(access, session, isManageable);
+	const [menuOpen, setMenuOpen] = useState(false);
+	const menuButtonRef = useRef<HTMLButtonElement>(null);
+	function runMenuItem(id: CardMenuItemId, e: React.MouseEvent) {
+		if (id === "rename") {
+			e.stopPropagation();
+			setRenaming(true);
+			setNewName(name);
+		} else if (id === "pin") void handlePin(e);
+		else if (id === "archive") void handleArchive(e);
+		else handleDeleteRequest(e);
+	}
 	// Only what the viewer can act on: another person's session carries no
 	// acknowledge control on its card (the status badge and owner chip say whose
 	// turn it is); an admin's override lives on the session's own page.
@@ -351,7 +396,7 @@ export function SessionCard({ session, intelligence, ownerChip }: SessionCardPro
 					? { backgroundColor: color.bg, borderColor: color.border }
 					: undefined
 			}
-			className={`group relative cursor-pointer overflow-hidden rounded-lg border bg-card p-3 md:p-4 pl-4 md:pl-5 transition-all hover:border-primary/50 hover:shadow-lg hover:shadow-primary/5 ${
+			className={`group relative cursor-pointer overflow-hidden rounded-lg border bg-card ${dense ? "p-2.5 md:py-2.5 md:pr-4" : "p-3 md:p-4"} pl-4 md:pl-5 transition-all hover:border-primary/50 hover:shadow-lg hover:shadow-primary/5 ${
 				session.isPinned ? "border-amber-500/30 bg-amber-500/[0.02]" : "border-border"
 			} ${isScratch ? "border-dashed" : ""} ${isDimmed ? "opacity-60 hover:opacity-100" : ""}`}
 		>
@@ -406,88 +451,17 @@ export function SessionCard({ session, intelligence, ownerChip }: SessionCardPro
 					)}
 				</div>
 				<div className="flex items-center gap-1 flex-shrink-0">
-					{/* Mobile action row (U-H5): rename, pin, archive (if inactive),
-					    delete (if inactive). All targets are ≥44×44 px per WCAG 2.5.5.
-					    Delete is red at rest (mobile has no hover to reveal danger). */}
-					<div className="flex md:hidden items-center gap-0.5">
-						{access.canRename && (
-							<button
-								type="button"
-								onClick={(e) => {
-									e.stopPropagation();
-									setRenaming(true);
-									setNewName(name);
-								}}
-								title="Rename"
-								className="rounded min-w-[44px] min-h-[44px] flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-							>
-								<svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-									<path
-										strokeLinecap="round"
-										strokeLinejoin="round"
-										strokeWidth={2}
-										d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
-									/>
-								</svg>
-							</button>
-						)}
-						{access.canPin && (
-							<button
-								type="button"
-								onClick={handlePin}
-								title={session.isPinned ? "Unpin" : "Pin"}
-								className="rounded min-w-[44px] min-h-[44px] flex items-center justify-center text-muted-foreground hover:text-amber-400 hover:bg-amber-500/10 transition-colors"
-							>
-								<svg
-									className="w-3 h-3"
-									fill={session.isPinned ? "currentColor" : "none"}
-									viewBox="0 0 24 24"
-									stroke="currentColor"
-								>
-									<path
-										strokeLinecap="round"
-										strokeLinejoin="round"
-										strokeWidth={2}
-										d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"
-									/>
-								</svg>
-							</button>
-						)}
-						{isManageable && access.canArchive && !session.isArchived && (
-							<button
-								type="button"
-								onClick={handleArchive}
-								title="Archive"
-								className="rounded min-w-[44px] min-h-[44px] flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-							>
-								<svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-									<path
-										strokeLinecap="round"
-										strokeLinejoin="round"
-										strokeWidth={2}
-										d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4"
-									/>
-								</svg>
-							</button>
-						)}
-						{isManageable && access.canDelete && (
-							<button
-								type="button"
-								onClick={handleDeleteRequest}
-								title="Delete"
-								className="rounded min-w-[44px] min-h-[44px] flex items-center justify-center text-red-500 hover:bg-red-500/10 transition-colors"
-							>
-								<svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-									<path
-										strokeLinecap="round"
-										strokeLinejoin="round"
-										strokeWidth={2}
-										d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-									/>
-								</svg>
-							</button>
-						)}
-					</div>
+					{/* Phone: one "⋯" button (44px) instead of up to four icon buttons that squeezed the
+					    name; its labelled actions open in the card's flow below. */}
+					{menuItems.length > 0 && (
+						<CardMenuButton
+							sessionId={session.sessionId}
+							name={name}
+							open={menuOpen}
+							onToggle={() => setMenuOpen((open) => !open)}
+							buttonRef={menuButtonRef}
+						/>
+					)}
 					<div className="hidden md:group-hover:flex md:group-focus-within:flex items-center gap-0.5">
 						{access.canRename && (
 							<button
@@ -573,6 +547,18 @@ export function SessionCard({ session, intelligence, ownerChip }: SessionCardPro
 				</div>
 			</div>
 
+			{menuOpen && menuItems.length > 0 && (
+				<Suspense fallback={null}>
+					<CardMenuPanel
+						sessionId={session.sessionId}
+						items={menuItems}
+						onChoose={runMenuItem}
+						onClose={() => setMenuOpen(false)}
+						returnFocusTo={menuButtonRef}
+					/>
+				</Suspense>
+			)}
+
 			{/* Inline delete confirm (C8 / S-28) — two-button reveal,
 			    no modal: Cancel (autofocused) + Confirm delete (red).
 			    Escape and outside-click cancel via the useEffect above.
@@ -634,7 +620,7 @@ export function SessionCard({ session, intelligence, ownerChip }: SessionCardPro
 						Undo
 					</button>
 				</div>
-			) : ackAction.kind === "mark_seen" ? (
+			) : ackAction.kind === "mark_seen" && !hideMarkSeen ? (
 				<button
 					type="button"
 					onClick={(e) => handleAcknowledge(e, "seen")}
@@ -675,58 +661,74 @@ export function SessionCard({ session, intelligence, ownerChip }: SessionCardPro
 			) : null}
 
 			{/* Project + branch */}
-			<div className="mb-2">
-				<div className="flex items-center justify-between gap-2">
-					<h3
-						className="min-w-0 text-sm font-semibold truncate text-foreground group-hover:text-primary transition-colors"
-						title={projectName.length > 24 ? projectName : undefined}
-					>
-						{projectName}
-					</h3>
-					{ownerChip && <OwnerChip chip={ownerChip} />}
-				</div>
-				<div className="flex flex-wrap items-center gap-2 mt-0.5">
-					{/* On mobile the project heading above already shows the folder name;
-					    the full path is too long for small screens. Show it on md+. */}
-					<p
-						className="hidden md:block text-xs text-muted-foreground truncate"
-						title={session.cwd || ""}
-					>
-						{session.cwd}
-					</p>
-					{hostLabel && (
-						<SessionHostTag label={hostLabel} className="hidden md:inline-flex max-w-[10rem]" />
-					)}
-					{session.gitBranch && (
-						<span className="flex-shrink-0 text-[10px] font-mono text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded px-1.5 py-0">
-							{session.gitBranch}
-						</span>
-					)}
-					{linkedProject && (
-						<span className="flex-shrink-0 text-[10px] font-medium text-blue-700 dark:text-blue-400 bg-blue-500/10 border border-blue-500/20 rounded px-1.5 py-0">
-							{linkedProject.name}
-						</span>
-					)}
-					{isScratch && (
-						<span
-							title="Scratch workspace — created by AgentPulse for an Ask task"
-							className="flex-shrink-0 text-[10px] font-medium text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded px-1.5 py-0"
+			{metaRow && (
+				<div className="mb-2">
+					{(drop !== "project" || ownerChip) && (
+						<div
+							className={
+								drop === "project"
+									? "flex items-center justify-end gap-2"
+									: "flex items-center justify-between gap-2"
+							}
 						>
-							scratch
-						</span>
+							{drop !== "project" && (
+								<h3
+									className="min-w-0 text-sm font-semibold truncate text-foreground group-hover:text-primary transition-colors"
+									title={projectName.length > 24 ? projectName : undefined}
+								>
+									{projectName}
+								</h3>
+							)}
+							{ownerChip && <OwnerChip chip={ownerChip} />}
+						</div>
 					)}
+					<div className="flex flex-wrap items-center gap-2 mt-0.5">
+						{/* On mobile the project heading above already shows the folder name;
+						    the full path is too long for small screens. Show it on md+. */}
+						{drop !== "project" && !dense && (
+							<p
+								className="hidden md:block text-xs text-muted-foreground truncate"
+								title={session.cwd || ""}
+							>
+								{session.cwd}
+							</p>
+						)}
+						{hostLabel && drop !== "machine" && (
+							<SessionHostTag label={hostLabel} className="hidden md:inline-flex max-w-[10rem]" />
+						)}
+						{session.gitBranch && (
+							<span className="flex-shrink-0 text-[10px] font-mono text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded px-1.5 py-0">
+								{session.gitBranch}
+							</span>
+						)}
+						{linkedProject && (
+							<span className="flex-shrink-0 text-[10px] font-medium text-blue-700 dark:text-blue-400 bg-blue-500/10 border border-blue-500/20 rounded px-1.5 py-0">
+								{linkedProject.name}
+							</span>
+						)}
+						{isScratch && (
+							<span
+								title="Scratch workspace — created by AgentPulse for an Ask task"
+								className="flex-shrink-0 text-[10px] font-medium text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded px-1.5 py-0"
+							>
+								scratch
+							</span>
+						)}
+					</div>
 				</div>
-			</div>
+			)}
 
 			{/* Agent type + mode + intelligence + duration + tools */}
 			<div className="flex items-center gap-2">
-				<AgentTypeBadge agentType={session.agentType} />
-				<span
-					title={`Session mode: ${modeStyle.label}`}
-					className={`flex-shrink-0 text-[10px] font-mono rounded border px-1.5 py-0 ${modeStyle.chipClass}`}
-				>
-					{modeStyle.label}
-				</span>
+				{drop !== "agent" && <AgentTypeBadge agentType={session.agentType} />}
+				{modeChipText(modeStyle) && (
+					<span
+						title={`Session mode: ${modeStyle.label}`}
+						className={`flex-shrink-0 text-[10px] font-mono rounded border px-1.5 py-0 ${modeStyle.chipClass}`}
+					>
+						{modeChipText(modeStyle)}
+					</span>
+				)}
 				{intelligenceEnabled && intelligence && !hasPendingCodexApproval(session) && (
 					<IntelligenceBadge intelligence={intelligence} />
 				)}
@@ -737,11 +739,13 @@ export function SessionCard({ session, intelligence, ownerChip }: SessionCardPro
 					{formatDuration(session.lastActivityAt)} ago
 				</span>
 				{session.usage && <LazyUsageChip usage={session.usage} />}
-				<span className="text-xs text-muted-foreground ml-auto">{session.totalToolUses} tools</span>
+				<span className="text-xs text-muted-foreground ml-auto">
+					{toolCountLabel(session.totalToolUses)}
+				</span>
 			</div>
 
 			{/* Current task */}
-			{session.currentTask && (
+			{session.currentTask && !dense && (
 				<p className="text-xs text-foreground/70 truncate mt-2">{session.currentTask}</p>
 			)}
 		</div>

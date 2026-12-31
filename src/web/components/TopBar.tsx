@@ -15,8 +15,9 @@ import { WsStatusChip } from "./WsStatusChip.js";
  * see the hamburger top bar from Layout; this bar renders *below* it
  * and shows the same Admin + User chips compactly so phone users can
  * still reach Setup / Settings / Sign out without opening the drawer.
+ * `hideAdminMenu`: the Current layout's sidebar groups Setup and Hosts, so the bar doesn't repeat them.
  */
-export function TopBar() {
+export function TopBar({ hideAdminMenu = false }: { hideAdminMenu?: boolean }) {
 	const user = useUserStore((s) => s.user);
 	const signOutUrl = useUserStore((s) => s.signOutUrl);
 	const disableAuth = useUserStore((s) => s.disableAuth);
@@ -30,7 +31,7 @@ export function TopBar() {
 				<WsStatusChip />
 			</span>
 			<UpdateBadge surface="desktop" />
-			<AdminMenu />
+			{!hideAdminMenu && <AdminMenu />}
 			<UserMenu user={user} signOutUrl={signOutUrl} disableAuth={disableAuth} />
 		</div>
 	);

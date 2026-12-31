@@ -334,7 +334,14 @@ describe("the health and digest pushes", () => {
 			};
 			expect(body.features.healthPush).toBe(true);
 			expect(body.features.digestPush).toBe(true);
-			expect(body.pushEvents).toEqual(["ask_reply", "stuck", "risky", "daily_digest"]);
+			expect(body.features.settledTurnPush).toBe(true);
+			expect(body.pushEvents).toEqual([
+				"ask_reply",
+				"stuck",
+				"risky",
+				"daily_digest",
+				"turn_ended",
+			]);
 		} finally {
 			spy.mockRestore();
 			await setAiRuntime(false);
@@ -351,7 +358,7 @@ describe("the health and digest pushes", () => {
 			};
 			expect("healthPush" in body.features).toBe(false);
 			expect("digestPush" in body.features).toBe(false);
-			expect(body.pushEvents).toEqual(["ask_reply"]);
+			expect(body.pushEvents).toEqual(["ask_reply", "turn_ended"]);
 		} finally {
 			spy.mockRestore();
 		}
@@ -364,6 +371,7 @@ describe("the health and digest pushes", () => {
 		};
 		expect("healthPush" in noPush.features).toBe(false);
 		expect("digestPush" in noPush.features).toBe(false);
+		expect("settledTurnPush" in noPush.features).toBe(false);
 
 		const original = { aiEnabled: config.aiEnabled };
 		Object.assign(config as Record<string, unknown>, { aiEnabled: false });
@@ -375,7 +383,7 @@ describe("the health and digest pushes", () => {
 			};
 			expect("healthPush" in body.features).toBe(false);
 			expect("digestPush" in body.features).toBe(false);
-			expect(body.pushEvents).toEqual(["ask_reply"]);
+			expect(body.pushEvents).toEqual(["ask_reply", "turn_ended"]);
 		} finally {
 			spy.mockRestore();
 			Object.assign(config as Record<string, unknown>, original);

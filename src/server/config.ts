@@ -1,8 +1,8 @@
 /**
  * An env number snapped into [min, max]; unset, blank or non-numeric gives
- * the fallback. Evaluated once at import, like the rest of `config`.
+ * the fallback. `config` evaluates it once at import; a caller that must see the environment now calls it itself.
  */
-function clampedEnvNumber(name: string, fallback: number, min: number, max: number): number {
+export function clampedEnvNumber(name: string, fallback: number, min: number, max: number): number {
 	const raw = process.env[name];
 	if (raw === undefined || raw.trim() === "") return fallback;
 	const value = Number(raw);

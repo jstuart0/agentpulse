@@ -38,3 +38,16 @@ export function panelToReveal(
 ): SettingsPanel | null {
 	return resolvePanel(panelFromSearch(search), available);
 }
+
+/** The browser-local "Notify on every turn" row beside the theme. */
+export const NOTIFY_EVERY_TURN_ROW = {
+	label: "Notify on every turn",
+	detail:
+		"Notify each time an agent stops, instead of once it\u2019s your turn. This browser only.",
+} as const;
+
+/** The browser-local "Notify when a session starts" row, off until chosen. */
+export const NOTIFY_NEW_SESSION_ROW = {
+	label: "Notify when a session starts",
+	detail: "Show a notification for each new session. This browser only.",
+} as const;

@@ -21,11 +21,15 @@ import { FirstRunWelcome } from "../components/FirstRunWelcome.js";
 import { LazyNewSessionDialog, PendingLaunchReminder } from "../components/LazyNewSessionDialog.js";
 import { LazyUsageOverview } from "../components/LazyUsage.js";
 import { OwnerSelect } from "../components/OwnerSelect.js";
+import { PageHeading } from "../components/PageHeading.js";
+import { PageShell } from "../components/PageShell.js";
+import { ProjectFilterChip } from "../components/ProjectFilterChip.js";
 import { ScopeSwitch } from "../components/ScopeSwitch.js";
 import { SelectedSessionActions } from "../components/SelectedSessionActions.js";
 import { SessionGrid } from "../components/SessionGrid.js";
 import { StatCard } from "../components/StatCard.js";
 import { StatusBadge } from "../components/StatusBadge.js";
+import { Tabs, tabPanelProps } from "../components/Tabs.js";
 import { useAllWaitingSessions } from "../hooks/useAllWaitingSessions.js";
 import { useDefaultOwnerScope } from "../hooks/useDefaultOwnerScope.js";
 import { useHostScope } from "../hooks/useHostScope.js";
@@ -35,6 +39,7 @@ import { useNoteUnknownOwners } from "../hooks/useNoteUnknownOwners.js";
 import { useOperationalSessionList } from "../hooks/useOperationalSessionList.js";
 import { useOwnerGroupStats } from "../hooks/useOwnerGroupStats.js";
 import { useOwnershipUi } from "../hooks/useOwnershipUi.js";
+import { useProjectFilter } from "../hooks/useProjectFilter.js";
 import { useSessions } from "../hooks/useSessions.js";
 import { type ListedTab, useTabSessionList } from "../hooks/useTabSessionList.js";
 import { ApiError, api } from "../lib/api.js";
@@ -46,8 +51,10 @@ import { type DashboardScope, OWNER_ALL, OWNER_ME, personOwnerId } from "../lib/
 import { hasPendingQuickLaunch } from "../lib/quick-launch-pending-check.js";
 import { canAcknowledgeSession, cn, formatDuration } from "../lib/utils.js";
 import { useConnectionStore } from "../stores/connection-store.js";
+import { useDashboardScopeStore } from "../stores/dashboard-scope-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useUiPrefsStore } from "../stores/ui-prefs-store.js";
+import { useUiVariantStore } from "../stores/ui-variant-store.js";
 import { useUserStore } from "../stores/user-store.js";
 import { useUsersStore } from "../stores/users-store.js";
 import {
@@ -56,6 +63,7 @@ import {
 	liveStripText,
 	tabBadgeCount,
 	tabHint,
+	totalSessionsSub,
 } from "./dashboard-counts.js";
 import {
 	dashboardEmptyState,
@@ -107,6 +115,7 @@ import {
 	markAllProgressText,
 	mergeSearchRows,
 	restoreAllProgressText,
+	rowsInProject,
 	selectMarkAllTargets,
 	statusChipText,
 	summarizeMarkAll,
@@ -138,6 +147,9 @@ const LIVE_REFRESH_MAX_WAIT_MS = 5000;
 export function DashboardPage() {
 	const navigate = useNavigate();
 	const ui = useOwnershipUi();
+	// The Current layout (UI usability campaign): the status cards are the one summary and apply on Active only,
+	// other stats sit behind "Show usage", grouped cards drop the grouped field, and a waiting card has no button.
+	const currentLayout = useUiVariantStore((s) => s.variant === "current");
 	const showScratch = useUiPrefsStore((s) => s.showScratch);
 	const setShowScratch = useUiPrefsStore((s) => s.setShowScratch);
 
@@ -150,7 +162,13 @@ export function DashboardPage() {
 		() => (scopeResolved ? { owner, excludeScratch: !showScratch, host } : null),
 		[scopeResolved, owner, showScratch, host],
 	);
-	const scopeForLists = scope ?? { owner: OWNER_ALL, excludeScratch: !showScratch, host };
+	// The project filter (`/?project=<id>`) narrows the session lists only: the stats call has no project filter,
+	// so `scope` (and the status cards and counts built from it) stays every project's.
+	const { projectId, name: projectName, clear: clearProjectFilter } = useProjectFilter();
+	const scopeForLists: DashboardScope = {
+		...(scope ?? { owner: OWNER_ALL, excludeScratch: !showScratch, host }),
+		projectId: projectId ?? undefined,
+	};
 	const viewKindNow: ViewKind = viewKind(ui.showScope, owner);
 	// Phone-width compaction (four cards in a row, a collapsed Live Sessions panel, a
 	// short mark-all label) is for team mode; solo keeps its layout exactly.
@@ -199,11 +217,16 @@ export function DashboardPage() {
 	);
 	useNoteUnknownOwners([personOwnerId(owner)]);
 
-	const [filter, setFilter] = useState<string>("active");
-	// Single-select operational status filter, driven by the four status cards.
-	// Only meaningful on the Active tab; selecting a card switches to it.
-	const [statusFilter, setStatusFilter] = useState<ActiveOperationalStatus | null>(null);
-	const [search, setSearch] = useState("");
+	// The tab, the status card and the search text live in the dashboard scope store, so the session list beside
+	// session pages describes the same view. The status filter is single-select, driven by the four status cards,
+	// and only meaningful on the Active tab; selecting a card switches to it.
+	const filter = useDashboardScopeStore((s) => s.tab);
+	const setFilter = useDashboardScopeStore((s) => s.setTab);
+	const statusFilter = useDashboardScopeStore((s) => s.statusFilter);
+	const setStatusFilter = useDashboardScopeStore((s) => s.setStatusFilter);
+	const toggleStatusInStore = useDashboardScopeStore((s) => s.toggleStatusFilter);
+	const search = useDashboardScopeStore((s) => s.search);
+	const setSearch = useDashboardScopeStore((s) => s.setSearch);
 	// AGEN: the server-bound search (useOperationalSessionList's `q`) is
 	// debounced so a fast typist doesn't fire one request per keystroke —
 	// the client-side filter over already-loaded rows below still reacts to
@@ -332,12 +355,13 @@ export function DashboardPage() {
 			tab: filter,
 			status: statusFilter,
 			stats,
-			searching: searchTerm.length > 0,
+			searching: searchTerm.length > 0 || projectId !== null,
 		}),
 		countsVersion: stats,
 		refresh: () => countedList?.scheduleRefresh(),
 	});
-	const searchActive = search.trim().length > 0;
+	// A project filter narrows the list below every count, as a search does.
+	const searchActive = search.trim().length > 0 || projectId !== null;
 
 	// A live change (a socket message, an action on a card) re-asks the counts
 	// after a quiet moment, together: the scoped stats, the everyone stats under
@@ -566,14 +590,15 @@ export function DashboardPage() {
 	const pageMatches = useMemo(() => {
 		if (filter !== "all" || !searchTerm) return [];
 		const q = searchTerm.toLowerCase();
-		return visibleSessions.filter(
+		// The loaded rows come from the unfiltered scope: a chosen project narrows them as it narrows the server's.
+		return rowsInProject(visibleSessions, projectId).filter(
 			(s) =>
 				isVisibleSession(s) &&
 				[s.displayName, s.cwd, s.currentTask, s.gitBranch].some((field) =>
 					(field || "").toLowerCase().includes(q),
 				),
 		);
-	}, [filter, searchTerm, visibleSessions]);
+	}, [filter, searchTerm, visibleSessions, projectId]);
 	const filtered = listedTab
 		? filter === "all" && searchTerm
 			? mergeSearchRows(tabList.rows, pageMatches)
@@ -615,7 +640,7 @@ export function DashboardPage() {
 
 	function toggleStatusFilter(status: ActiveOperationalStatus) {
 		setFilter("active");
-		setStatusFilter((current) => (current === status ? null : status));
+		toggleStatusInStore(status);
 		// Narrow screens: bring the list into view so selecting a card (which
 		// may be above the fold relative to the grid) doesn't leave the
 		// person wondering whether anything happened.
@@ -685,13 +710,14 @@ export function DashboardPage() {
 		return (
 			<div className="p-3 md:p-6 max-w-3xl">
 				<div className="mb-4">
-					<h1
+					<PageHeading
+						page="dashboard"
 						id="dashboard-heading"
 						tabIndex={-1}
 						className="text-xl md:text-2xl font-bold text-foreground focus:outline-none"
 					>
 						Dashboard
-					</h1>
+					</PageHeading>
 					<p className="text-sm text-muted-foreground mt-0.5">
 						No sessions yet — follow the steps below to wire up your first agent.
 					</p>
@@ -724,7 +750,7 @@ export function DashboardPage() {
 		host,
 		tab: filter,
 		statusFilter: filter === "active" ? statusFilter : null,
-		searchActive: searchTerm.length > 0,
+		searchActive,
 		scopeTotal,
 		tabCount: tabBadge,
 		ownerNarrowed: owner !== OWNER_ALL,
@@ -736,7 +762,7 @@ export function DashboardPage() {
 				ownerName,
 				tab: filter,
 				statusFilter,
-				searchActive: searchTerm.length > 0,
+				searchActive,
 				ownerTotal: scopeTotal,
 				othersActive,
 				tabCount: tabBadge,
@@ -773,8 +799,137 @@ export function DashboardPage() {
 		focusList();
 	};
 
+	const tabsEl = (
+		<Tabs
+			idPrefix="dashboard"
+			label="Session lists"
+			active={filter}
+			onSelect={selectTab}
+			className="flex gap-1 bg-muted rounded-lg p-1 overflow-x-auto scrollbar-none"
+			tabClassName={(selected) =>
+				`shrink-0 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+					selected
+						? "bg-background text-foreground shadow-sm"
+						: "text-muted-foreground hover:text-foreground"
+				}`
+			}
+			tabs={["active", "completed", "archived", "all"].map((f) => {
+				// The server's tab counts, correct beyond whatever page is loaded.
+				// Undefined (stats not here yet) hides the badge: a zero would be a claim.
+				const count = tabBadgeCount(f, stats, null);
+				return {
+					id: f,
+					title: tabHint(f) ?? undefined,
+					content: (
+						<>
+							{f.charAt(0).toUpperCase() + f.slice(1)}
+							{count !== undefined && count > 0 && (
+								<span
+									className={cn(
+										"ml-1.5 inline-flex items-center justify-center min-w-[1.25rem] h-[1.125rem] rounded-full text-[10px] font-medium px-1 tabular-nums",
+										filter === f ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground",
+									)}
+								>
+									{count}
+								</span>
+							)}
+						</>
+					),
+				};
+			})}
+		/>
+	);
+	const hintEl = tabHint(filter) && <p className="-mt-1 text-xs text-hint">{tabHint(filter)}</p>;
+	const searchEl = (
+		<div className="flex flex-wrap items-center gap-3">
+			<div className="relative w-full min-w-0 md:w-auto md:min-w-[9rem] md:max-w-xs md:flex-1 md:basis-44">
+				<svg
+					aria-hidden="true"
+					className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground"
+					fill="none"
+					viewBox="0 0 24 24"
+					stroke="currentColor"
+				>
+					<path
+						strokeLinecap="round"
+						strokeLinejoin="round"
+						strokeWidth={2}
+						d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
+					/>
+				</svg>
+				<input
+					type="text"
+					value={search}
+					onChange={(e) => setSearch(e.target.value)}
+					aria-label="Filter sessions"
+					placeholder="Filter sessions..."
+					className="w-full rounded-md border border-input bg-background pl-8 pr-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+				/>
+				{search && (
+					<button
+						type="button"
+						onClick={() => setSearch("")}
+						className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+					>
+						<svg
+							className="w-3 h-3"
+							aria-hidden="true"
+							fill="none"
+							viewBox="0 0 24 24"
+							stroke="currentColor"
+						>
+							<path
+								strokeLinecap="round"
+								strokeLinejoin="round"
+								strokeWidth={2}
+								d="M6 18L18 6M6 6l12 12"
+							/>
+						</svg>
+						<span className="sr-only">Clear search</span>
+					</button>
+				)}
+			</div>
+			{projectId && <ProjectFilterChip name={projectName} onClear={clearProjectFilter} />}
+			{viewControlsVisible({
+				team: ui.showGroupBy,
+				machineControl,
+				groupBy,
+			}) ? (
+				<DashboardViewControls
+					groupBy={groupByNow}
+					groupOptions={groupByOptions({ team: ui.showGroupBy, machineControl })}
+					onGroupByChange={setGroupBy}
+					machine={
+						machineControl
+							? {
+									host,
+									options: machineOptions(machineStats.groups, host, {
+										tab: filter,
+										statusFilter: filter === "active" ? statusFilter : null,
+										groupsTruncated: machineStats.groupsTruncated,
+										otherMachines: machineStats.otherMachines,
+									}),
+									onChange: chooseMachine,
+									selectRef: machineSelectRef,
+								}
+							: null
+					}
+					showScratch={showScratch}
+					onShowScratchChange={setShowScratch}
+					scratchHidden={stats?.scratchHidden ?? 0}
+				/>
+			) : (
+				<ScratchToggle
+					showScratch={showScratch}
+					onChange={setShowScratch}
+					scratchHidden={stats?.scratchHidden ?? 0}
+				/>
+			)}
+		</div>
+	);
+
 	return (
-		<div className="p-3 md:p-6">
+		<PageShell page="dashboard" classic={{ outer: "p-3 md:p-6" }} stack={false} noHeader>
 			{/* Header. Under Mine | Everyone the subtitle says what the switch does, and the
 			    Owner select sits beside it: they are one control (whose sessions). */}
 			<div
@@ -786,14 +941,15 @@ export function DashboardPage() {
 			>
 				<div>
 					<div className="flex items-start justify-between gap-3">
-						<h1
+						<PageHeading
+							page="dashboard"
 							ref={headingRef}
 							id="dashboard-heading"
 							tabIndex={-1}
 							className="text-xl md:text-2xl font-bold text-foreground focus:outline-none"
 						>
 							Dashboard
-						</h1>
+						</PageHeading>
 						<button
 							type="button"
 							onClick={() => setNewSessionOpen(true)}
@@ -874,7 +1030,9 @@ export function DashboardPage() {
 					{refreshDelayed && (
 						<output className="mb-2 block text-xs text-hint">Updates are delayed. Retrying…</output>
 					)}
-					{scope && <LazyUsageOverview scope={scope} viewerUserId={viewerUserId} />}
+					{scope && !currentLayout && (
+						<LazyUsageOverview scope={scope} viewerUserId={viewerUserId} />
+					)}
 					<ConnectMachineCard suppress={emptyState?.actions.includes("setup") ?? false} />
 
 					{host !== HOST_ALL && (
@@ -896,94 +1054,111 @@ export function DashboardPage() {
 						</p>
 					)}
 
-					{/* Operational status cards — the four states every active session is
-			    in exactly one of, counted over the full active set. Clicking a card
-			    is a single-select filter on the grid below; click again to clear.
-			    Phone widths: these come first, before the informational tiles. */}
-					<div className="flex items-center justify-between gap-2 mb-2">
-						<StatusHelpPopover open={helpOpen} onOpenChange={setHelpOpen} kind={viewKindNow} />
-						{/* Team phones: the read-only tiles sit behind this toggle, on the help row, so the cards start sooner. Solo keeps it below the cards, where it always was. */}
-						{teamLayout && (
-							<button
-								type="button"
-								onClick={() => setMoreStatsOpen((v) => !v)}
-								aria-expanded={moreStatsOpen}
-								className="md:hidden min-h-[44px] flex items-center text-xs font-medium text-hint hover:text-foreground"
-							>
-								{moreStatsOpen ? "Hide stats" : "More stats"}
-							</button>
-						)}
-					</div>
-					<div
-						className={
-							teamLayout
-								? "grid grid-cols-4 gap-2 md:grid-cols-2 md:gap-4 xl:grid-cols-4 mb-2"
-								: "grid grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4 mb-2"
-						}
-					>
-						{ACTIVE_OPERATIONAL_STATUSES.map((status) => (
-							<StatCard
-								compact={teamLayout}
-								key={status}
-								label={STATUS_CARD_LABEL[status]}
-								value={displayCount(stats ? counts[status] : null)}
-								title={stateHelp(viewKindNow, status)}
-								tone={STATUS_CARD_TONE[status]}
-								selected={statusFilter === status}
-								onClick={() => toggleStatusFilter(status)}
-							/>
-						))}
-					</div>
-					{stats?.truncated && (
-						<p className="text-[11px] text-amber-800 dark:text-amber-400 mb-2">
-							Counts may be under-reported — the session backlog is larger than this view can fully
-							scan.
-						</p>
-					)}
-					{othersActive > 0 && !emptyState?.actions.includes("viewEveryone") && (
-						<p className="mb-2 text-xs text-hint">
-							{teamLineText(othersActive, host)}{" "}
-							<button
-								type="button"
-								onClick={viewEveryone}
-								className="min-h-[44px] rounded font-medium text-primary underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-0"
-							>
-								View everyone
-							</button>
-						</p>
-					)}
-
-					{markableTargets.length > 0 && (
-						<div className="mb-3 md:mb-4">
-							<button
-								type="button"
-								onClick={handleMarkAllWaitingAsSeen}
-								disabled={markingAll || undoingAll}
-								aria-label={markAllLabel}
-								className="min-h-[44px] md:min-h-0 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-							>
-								{markAllProgress ? (
-									markAllProgressText(markAllProgress.done, markAllProgress.total)
-								) : teamLayout ? (
-									<>
-										<span className="md:hidden">{markAllLabel.replace(/ \(.*\)$/, "")}</span>
-										<span className="hidden md:inline">{markAllLabel}</span>
-									</>
-								) : (
-									markAllLabel
-								)}
-							</button>
+					{currentLayout && (
+						<div className="flex flex-col gap-3 mb-3">
+							{tabsEl}
+							{hintEl}
 						</div>
 					)}
 
-					{!teamLayout && (
+					{(!currentLayout || filter === "active") && (
+						<>
+							{/* Operational status cards — the four states every active session is
+			    in exactly one of, counted over the full active set. Clicking a card
+			    is a single-select filter on the grid below; click again to clear.
+			    Phone widths: these come first, before the informational tiles. */}
+							<div className="flex items-center justify-between gap-2 mb-2">
+								<StatusHelpPopover open={helpOpen} onOpenChange={setHelpOpen} kind={viewKindNow} />
+								{/* Team phones: the read-only tiles sit behind this toggle, on the help row, so the cards start sooner. Solo keeps it below the cards, where it always was. */}
+								{teamLayout && !currentLayout && (
+									<button
+										type="button"
+										onClick={() => setMoreStatsOpen((v) => !v)}
+										aria-expanded={moreStatsOpen}
+										className="md:hidden min-h-[44px] flex items-center text-xs font-medium text-hint hover:text-foreground"
+									>
+										{moreStatsOpen ? "Hide stats" : "More stats"}
+									</button>
+								)}
+							</div>
+							<div
+								className={
+									teamLayout
+										? "grid grid-cols-4 gap-2 md:grid-cols-2 md:gap-4 xl:grid-cols-4 mb-2"
+										: "grid grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4 mb-2"
+								}
+							>
+								{ACTIVE_OPERATIONAL_STATUSES.map((status) => (
+									<StatCard
+										compact={teamLayout}
+										key={status}
+										label={STATUS_CARD_LABEL[status]}
+										value={displayCount(stats ? counts[status] : null)}
+										title={stateHelp(viewKindNow, status)}
+										tone={STATUS_CARD_TONE[status]}
+										selected={statusFilter === status}
+										onClick={() => toggleStatusFilter(status)}
+									/>
+								))}
+							</div>
+							{stats?.truncated && (
+								<p className="text-[11px] text-amber-800 dark:text-amber-400 mb-2">
+									Counts may be under-reported — the session backlog is larger than this view can
+									fully scan.
+								</p>
+							)}
+							{othersActive > 0 && !emptyState?.actions.includes("viewEveryone") && (
+								<p className="mb-2 text-xs text-hint">
+									{teamLineText(othersActive, host)}{" "}
+									<button
+										type="button"
+										onClick={viewEveryone}
+										className="min-h-[44px] rounded font-medium text-primary underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-0"
+									>
+										View everyone
+									</button>
+								</p>
+							)}
+
+							{markableTargets.length > 0 && (
+								<div className="mb-3 md:mb-4">
+									<button
+										type="button"
+										onClick={handleMarkAllWaitingAsSeen}
+										disabled={markingAll || undoingAll}
+										aria-label={markAllLabel}
+										className="min-h-[44px] md:min-h-0 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+									>
+										{markAllProgress ? (
+											markAllProgressText(markAllProgress.done, markAllProgress.total)
+										) : teamLayout ? (
+											<>
+												<span className="md:hidden">{markAllLabel.replace(/ \(.*\)$/, "")}</span>
+												<span className="hidden md:inline">{markAllLabel}</span>
+											</>
+										) : (
+											markAllLabel
+										)}
+									</button>
+								</div>
+							)}
+						</>
+					)}
+
+					{(!teamLayout || currentLayout) && (
 						<button
 							type="button"
 							onClick={() => setMoreStatsOpen((v) => !v)}
 							aria-expanded={moreStatsOpen}
-							className="md:hidden mb-2 min-h-[44px] flex items-center text-xs font-medium text-muted-foreground hover:text-foreground"
+							className={`${currentLayout ? "" : "md:hidden "}mb-2 min-h-[44px] flex items-center text-xs font-medium text-muted-foreground hover:text-foreground`}
 						>
-							{moreStatsOpen ? "Hide stats" : "More stats"}
+							{currentLayout
+								? moreStatsOpen
+									? "Hide usage"
+									: "Show usage"
+								: moreStatsOpen
+									? "Hide stats"
+									: "More stats"}
 						</button>
 					)}
 
@@ -994,7 +1169,7 @@ export function DashboardPage() {
 					<div
 						className={cn(
 							"grid grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4 mb-4 md:mb-6",
-							moreStatsOpen ? "grid" : "hidden md:grid",
+							moreStatsOpen ? "grid" : currentLayout ? "hidden" : "hidden md:grid",
 						)}
 					>
 						<StatCard
@@ -1027,138 +1202,25 @@ export function DashboardPage() {
 							label="Total Sessions"
 							value={displayCount(stats ? scopeTotal : null)}
 							title={titles.total}
+							sub={totalSessionsSub(stats)}
 						/>
 					</div>
+					{currentLayout && moreStatsOpen && scope && (
+						<LazyUsageOverview scope={scope} viewerUserId={viewerUserId} embedded />
+					)}
 
-					{/* Search + Filter */}
-					<div className="flex flex-col gap-3 mb-4">
-						<div className="flex gap-1 bg-muted rounded-lg p-1 overflow-x-auto scrollbar-none">
-							{/* 'archived' here is a UI tab id, mapped to isArchived=true in the
-					    filter logic above — not a SessionStatus value (Slice G).
-					    'active' is the operational set; the lifecycle 'idle' tab is gone
-					    because IDLE is now an operational state (status card above). */}
-							{["active", "completed", "archived", "all"].map((f) => {
-								// The server's tab counts, correct beyond whatever page is loaded.
-								// Undefined (stats not here yet) hides the badge: a zero would be a claim.
-								const count = tabBadgeCount(f, stats, null);
-								return (
-									<button
-										key={f}
-										type="button"
-										title={tabHint(f) ?? undefined}
-										onClick={() => selectTab(f)}
-										className={`shrink-0 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-											filter === f
-												? "bg-background text-foreground shadow-sm"
-												: "text-muted-foreground hover:text-foreground"
-										}`}
-									>
-										{f.charAt(0).toUpperCase() + f.slice(1)}
-										{count !== undefined && count > 0 && (
-											<span
-												className={cn(
-													"ml-1.5 inline-flex items-center justify-center min-w-[1.25rem] h-[1.125rem] rounded-full text-[10px] font-medium px-1 tabular-nums",
-													filter === f
-														? "bg-primary/10 text-primary"
-														: "bg-muted text-muted-foreground",
-												)}
-											>
-												{count}
-											</span>
-										)}
-									</button>
-								);
-							})}
+					{currentLayout ? (
+						<div className="mb-4">{searchEl}</div>
+					) : (
+						<div className="flex flex-col gap-3 mb-4">
+							{tabsEl}
+							{hintEl}
+							{searchEl}
 						</div>
+					)}
 
-						{tabHint(filter) && <p className="-mt-1 text-xs text-hint">{tabHint(filter)}</p>}
-
-						<div className="flex flex-wrap items-center gap-3">
-							<div className="relative w-full min-w-0 md:w-auto md:min-w-[9rem] md:max-w-xs md:flex-1 md:basis-44">
-								<svg
-									aria-hidden="true"
-									className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground"
-									fill="none"
-									viewBox="0 0 24 24"
-									stroke="currentColor"
-								>
-									<path
-										strokeLinecap="round"
-										strokeLinejoin="round"
-										strokeWidth={2}
-										d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
-									/>
-								</svg>
-								<input
-									type="text"
-									value={search}
-									onChange={(e) => setSearch(e.target.value)}
-									placeholder="Search sessions..."
-									className="w-full rounded-md border border-input bg-background pl-8 pr-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-								/>
-								{search && (
-									<button
-										type="button"
-										onClick={() => setSearch("")}
-										className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-									>
-										<svg
-											className="w-3 h-3"
-											aria-hidden="true"
-											fill="none"
-											viewBox="0 0 24 24"
-											stroke="currentColor"
-										>
-											<path
-												strokeLinecap="round"
-												strokeLinejoin="round"
-												strokeWidth={2}
-												d="M6 18L18 6M6 6l12 12"
-											/>
-										</svg>
-										<span className="sr-only">Clear search</span>
-									</button>
-								)}
-							</div>
-							{viewControlsVisible({
-								team: ui.showGroupBy,
-								machineControl,
-								groupBy,
-							}) ? (
-								<DashboardViewControls
-									groupBy={groupByNow}
-									groupOptions={groupByOptions({ team: ui.showGroupBy, machineControl })}
-									onGroupByChange={setGroupBy}
-									machine={
-										machineControl
-											? {
-													host,
-													options: machineOptions(machineStats.groups, host, {
-														tab: filter,
-														statusFilter: filter === "active" ? statusFilter : null,
-														groupsTruncated: machineStats.groupsTruncated,
-														otherMachines: machineStats.otherMachines,
-													}),
-													onChange: chooseMachine,
-													selectRef: machineSelectRef,
-												}
-											: null
-									}
-									showScratch={showScratch}
-									onShowScratchChange={setShowScratch}
-									scratchHidden={stats?.scratchHidden ?? 0}
-								/>
-							) : (
-								<ScratchToggle
-									showScratch={showScratch}
-									onChange={setShowScratch}
-									scratchHidden={stats?.scratchHidden ?? 0}
-								/>
-							)}
-						</div>
-					</div>
-
-					{activeSessions.length > 0 && (
+					{/* The session list beside session pages replaces this strip in the Current layout. */}
+					{!currentLayout && activeSessions.length > 0 && (
 						<div className="mb-4 rounded-lg border border-border bg-card">
 							{teamLayout && (
 								<button
@@ -1195,8 +1257,9 @@ export function DashboardPage() {
 								    fewer than the server's true active total, say so
 								    rather than implying this strip shows everyone. */}
 											{strip.count} · {strip.working}
+											{strip.attention && " "}
 											{strip.attention && (
-												<span className="ml-1 font-semibold text-amber-800 dark:text-amber-300">
+												<span className="font-semibold text-amber-800 dark:text-amber-300">
 													· {strip.attention}
 												</span>
 											)}
@@ -1307,6 +1370,7 @@ export function DashboardPage() {
 					{/* Session Grid */}
 					<div
 						ref={gridRef}
+						{...tabPanelProps("dashboard", filter)}
 						onPointerEnter={() => {
 							gridInteractingRef.current = true;
 						}}
@@ -1321,6 +1385,7 @@ export function DashboardPage() {
 						}}
 					>
 						<SessionGrid
+							current={currentLayout}
 							sessions={filtered}
 							isLoading={gridIsLoading}
 							quietWhenEmpty={listFailed || tabState === "more" || tabState === "recount"}
@@ -1453,7 +1518,7 @@ export function DashboardPage() {
 					)}
 				</>
 			)}
-		</div>
+		</PageShell>
 	);
 }
 

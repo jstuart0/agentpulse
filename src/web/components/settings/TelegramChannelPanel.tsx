@@ -133,7 +133,7 @@ export function TelegramChannelPanel() {
 				const res = await api.getChannel(pending.channelId);
 				if (res.channel.verifiedAt) {
 					setPending(null);
-					showToast("ok", `✓ Linked. HITL requests will reach "${res.channel.label}".`);
+					showToast("ok", `✓ Linked. Approval requests will reach "${res.channel.label}".`);
 					await load();
 				}
 			} catch {
@@ -162,7 +162,7 @@ export function TelegramChannelPanel() {
 		const sessionCount = stats?.assignedSessionCount ?? 0;
 		const warning =
 			sessionCount > 0
-				? `${sessionCount} session${sessionCount === 1 ? "" : "s"} currently route through this channel. Their HITL requests will stop forwarding. Continue?`
+				? `${sessionCount} session${sessionCount === 1 ? "" : "s"} currently route through this channel. Their approval requests will stop forwarding. Continue?`
 				: "Delete this Telegram channel?";
 		if (!confirm(warning)) return;
 		try {
@@ -240,7 +240,7 @@ export function TelegramChannelPanel() {
 	async function handleClearCredentials() {
 		if (
 			!confirm(
-				"Remove the Telegram bot token from this instance? All existing channels will stop receiving HITL updates until a new token is added.",
+				"Remove the Telegram bot token from this instance? All existing channels will stop receiving approval updates until a new token is added.",
 			)
 		)
 			return;

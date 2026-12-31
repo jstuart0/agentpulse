@@ -141,14 +141,20 @@ describe("sqlite migration ledger: the legacy-built database, changed", () => {
 			forced: "gap",
 		},
 		{
+			name: "the last entry's two tables dropped (0029)",
+			sql: "DROP TABLE ui_layout_reports; DROP TABLE ui_layout_counters",
+			through: "0028_analysis_worklog_edits",
+			forced: "none",
+		},
+		{
 			name: "the last entry's two tables and column dropped (0028)",
-			sql: "DROP TABLE analysis_worklog_standing; DROP TABLE analysis_worklog_edits; ALTER TABLE ai_analysis_runs DROP COLUMN last_edit_version",
+			sql: "DROP TABLE ui_layout_reports; DROP TABLE ui_layout_counters; DROP TABLE analysis_worklog_standing; DROP TABLE analysis_worklog_edits; ALTER TABLE ai_analysis_runs DROP COLUMN last_edit_version",
 			through: "0027_analysis_worklog",
 			forced: "none",
 		},
 		{
 			name: "the work-log tables, columns and indexes dropped, with the edit objects (0027)",
-			sql: "DROP TABLE analysis_worklog_standing; DROP TABLE analysis_worklog_edits; ALTER TABLE ai_analysis_runs DROP COLUMN last_edit_version; DROP TABLE analysis_worklog_zones; DROP TABLE analysis_worklog_settings; DROP INDEX idx_ai_analysis_runs_worklog; DROP INDEX idx_ai_analysis_runs_updated; DROP INDEX idx_ai_analysis_runs_subject_cap_date; DROP INDEX idx_ai_analysis_runs_unpurged; DROP INDEX uq_ai_analysis_runs_schedule_key; ALTER TABLE ai_analysis_runs DROP COLUMN kind; ALTER TABLE ai_analysis_runs DROP COLUMN worklog_date; ALTER TABLE ai_analysis_runs DROP COLUMN worklog_timezone; ALTER TABLE ai_analysis_runs DROP COLUMN no_sessions; ALTER TABLE ai_analysis_runs DROP COLUMN schedule_key; ALTER TABLE ai_analysis_runs DROP COLUMN priority",
+			sql: "DROP TABLE ui_layout_reports; DROP TABLE ui_layout_counters; DROP TABLE analysis_worklog_standing; DROP TABLE analysis_worklog_edits; ALTER TABLE ai_analysis_runs DROP COLUMN last_edit_version; DROP TABLE analysis_worklog_zones; DROP TABLE analysis_worklog_settings; DROP INDEX idx_ai_analysis_runs_worklog; DROP INDEX idx_ai_analysis_runs_updated; DROP INDEX idx_ai_analysis_runs_subject_cap_date; DROP INDEX idx_ai_analysis_runs_unpurged; DROP INDEX uq_ai_analysis_runs_schedule_key; ALTER TABLE ai_analysis_runs DROP COLUMN kind; ALTER TABLE ai_analysis_runs DROP COLUMN worklog_date; ALTER TABLE ai_analysis_runs DROP COLUMN worklog_timezone; ALTER TABLE ai_analysis_runs DROP COLUMN no_sessions; ALTER TABLE ai_analysis_runs DROP COLUMN schedule_key; ALTER TABLE ai_analysis_runs DROP COLUMN priority",
 			through: "0026_analysis_reports",
 			forced: "none",
 		},
@@ -160,7 +166,7 @@ describe("sqlite migration ledger: the legacy-built database, changed", () => {
 		},
 		{
 			name: "the four report tables, their trigger and the work-log objects dropped (0026)",
-			sql: "DROP TRIGGER trg_sessions_owner_change_drops_analysis_consent; DROP TABLE analysis_worklog_standing; DROP TABLE analysis_worklog_edits; DROP TABLE analysis_worklog_zones; DROP TABLE analysis_worklog_settings; DROP TABLE ai_analysis_run_sessions; DROP TABLE ai_analysis_runs; DROP TABLE ai_analysis_quota; DROP TABLE analysis_consents",
+			sql: "DROP TABLE ui_layout_reports; DROP TABLE ui_layout_counters; DROP TRIGGER trg_sessions_owner_change_drops_analysis_consent; DROP TABLE analysis_worklog_standing; DROP TABLE analysis_worklog_edits; DROP TABLE analysis_worklog_zones; DROP TABLE analysis_worklog_settings; DROP TABLE ai_analysis_run_sessions; DROP TABLE ai_analysis_runs; DROP TABLE ai_analysis_quota; DROP TABLE analysis_consents",
 			through: "0025_session_usage",
 			forced: "none",
 		},

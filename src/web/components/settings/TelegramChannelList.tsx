@@ -32,8 +32,8 @@ export function ChannelList({
 	if (channels.length === 0) {
 		return (
 			<div className="rounded-md border border-dashed border-border px-4 py-3 text-xs text-muted-foreground">
-				No channels yet. Create one above and link it via Telegram to receive HITL requests on your
-				phone.
+				No channels yet. Create one above and link it via Telegram to receive approval requests on
+				your phone.
 			</div>
 		);
 	}
@@ -117,7 +117,7 @@ export function ChannelList({
 									<span className="text-foreground">{s.assignedSessionCount}</span>
 								</span>
 								<span>
-									HITL delivered: <span className="text-foreground">{s.hitlTotal}</span>
+									Approvals sent: <span className="text-foreground">{s.hitlTotal}</span>
 								</span>
 								<span>
 									Open:{" "}

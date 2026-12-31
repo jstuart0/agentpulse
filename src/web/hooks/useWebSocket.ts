@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
+import type { HiddenTabAlerts } from "../lib/hidden-tab-alerts.js";
 import { BROWSER_WS_PATH } from "../lib/paths.js";
-import { turnStoppedNotification } from "../lib/turn-stopped-notification.js";
 import { useConnectionStore } from "../stores/connection-store.js";
 import { useDashboardScopeStore } from "../stores/dashboard-scope-store.js";
 import { useEventStore } from "../stores/event-store.js";
@@ -15,12 +15,8 @@ import {
 	shouldAcceptLiveEvent,
 } from "./ws-owner-filter.js";
 
-function sendNotification(title: string, body?: string) {
-	if (!("Notification" in window)) return;
-	if (Notification.permission === "granted") {
-		new Notification(title, { body, icon: "/assets/agentpulse-social.jpg" });
-	}
-}
+/** The hidden-tab alert engine is its own chunk: loaded on first use, then the same instance for this mount. */
+const loadAlerts = () => import("../lib/hidden-tab-alerts.js");
 
 /** What the dashboard is showing and who is looking, read at the moment a message arrives. */
 function socketContext(): SocketContext {
@@ -59,8 +55,14 @@ export function useWebSocket(enabled = true) {
 	const markConnected = useConnectionStore((s) => s.markConnected);
 	const setWsState = useConnectionStore((s) => s.setWsState);
 
-	// Track previous isWorking state to detect transitions
-	const workingRef = useRef<Map<string, boolean>>(new Map());
+	const alertsRef = useRef<Promise<HiddenTabAlerts> | null>(null);
+	/** Runs `use` on this mount's alert engine (created on first use); frames are handled in the order they arrived. */
+	const withAlerts = useCallback((use: (alerts: HiddenTabAlerts) => unknown) => {
+		alertsRef.current ??= loadAlerts().then((m) =>
+			m.createHiddenTabAlerts({ context: socketContext, plan: planSessionMessage }),
+		);
+		void alertsRef.current.then(use, () => undefined);
+	}, []);
 	// Count of consecutive WS failures with no successful open between
 	// them. After a few in a row we assume the SSO session expired and
 	// ask the app to reload (top-level nav completes the reauth dance).
@@ -86,6 +88,7 @@ export function useWebSocket(enabled = true) {
 			markConnected();
 			if (isReconnect) useUserStore.getState().recheck();
 			ws.send(JSON.stringify({ type: "subscribe", channels: ["sessions"] }));
+			withAlerts((alerts) => alerts.visibilityChanged());
 		};
 
 		ws.onmessage = (event) => {
@@ -100,30 +103,16 @@ export function useWebSocket(enabled = true) {
 						// in team mode, everything in solo).
 						const plan = planSessionMessage(newSession, false, socketContext());
 						applySessionUpdate(newSession);
-						if (plan.notify) {
-							sendNotification(
-								"New session",
-								`${newSession.displayName || "Session"} started in ${newSession.cwd?.split("/").pop() || "unknown"}`,
-							);
-						}
+						withAlerts((alerts) => alerts.sessionCreated(newSession, plan.notify));
 						break;
 					}
 					case "session_updated": {
 						const session = msg.data.session;
-						const wasWorking = workingRef.current.get(session.sessionId);
-
 						const wasInStore = useSessionStore
 							.getState()
 							.sessions.some((existing) => existing.sessionId === session.sessionId);
 						const plan = planSessionMessage(session, wasInStore, socketContext());
-
-						// Notify when a session stops working. It can't tell how the turn ended, so it says "stopped".
-						if (wasWorking && !session.isWorking && document.hidden && plan.notify) {
-							const note = turnStoppedNotification(session);
-							sendNotification(note.title, note.body);
-						}
-
-						workingRef.current.set(session.sessionId, session.isWorking);
+						withAlerts((alerts) => alerts.sessionUpdated(session, plan.notify));
 						applySessionUpdate(session);
 						break;
 					}
@@ -142,8 +131,12 @@ export function useWebSocket(enabled = true) {
 							addLiveEvent(msg.data);
 						}
 						break;
+					case "turn_settled":
+						withAlerts((alerts) => alerts.turnSettled(msg.data.sessionId));
+						break;
 					case "inbox_changed":
 						useInboxSignalStore.getState().bump();
+						withAlerts((alerts) => alerts.inboxChanged());
 						break;
 					case "heartbeat":
 						break;
@@ -188,13 +181,19 @@ export function useWebSocket(enabled = true) {
 		ws.onerror = () => {
 			ws.close();
 		};
-	}, [applySessionUpdate, addLiveEvent, markConnected, setWsState]);
+	}, [withAlerts, applySessionUpdate, addLiveEvent, markConnected, setWsState]);
 
 	useEffect(() => {
 		if (!enabled) return;
 		consecutiveFailuresRef.current = 0;
 		connect();
+		const onVisibility = () => withAlerts((alerts) => alerts.visibilityChanged());
+		document.addEventListener("visibilitychange", onVisibility);
 		return () => {
+			document.removeEventListener("visibilitychange", onVisibility);
+			// Its timers stop with this mount; the next mount makes a fresh engine.
+			void alertsRef.current?.then((alerts) => alerts.dispose());
+			alertsRef.current = null;
 			if (wsRef.current) {
 				// Closing on purpose (sign-out, a gate that closed): no reconnect.
 				wsRef.current.onclose = null;
@@ -204,7 +203,7 @@ export function useWebSocket(enabled = true) {
 				clearTimeout(reconnectTimeoutRef.current);
 			}
 		};
-	}, [connect, enabled]);
+	}, [connect, enabled, withAlerts]);
 
 	// After an outage the socket has usually given up ("paused" after three failures, about nine seconds in),
 	// and nothing reloads the page now to bring it back. When the server is reachable again, start over. Only

@@ -179,6 +179,16 @@ export async function listOpenHitlForSessions(sessionIds: string[]): Promise<Hit
 	return rows.map(toRecord);
 }
 
+/** True while the session has a watcher request a person can still answer (open and not yet overdue). */
+export async function hasLiveOpenHitl(sessionId: string): Promise<boolean> {
+	const [row] = await getDb()
+		.select({ id: aiHitlRequests.id })
+		.from(aiHitlRequests)
+		.where(and(eq(aiHitlRequests.sessionId, sessionId), openRequestCondition(new Date())))
+		.limit(1);
+	return row !== undefined;
+}
+
 /** List open HITL across all sessions — used by the Phase 3 inbox. */
 export async function listAllOpenHitl(limit = 100, offset = 0): Promise<HitlRequestRecord[]> {
 	const rows = await getDb()

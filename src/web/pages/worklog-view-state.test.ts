@@ -52,6 +52,14 @@ describe("dates", () => {
 });
 
 describe("generate offer", () => {
+	test("while AI is paused or off Generate is not offered, and says why; a running generation still reads as generating", () => {
+		const off = generateState("2033-03-09", settings(), view(), NOW, false, false);
+		expect(off.ok).toBe(false);
+		expect(off.reason).toContain("AI is paused or turned off");
+		expect(generateState("2033-03-09", settings(), view(), NOW, false, true).ok).toBe(true);
+		expect(generateState("2033-03-09", settings(), view(), NOW, true, false).generating).toBe(true);
+	});
+
 	test("only yesterday, only while on, only with attempts left", () => {
 		expect(generateState("2033-03-09", settings(), view(), NOW, false).ok).toBe(true);
 		expect(generateState("2033-03-08", settings(), view(), NOW, false).ok).toBe(false);
