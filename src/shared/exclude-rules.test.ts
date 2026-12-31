@@ -323,7 +323,9 @@ describe("loadExcludeRules", () => {
 				rmSync(home, { recursive: true, force: true });
 			}
 		}
-	});
+		// Four temporary homes in one test: on the Windows runner this took 5.5 to
+		// 5.8 s and failed against the 5 s default.
+	}, 30_000);
 
 	describe("invalid-line cases", () => {
 		const invalidLineFixtures = [

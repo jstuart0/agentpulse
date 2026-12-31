@@ -325,7 +325,7 @@ describe("OpenCode (AGEN-141) adds no work before the 200 and no statements per 
 		}
 	});
 
-	test("the per-event statement counts for an opencode session equal the claude_code pins", async () => {
+	test("the per-event statement counts for an opencode session equal claude_code's for the same events", async () => {
 		const { canonicalizeHookPayload } = await import("../services/agents/canonicalize.js");
 		const ctx = {
 			keyId: "key-cost-test",
@@ -333,50 +333,70 @@ describe("OpenCode (AGEN-141) adds no work before the 200 and no statements per 
 			origin: "native" as const,
 			attribution: { ownerUserId: "user-cost-test", ingestKeyId: "key-cost-test" },
 		};
-		// The lowest count over three fresh sessions. countDbCalls counts every
-		// statement issued while the block runs, and under CI load a detached
-		// task from an earlier test (or a timer) can land inside the window and
-		// add one. Such a stray can only add, never remove, so the minimum is the
-		// event's own cost.
-		let newSessionCalls = Number.POSITIVE_INFINITY;
-		let existingSessionCalls = Number.POSITIVE_INFINITY;
-		let first: ReturnType<typeof canonicalizeHookPayload> | null = null;
-		let next: ReturnType<typeof canonicalizeHookPayload> | null = null;
-		for (let attempt = 0; attempt < 3; attempt++) {
-			const sessionId = `latency-opencode-cost-${crypto.randomUUID()}`;
-			const created = canonicalizeHookPayload(
-				"opencode",
-				envelope(sessionId, "session.created", {}) as never,
-			);
-			first = created;
-			newSessionCalls = Math.min(
-				newSessionCalls,
-				await countDbCalls(async () => {
-					await processHookEvent(created, "opencode", ctx);
-				}),
-			);
-			const after = canonicalizeHookPayload(
-				"opencode",
-				envelope(sessionId, "tool.execute.after", {
-					tool: "bash",
-					tool_use_id: "call_1",
-					input: {},
-					status: "completed",
-					output: "ok",
-				}) as never,
-			);
-			next = after;
-			existingSessionCalls = Math.min(
-				existingSessionCalls,
-				await countDbCalls(async () => {
-					await processHookEvent(after, "opencode", ctx);
-				}),
-			);
-		}
-		expect(first?.hook_event_name).toBe("SessionStart");
-		expect(next?.hook_event_name).toBe("PostToolUse");
-		// Same numbers as the claude_code case above: OpenCode adds no statement.
-		expect(newSessionCalls).toBe(10);
-		expect(existingSessionCalls).toBe(8);
+		// The lowest count over three fresh sessions, for OpenCode and for the same events from Claude Code with
+		// the same directory, so both see the same database state. countDbCalls counts every statement issued
+		// while the block runs: under CI load a detached task from an earlier test can land inside the window
+		// and add one, and on Postgres one database serves the whole run, so a project an earlier file left can
+		// cover the directory and add a project-id update to both. Such extras can only add, and they add to
+		// both sides, so the comparison is between equals.
+		const lowest = async (agent: "opencode" | "claude_code") => {
+			let created = Number.POSITIVE_INFINITY;
+			let existing = Number.POSITIVE_INFINITY;
+			for (let attempt = 0; attempt < 3; attempt++) {
+				const sessionId = `latency-${agent}-cost-${crypto.randomUUID()}`;
+				const start =
+					agent === "opencode"
+						? canonicalizeHookPayload(
+								"opencode",
+								envelope(sessionId, "session.created", {}) as never,
+							)
+						: {
+								session_id: sessionId,
+								hook_event_name: "SessionStart",
+								cwd: "/scratch/proj/latency",
+							};
+				const after =
+					agent === "opencode"
+						? canonicalizeHookPayload(
+								"opencode",
+								envelope(sessionId, "tool.execute.after", {
+									tool: "bash",
+									tool_use_id: "call_1",
+									input: {},
+									status: "completed",
+									output: "ok",
+								}) as never,
+							)
+						: {
+								session_id: sessionId,
+								hook_event_name: "PostToolUse",
+								cwd: "/scratch/proj/latency",
+								tool_name: "Bash",
+								tool_use_id: "call_1",
+							};
+				if (agent === "opencode") {
+					expect(start.hook_event_name).toBe("SessionStart");
+					expect(after.hook_event_name).toBe("PostToolUse");
+				}
+				created = Math.min(
+					created,
+					await countDbCalls(async () => {
+						await processHookEvent(start as never, agent, ctx);
+					}),
+				);
+				existing = Math.min(
+					existing,
+					await countDbCalls(async () => {
+						await processHookEvent(after as never, agent, ctx);
+					}),
+				);
+			}
+			return { created, existing };
+		};
+		const opencode = await lowest("opencode");
+		const claude = await lowest("claude_code");
+		// OpenCode adds no statement: the same counts as Claude Code for the same events. The absolute
+		// numbers are pinned by the claude_code test above, on sessions with no directory.
+		expect(opencode).toEqual(claude);
 	});
 });
