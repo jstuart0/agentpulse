@@ -383,43 +383,246 @@ describe("overlapping authority refreshes: only the newest may apply", () => {
 	});
 });
 
-describe("a slow annotator can't build a backlog", () => {
-	test("a burst for one session leaves one row in flight and the latest waiting; events keep their place", async () => {
-		await seedSession("b1", null);
-		const socket = await openSocket({ scopes: ["*"] });
+describe("restricted sockets take the same ticket: only the newest refresh applies", () => {
+	function slowFirstRead(second?: () => never) {
+		const real = apiKeyModule.getApiKeyLiveStates;
+		let calls = 0;
+		let release: () => void = () => undefined;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const spy = spyOn(apiKeyModule, "getApiKeyLiveStates").mockImplementation(async (ids) => {
+			calls += 1;
+			if (calls === 1) {
+				const stale = await real(ids);
+				await gate;
+				return stale;
+			}
+			if (second && calls === 2) return second();
+			return real(ids);
+		});
+		return { release: () => release(), restore: () => spy.mockRestore() };
+	}
+	const sessionRows = (socket: Socket, sessionId: string) =>
+		socket.frames.filter((f) => f.data.session.sessionId === sessionId);
+
+	test("an older sweep that read an admin finishes after a demotion: the stale admin reader is not restored", async () => {
+		await setStoredMode("team");
+		const boss = await seedLocalUser("rs-boss", "admin");
+		const bob = await seedLocalUser("rs-bob");
+		const key = await seedKey("rs-respond", ["respond"], boss.id);
+		await seedSession("x1", bob.id);
+		const socket = await openSocket({ userId: boss.id, keyId: key.id, scopes: ["respond"] });
+		const bus = broadcaster();
+		const slow = slowFirstRead();
+		try {
+			const older = heartbeatTick();
+			await settle();
+			await getDb().update(users).set({ role: "user" }).where(eq(users.id, boss.id));
+			await heartbeatTick();
+			slow.release();
+			await older;
+		} finally {
+			slow.restore();
+		}
+		socket.frames.length = 0;
+		await frameFor(bus, "x1");
+		expect(sessionRows(socket, "x1")).toEqual([]);
+	});
+
+	test("an older sweep that succeeded finishes after a newer one failed: the cleared reader stays cleared", async () => {
+		await setStoredMode("team");
+		const bob = await seedLocalUser("rf-bob");
+		const key = await seedKey("rf-respond", ["respond"], bob.id);
+		await seedSession("x2", bob.id);
+		const socket = await openSocket({ userId: bob.id, keyId: key.id, scopes: ["respond"] });
+		const bus = broadcaster();
+		const slow = slowFirstRead(() => {
+			throw new Error("db down");
+		});
+		try {
+			const older = heartbeatTick();
+			await settle();
+			await heartbeatTick(); // fails: the reader is cleared
+			slow.release();
+			await older;
+		} finally {
+			slow.restore();
+		}
+		socket.frames.length = 0;
+		await frameFor(bus, "x2");
+		expect(sessionRows(socket, "x2")).toEqual([]);
+	});
+
+	test("a failed refresh alone drops the restricted reader: nothing is delivered until one succeeds", async () => {
+		await setStoredMode("team");
+		const bob = await seedLocalUser("rn-bob");
+		const key = await seedKey("rn-respond", ["respond"], bob.id);
+		await seedSession("x3", bob.id);
+		const socket = await openSocket({ userId: bob.id, keyId: key.id, scopes: ["respond"] });
+		const bus = broadcaster();
+		await frameFor(bus, "x3");
+		expect(sessionRows(socket, "x3").length).toBeGreaterThan(0);
+		const select = spyOn(getDb(), "select").mockImplementation(() => {
+			throw new Error("db down");
+		});
+		await heartbeatTick();
+		select.mockRestore();
+		socket.frames.length = 0;
+		await frameFor(bus, "x3");
+		expect(sessionRows(socket, "x3")).toEqual([]);
+		await heartbeatTick();
+		await frameFor(bus, "x3");
+		expect(sessionRows(socket, "x3").length).toBeGreaterThan(0);
+	});
+
+	test("a mixed sweep: a demotion applied between two overlapping sweeps leaves neither a restricted nor an unrestricted socket with the admin's reach", async () => {
+		await setStoredMode("team");
+		const boss = await seedLocalUser("rm-boss", "admin");
+		const bob = await seedLocalUser("rm-bob");
+		const respond = await seedKey("rm-respond", ["respond"], boss.id);
+		const manage = await seedKey("rm-manage", ["manage"], boss.id);
+		await seedSession("x4", bob.id);
+		await openHitlRequest({ proposalId: "p-x4", sessionId: "x4" });
+		const restricted = await openSocket({
+			userId: boss.id,
+			keyId: respond.id,
+			scopes: ["respond"],
+		});
+		const plain = await openSocket({ userId: boss.id, keyId: manage.id, scopes: ["manage"] });
+		const bus = broadcaster();
+		const slow = slowFirstRead();
+		try {
+			const older = heartbeatTick();
+			await settle();
+			await getDb().update(users).set({ role: "user" }).where(eq(users.id, boss.id));
+			await heartbeatTick();
+			slow.release();
+			await older;
+		} finally {
+			slow.restore();
+		}
+		restricted.frames.length = 0;
+		plain.frames.length = 0;
+		await frameFor(bus, "x4");
+		expect(sessionRows(restricted, "x4")).toEqual([]);
+		for (const frame of sessionRows(plain, "x4"))
+			expect("watcherOpen" in frame.data.session).toBe(false);
+	});
+});
+
+describe("batch annotation: one lookup per drain, every frame delivered in order", () => {
+	type Frame = {
+		type: string;
+		data: Record<string, unknown> & { session: Record<string, unknown> };
+	};
+	/** An annotator whose lookups wait on gates the test opens, counting how many were asked. */
+	function gatedAnnotator() {
 		const gates: Array<() => void> = [];
 		let asked = 0;
-		const bus = broadcaster({
-			annotate: (session) => {
+		return {
+			annotate: (session: Session) => {
 				asked += 1;
-				return new Promise<Session>((resolve) => gates.push(() => resolve(session)));
+				return new Promise<Session>((resolve) =>
+					gates.push(() => resolve({ ...session, watcherOpen: true } as Session)),
+				);
 			},
-			annotateTimeoutMs: 10_000,
-		});
+			asked: () => asked,
+			/** Opens gates until nothing more is waiting. */
+			async drainAll() {
+				for (let spins = 0; spins < 400; spins++) {
+					const next = gates.shift();
+					if (!next) {
+						await new Promise((r) => setTimeout(r, 5));
+						if (gates.length === 0) return;
+						continue;
+					}
+					next();
+					await new Promise((r) => setTimeout(r, 5));
+				}
+			},
+		};
+	}
+	const label = (f: Frame) =>
+		f.type === "new_event"
+			? `e${(f.data as { id?: number }).id}`
+			: (f.data.session.displayName as string);
+
+	async function rowFor(sessionId: string) {
+		await seedSession(sessionId, null);
 		const [row] = await getDb().select().from(sessions);
-		const emit = (n: number) =>
-			bus.emit("session_updated", {
-				...(mapSessionDto(row as never) as unknown as Session),
-				displayName: `u${n}`,
-			});
+		return mapSessionDto(row as never) as unknown as Session;
+	}
+
+	test("50 updates behind a slow annotator all arrive, in order, from at most 3 lookups", async () => {
+		const base = await rowFor("bb1");
+		const socket = await openSocket({ scopes: ["*"] });
+		const gated = gatedAnnotator();
+		const bus = broadcaster({ annotate: gated.annotate, annotateTimeoutMs: 10_000 });
 		socket.frames.length = 0;
-		for (let n = 1; n <= 50; n++) emit(n);
+		for (let n = 1; n <= 50; n++) bus.emit("session_updated", { ...base, displayName: `u${n}` });
 		await settle();
-		expect(asked).toBe(1); // only the first lookup has started
-		bus.emit("session_event", { sessionId: "b1", event: { id: 1 } as never });
-		emit(51);
-		emit(52);
-		gates[0]?.();
+		await gated.drainAll();
+		const seen = (socket.frames as unknown as Frame[]).map(label);
+		expect(seen).toEqual(Array.from({ length: 50 }, (_, i) => `u${i + 1}`));
+		expect(gated.asked()).toBeLessThanOrEqual(3);
+	});
+
+	test("an alternating update/event stream of 120 pairs drains from a bounded number of lookups, order intact", async () => {
+		const base = await rowFor("bb2");
+		const socket = await openSocket({ scopes: ["*"] });
+		const gated = gatedAnnotator();
+		const bus = broadcaster({ annotate: gated.annotate, annotateTimeoutMs: 10_000 });
+		socket.frames.length = 0;
+		const expected: string[] = [];
+		for (let n = 1; n <= 120; n++) {
+			bus.emit("session_updated", { ...base, displayName: `u${n}` });
+			bus.emit("session_event", { sessionId: "bb2", event: { id: n } as never });
+			expected.push(`u${n}`, `e${n}`);
+		}
 		await settle();
-		// u1 is out; the 49 that waited behind it are one row: u50, then the event, then u52.
-		gates[1]?.();
+		await gated.drainAll();
+		expect((socket.frames as unknown as Frame[]).map(label)).toEqual(expected);
+		expect(gated.asked()).toBeLessThanOrEqual(3);
+	});
+
+	test("working -> idle -> working and a permission open -> close each reach the client as separate frames", async () => {
+		const base = await rowFor("bb3");
+		const socket = await openSocket({ scopes: ["*"] });
+		const gated = gatedAnnotator();
+		const bus = broadcaster({ annotate: gated.annotate, annotateTimeoutMs: 10_000 });
+		socket.frames.length = 0;
+		// Behind a slow lookup: the turn-stopped alert needs the working -> idle edge; the hidden-tab
+		// blocked alert needs the open permission wait.
+		const steps = [
+			{ operationalStatus: "working", waitKind: null },
+			{ operationalStatus: "working", waitKind: "permission" },
+			{ operationalStatus: "idle", waitKind: null },
+			{ operationalStatus: "working", waitKind: null },
+		];
+		for (const step of steps) bus.emit("session_updated", { ...base, ...step } as Session);
 		await settle();
-		gates[2]?.();
-		await settle();
-		const seen = socket.frames.map((f) =>
-			f.type === "new_event" ? "event" : (f.data.session.displayName as string),
-		);
-		expect(seen).toEqual(["u1", "u50", "event", "u52"]);
-		expect(asked).toBe(3);
+		await gated.drainAll();
+		const delivered = socket.frames.map((f) => ({
+			operationalStatus: f.data.session.operationalStatus,
+			waitKind: f.data.session.waitKind,
+		}));
+		expect(delivered).toEqual(steps);
+	});
+
+	test("a closed socket's queued frames are released when the drain finishes", async () => {
+		const base = await rowFor("bb4");
+		const socket = await openSocket({ scopes: ["*"] });
+		const gated = gatedAnnotator();
+		const bus = broadcaster({ annotate: gated.annotate, annotateTimeoutMs: 10_000 });
+		for (let n = 1; n <= 20; n++) bus.emit("session_updated", { ...base, displayName: `c${n}` });
+		for (const close of closers.splice(0)) close();
+		await gated.drainAll();
+		const before = socket.frames.length;
+		// The chain finished with nobody listening; a fresh frame starts a fresh drain at once.
+		bus.emit("session_updated", { ...base, displayName: "after" });
+		await gated.drainAll();
+		expect(socket.frames.length).toBe(before);
+		expect(gated.asked()).toBeLessThanOrEqual(4);
 	});
 });

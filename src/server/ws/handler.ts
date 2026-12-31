@@ -61,8 +61,8 @@ interface WsClient {
 	 * into this, best effort: null means unresolved, and an unresolved socket is told nothing.
 	 */
 	watcherReader: RestrictedReader | null;
-	/** Ticket of the newest `watcherReader` refresh to start; an older one that finishes late is discarded. */
-	watcherRefreshSeq: number;
+	/** Ticket of the newest authority refresh (`reader` or `watcherReader`) to start; an older one that finishes late is discarded. */
+	refreshSeq: number;
 	/**
 	 * True for a key without manage: it may subscribe only to `sessions` and to
 	 * `session:<id>` channels it can read, never `*`, and in team mode sees only
@@ -106,7 +106,7 @@ export async function handleWsOpen(ws: ServerWebSocket<unknown>): Promise<void> 
 		profile: data?.profile ?? "web",
 		scopes,
 		watcherReader: null,
-		watcherRefreshSeq: 0,
+		refreshSeq: 0,
 		restricted: !scopesIncludeManage(scopes),
 		reader: null,
 		epoch: 0,
@@ -607,36 +607,48 @@ setWsRevalidationListener(heartbeatTick);
 async function refreshRestrictedReaders(targets: WsClient[]): Promise<void> {
 	const withKeys = targets.filter((client) => client.restricted);
 	if (withKeys.length === 0) return;
-	const [keyStates, mode] = await Promise.all([
-		getApiKeyLiveStates([...new Set(withKeys.flatMap((c) => (c.keyId ? [c.keyId] : [])))]),
-		getMode(),
-	]);
-	for (const client of withKeys) {
-		const state = client.keyId ? keyStates.get(client.keyId) : undefined;
-		if (!state?.isActive) {
-			closeClient(client, "api_key_revoked");
-			continue;
+	// Same ticket rule as the watcher readers: sweeps overlap, and only the newest one a socket was
+	// part of may apply to it, so a slow older read can't restore an authority a newer one removed.
+	const tickets = new Map(withKeys.map((client) => [client, ++client.refreshSeq] as const));
+	const newest = (client: WsClient) => tickets.get(client) === client.refreshSeq;
+	try {
+		const [keyStates, mode] = await Promise.all([
+			getApiKeyLiveStates([...new Set(withKeys.flatMap((c) => (c.keyId ? [c.keyId] : [])))]),
+			getMode(),
+		]);
+		for (const client of withKeys) {
+			if (!newest(client)) continue;
+			const state = client.keyId ? keyStates.get(client.keyId) : undefined;
+			if (!state?.isActive) {
+				closeClient(client, "api_key_revoked");
+				continue;
+			}
+			if (state.ownerUserId !== client.userId) {
+				closeClient(client, "api_key_owner_changed", WS_CLOSE_AUTHORITY_CHANGED);
+				continue;
+			}
+			if (client.reader && client.reader.mode !== mode) {
+				closeClient(client, "instance_mode_changed", WS_CLOSE_AUTHORITY_CHANGED);
+				continue;
+			}
+			const identity: AuthUser = {
+				source: "api_key",
+				name: "ws",
+				userId: client.userId,
+				keyId: client.keyId,
+				scopes: [],
+				mustChangePassword: false,
+				displayName: null,
+				ownerRole: state.ownerRole,
+			};
+			const role = await resolveEffectiveRole(identity, mode);
+			if (!newest(client)) continue;
+			client.reader = { actor: { userId: client.userId, label: "api_key", role, mode }, mode };
 		}
-		if (state.ownerUserId !== client.userId) {
-			closeClient(client, "api_key_owner_changed", WS_CLOSE_AUTHORITY_CHANGED);
-			continue;
-		}
-		if (client.reader && client.reader.mode !== mode) {
-			closeClient(client, "instance_mode_changed", WS_CLOSE_AUTHORITY_CHANGED);
-			continue;
-		}
-		const identity: AuthUser = {
-			source: "api_key",
-			name: "ws",
-			userId: client.userId,
-			keyId: client.keyId,
-			scopes: [],
-			mustChangePassword: false,
-			displayName: null,
-			ownerRole: state.ownerRole,
-		};
-		const role = await resolveEffectiveRole(identity, mode);
-		client.reader = { actor: { userId: client.userId, label: "api_key", role, mode }, mode };
+	} catch (err) {
+		// Fail closed: with no reader a restricted socket is delivered nothing until a refresh succeeds.
+		for (const client of withKeys) if (newest(client)) client.reader = null;
+		throw err;
 	}
 }
 
@@ -652,8 +664,8 @@ async function refreshWatcherReaders(targets: WsClient[]): Promise<void> {
 	// Heartbeats and explicit revalidations overlap. Each socket takes a ticket now, and only the
 	// newest ticket may apply a result, so a slow older read can't restore a reader a newer refresh
 	// demoted or cleared.
-	const tickets = new Map(plain.map((client) => [client, ++client.watcherRefreshSeq] as const));
-	const newest = (client: WsClient) => tickets.get(client) === client.watcherRefreshSeq;
+	const tickets = new Map(plain.map((client) => [client, ++client.refreshSeq] as const));
+	const newest = (client: WsClient) => tickets.get(client) === client.refreshSeq;
 	try {
 		const keyIds = [...new Set(plain.flatMap((c) => (c.keyId ? [c.keyId] : [])))];
 		const humanIds = [...new Set(plain.flatMap((c) => (!c.keyId && c.userId ? [c.userId] : [])))];
@@ -839,16 +851,15 @@ export function initWsBroadcaster(bus: SessionBusLike, options?: WsBroadcasterOp
 	const annotate = options?.annotate;
 	const timeoutMs = options?.annotateTimeoutMs ?? WS_ANNOTATE_TIMEOUT_MS;
 	const maxInFlight = options?.annotateMaxInFlight ?? WS_ANNOTATE_MAX_IN_FLIGHT;
-	const chains = new Map<string, Promise<void>>();
+	// Per session: what is waiting to go out, in arrival order, and whether a drain is running. A drain
+	// takes everything queued at that moment as one batch, looks up once for the batch, and delivers
+	// every frame in order. A lookup is therefore paid per batch, not per frame, so the queue drains
+	// at the rate frames arrive however slow the lookup is, and no frame is dropped or merged.
+	type Queued =
+		| { kind: "row"; type: "session_created" | "session_updated"; session: Session }
+		| { kind: "event"; event: SessionEvent };
+	const queues = new Map<string, Queued[]>();
 	let inFlight = 0;
-
-	const sendInOrder = (sessionId: string, send: () => void | Promise<void>) => {
-		const next = (chains.get(sessionId) ?? Promise.resolve()).then(send).catch(() => undefined);
-		chains.set(sessionId, next);
-		void next.then(() => {
-			if (chains.get(sessionId) === next) chains.delete(sessionId);
-		});
-	};
 
 	/** The row with its machine, or as it was when the lookup fails, hangs or isn't allowed. */
 	const stamped = (session: Session): Promise<Session> => {
@@ -885,33 +896,56 @@ export function initWsBroadcaster(bus: SessionBusLike, options?: WsBroadcasterOp
 		});
 	};
 
-	// The one session row waiting per session, not yet started. A newer row for the same session replaces
-	// its payload, so a slow lookup leaves at most one row in flight and one waiting, the latest. An
-	// event queued after it closes it: a later row must not be delivered ahead of that event.
-	const waitingRows = new Map<
-		string,
-		{ type: "session_created" | "session_updated"; session: Session }
-	>();
+	/** What the lookup added to the batch's newest row (machine, watcherOpen): applied to every row in it. */
+	const addedBy = (before: Session, after: Session): Partial<Session> => {
+		const delta: Record<string, unknown> = {};
+		for (const [key, value] of Object.entries(after)) {
+			if ((before as unknown as Record<string, unknown>)[key] !== value) delta[key] = value;
+		}
+		return delta as Partial<Session>;
+	};
+
+	const drain = async (sessionId: string) => {
+		for (;;) {
+			const queue = queues.get(sessionId);
+			if (!queue || queue.length === 0) {
+				queues.delete(sessionId);
+				return;
+			}
+			const batch = queue.splice(0);
+			const newest = [...batch].reverse().find((item) => item.kind === "row");
+			let delta: Partial<Session> = {};
+			if (newest?.kind === "row") delta = addedBy(newest.session, await stamped(newest.session));
+			for (const item of batch) {
+				try {
+					if (item.kind === "row") {
+						broadcast(item.type, { session: { ...item.session, ...delta } });
+					} else {
+						broadcastToSession(sessionId, "new_event", item.event);
+					}
+				} catch {
+					// One frame failing to go out must not hold up the rest of the batch.
+				}
+			}
+		}
+	};
+
+	const enqueue = (sessionId: string, item: Queued) => {
+		const queue = queues.get(sessionId);
+		if (queue) {
+			queue.push(item);
+			return;
+		}
+		queues.set(sessionId, [item]);
+		void drain(sessionId);
+	};
 
 	const pushSession = (type: "session_created" | "session_updated", session: Session) => {
 		if (!annotate) {
 			broadcast(type, { session });
 			return;
 		}
-		const id = session.sessionId;
-		const waiting = waitingRows.get(id);
-		if (waiting && waiting.type === "session_updated" && type === "session_updated") {
-			waiting.session = session;
-			return;
-		}
-		const entry = { type, session };
-		// With nothing in flight for the session the row starts at once and has no waiting phase.
-		if (chains.has(id)) waitingRows.set(id, entry);
-		// The lookup starts inside the chain, so a frame delivered later never carries an older reading.
-		sendInOrder(id, async () => {
-			if (waitingRows.get(id) === entry) waitingRows.delete(id);
-			broadcast(entry.type, { session: await stamped(entry.session) });
-		});
+		enqueue(session.sessionId, { kind: "row", type, session });
 	};
 
 	bus.on("session_created", (session) => pushSession("session_created", session));
@@ -919,9 +953,8 @@ export function initWsBroadcaster(bus: SessionBusLike, options?: WsBroadcasterOp
 	bus.on("session_updated", (session) => pushSession("session_updated", session));
 
 	bus.on("session_event", ({ sessionId, event }) => {
-		if (annotate && chains.has(sessionId)) {
-			waitingRows.delete(sessionId);
-			sendInOrder(sessionId, () => broadcastToSession(sessionId, "new_event", event));
+		if (annotate && queues.has(sessionId)) {
+			enqueue(sessionId, { kind: "event", event });
 			return;
 		}
 		broadcastToSession(sessionId, "new_event", event);
