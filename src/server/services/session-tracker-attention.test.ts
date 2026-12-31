@@ -180,6 +180,40 @@ describe("session-tracker attention", () => {
 		expect(await blockedIds(ALICE)).toEqual(["ov-a", "ov-b", "ov-c"]);
 	});
 
+	test("the membership check runs in chunks: 620 scanned waiting rows with open requests are all Blocked", async () => {
+		const total = 620; // past the 500-id chunk, so a second chunk runs
+		const rows = Array.from({ length: total }, (_, i) => ({
+			sessionId: `ch-${i}`,
+			displayName: `ch-${i}`,
+			agentType: "claude_code",
+			status: "active",
+			metadata: {},
+			ownerUserId: ALICE.userId,
+			lastActivityAt: ago(1_000 * (i + 1)),
+			...TURN,
+		}));
+		for (let from = 0; from < total; from += 200) {
+			await getDb()
+				.insert(sessions)
+				.values(rows.slice(from, from + 200) as never)
+				.execute();
+		}
+		await getDb()
+			.insert(aiHitlRequests)
+			.values(
+				rows.map((r, i) => ({
+					proposalId: `ch-p-${i}`,
+					sessionId: r.sessionId,
+					status: "awaiting_reply",
+					expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+				})),
+			)
+			.execute();
+		_setWatcherHeldCapForTest(1);
+		const stats = await getStats({ viewer: ALICE });
+		expect(stats.attention).toMatchObject({ blocked: total, yourTurn: 0, truncated: true });
+	});
+
 	test("one list page and one stats call each cost one statement more with a viewer", async () => {
 		await seedEight();
 		const page = async (viewer?: Actor) =>

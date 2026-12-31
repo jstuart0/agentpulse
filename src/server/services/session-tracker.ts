@@ -924,12 +924,16 @@ function heavyScan<T>(work: () => Promise<T>): Promise<T> {
 }
 
 /** The candidate columns (and the effective machine when `withMachine`) for the rows a `WHERE ... [ORDER BY] LIMIT ...` tail selects. */
-async function queryCandidates(tail: SQL, withMachine = false): Promise<CandidateRow[]> {
+function candidatesStatement(tail: SQL, withMachine = false): SQL {
 	const columns = withMachine ? CANDIDATE_SELECT_LIST_WITH_MACHINE : CANDIDATE_SELECT_LIST;
 	const from = withMachine ? sql`${sessions} ${SUPERVISOR_JOIN}` : sql`${sessions}`;
+	return sql`SELECT ${columns} FROM ${from} ${tail}`;
+}
+
+async function queryCandidates(tail: SQL, withMachine = false): Promise<CandidateRow[]> {
 	const rows = await executeRows<Record<string, unknown>>(
 		getDb(),
-		sql`SELECT ${columns} FROM ${from} ${tail}`,
+		candidatesStatement(tail, withMachine),
 	);
 	return rows as unknown as CandidateRow[];
 }
@@ -1181,18 +1185,39 @@ async function listWatcherHeldSessions(
 	scratchProjectIds: readonly string[],
 	now: Date,
 ): Promise<{ rows: CandidateRow[]; truncated: boolean }> {
+	const tail = watcherHeldTail(filters, scratchProjectIds, now);
+	if (!tail) return { rows: [], truncated: false };
+	const cap = heldCap();
+	const rows = await queryCandidates(tail);
+	return { rows: rows.slice(0, cap), truncated: rows.length > cap };
+}
+
+const heldCap = () => watcherHeldCapOverride ?? DEFAULT_WATCHER_HELD_CAP;
+
+/** The `WHERE ... ORDER BY ... LIMIT` of the held-session read; null when there is no viewer to hold anything for. */
+function watcherHeldTail(
+	filters: SessionListFilters,
+	scratchProjectIds: readonly string[],
+	now: Date,
+): SQL | null {
 	const viewer = filters.viewer;
-	if (!viewer) return { rows: [], truncated: false };
-	const cap = watcherHeldCapOverride ?? DEFAULT_WATCHER_HELD_CAP;
+	if (!viewer) return null;
 	const where = and(
 		...operationalCandidateConditions(filters, scratchProjectIds),
 		readableByCondition(viewer),
 		openWatcherCondition(sessions.sessionId, now),
 	) as SQL;
-	const rows = await queryCandidates(
-		sql`WHERE ${where} ORDER BY ${sessions.lastActivityAt} DESC LIMIT ${cap + 1}`,
-	);
-	return { rows: rows.slice(0, cap), truncated: rows.length > cap };
+	return sql`WHERE ${where} ORDER BY ${sessions.lastActivityAt} DESC LIMIT ${heldCap() + 1}`;
+}
+
+/** Test-only: the exact statement the held-session read runs, for plan assertions. */
+export function _watcherHeldStatementForTest(
+	filters: SessionListFilters,
+	scratchProjectIds: readonly string[],
+	now: Date,
+): SQL | null {
+	const tail = watcherHeldTail(filters, scratchProjectIds, now);
+	return tail ? candidatesStatement(tail) : null;
 }
 
 const OPEN_MEMBERSHIP_CHUNK = 500;
