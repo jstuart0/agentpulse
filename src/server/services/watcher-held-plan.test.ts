@@ -6,10 +6,10 @@
  */
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { resolve } from "node:path";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { migrate } from "drizzle-orm/bun-sqlite/migrator";
-import { resolve } from "node:path";
 import "./ai/__test_db.js";
 import type { Actor } from "../auth/actor.js";
 import { isSqliteTest } from "../test-utils/backend.js";
