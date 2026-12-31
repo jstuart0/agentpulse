@@ -639,8 +639,9 @@ async function refreshRestrictedReaders(targets: WsClient[]): Promise<void> {
 
 /**
  * Resolves who each unrestricted socket is acting as, for the `watcherOpen` rule only: a role from the
- * key's owner or the signed-in user, under the current mode. It never closes a socket; a socket it can't
- * resolve keeps its last reader (or none) and is told nothing about watcher requests.
+ * key's owner or the signed-in user, under the current mode. A key handed to someone else closes its
+ * socket (as for a restricted one); a key that is gone, or a refresh that fails, leaves the socket with
+ * no reader, so it is told nothing about watcher requests until the next successful refresh.
  */
 async function refreshWatcherReaders(targets: WsClient[]): Promise<void> {
 	const plain = targets.filter((client) => !client.restricted);
@@ -663,6 +664,16 @@ async function refreshWatcherReaders(targets: WsClient[]): Promise<void> {
 		]);
 		const humanRoles = new Map(humanRows.map((row) => [row.id, row.role]));
 		for (const client of plain) {
+			const keyState = client.keyId ? keyStates.get(client.keyId) : undefined;
+			if (client.keyId && !keyState?.isActive) {
+				client.watcherReader = null;
+				continue;
+			}
+			if (keyState && keyState.ownerUserId !== client.userId) {
+				client.watcherReader = null;
+				closeClient(client, "api_key_owner_changed", WS_CLOSE_AUTHORITY_CHANGED);
+				continue;
+			}
 			const identity: AuthUser = {
 				source: client.keyId ? "api_key" : "local",
 				name: "ws",
@@ -671,7 +682,7 @@ async function refreshWatcherReaders(targets: WsClient[]): Promise<void> {
 				scopes: [...client.scopes],
 				mustChangePassword: false,
 				displayName: null,
-				ownerRole: client.keyId ? (keyStates.get(client.keyId)?.ownerRole ?? null) : null,
+				ownerRole: keyState?.ownerRole ?? null,
 				role:
 					client.userId && !client.keyId && humanRoles.get(client.userId) === "admin"
 						? "admin"
@@ -684,6 +695,7 @@ async function refreshWatcherReaders(targets: WsClient[]): Promise<void> {
 			};
 		}
 	} catch (err) {
+		for (const client of plain) client.watcherReader = null;
 		logSweepFailure("ws_watcher_reader_failed", err);
 	}
 }
@@ -868,8 +880,8 @@ export function initWsBroadcaster(bus: SessionBusLike, options?: WsBroadcasterOp
 			broadcast(type, { session });
 			return;
 		}
-		const ready = stamped(session);
-		sendInOrder(session.sessionId, async () => broadcast(type, { session: await ready }));
+		// The lookup starts inside the chain, so a frame delivered later never carries an older reading.
+		sendInOrder(session.sessionId, async () => broadcast(type, { session: await stamped(session) }));
 	};
 
 	bus.on("session_created", (session) => pushSession("session_created", session));

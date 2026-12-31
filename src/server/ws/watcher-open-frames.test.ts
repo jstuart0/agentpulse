@@ -32,8 +32,17 @@ const { stampMachine } = await import("../services/effective-machine.js");
 const { mapSessionDto } = await import("../services/session-dto.js");
 const { openHitlRequest } = await import("../services/ai/hitl-service.js");
 const { stampWatcherOpen } = await import("../services/watcher-open.js");
-const { composeAnnotations, handleWsClose, handleWsOpen, handleWsMessage, initWsBroadcaster } =
-	await import("./handler.js");
+const {
+	composeAnnotations,
+	handleWsClose,
+	handleWsOpen,
+	handleWsMessage,
+	heartbeatTick,
+	initWsBroadcaster,
+	WS_CLOSE_AUTHORITY_CHANGED,
+} = await import("./handler.js");
+const { apiKeys, users } = await import("../db/schema/index.js");
+const { eq } = await import("drizzle-orm");
 
 type BusEvents = {
 	session_created: [Session];
@@ -59,6 +68,7 @@ afterEach(async () => {
 
 interface Socket {
 	frames: Array<{ type: string; data: { session: Record<string, unknown> } }>;
+	closes: Array<{ code: number; reason: string }>;
 }
 
 async function openSocket(identity: {
@@ -67,6 +77,7 @@ async function openSocket(identity: {
 	scopes: string[];
 }): Promise<Socket> {
 	const frames: Socket["frames"] = [];
+	const closes: Socket["closes"] = [];
 	const ws = {
 		data: {
 			userId: identity.userId ?? null,
@@ -76,7 +87,7 @@ async function openSocket(identity: {
 				identity.scopes.includes("manage") || identity.scopes.includes("*") ? "web" : "mobile",
 		},
 		send: (message: string) => frames.push(JSON.parse(message)),
-		close: () => undefined,
+		close: (code: number, reason: string) => closes.push({ code, reason }),
 	};
 	// biome-ignore lint/suspicious/noExplicitAny: a minimal ServerWebSocket stand-in
 	await handleWsOpen(ws as any);
@@ -84,7 +95,7 @@ async function openSocket(identity: {
 	await handleWsMessage(ws as any, JSON.stringify({ type: "subscribe", channels: ["sessions"] }));
 	// biome-ignore lint/suspicious/noExplicitAny: a minimal ServerWebSocket stand-in
 	closers.push(() => handleWsClose(ws as any));
-	return { frames };
+	return { frames, closes };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
@@ -210,5 +221,91 @@ describe("watcher-open frames", () => {
 		await settle();
 		expect(socket.frames).toHaveLength(1);
 		expect("watcherOpen" in (socket.frames[0]?.data.session ?? {})).toBe(false);
+	});
+});
+
+describe("an unrestricted socket's watcher reader follows the key's live owner", () => {
+	test("a manage key handed to an admin closes its socket instead of reading as the admin", async () => {
+		await setStoredMode("team");
+		const alice = await seedLocalUser("tr-alice");
+		const admin = await seedLocalUser("tr-admin", "admin");
+		const key = await seedKey("tr-manage", ["manage"], alice.id);
+		await seedSession("t1", alice.id);
+		const socket = await openSocket({ userId: alice.id, keyId: key.id, scopes: ["manage"] });
+		await getDb().update(apiKeys).set({ ownerUserId: admin.id }).where(eq(apiKeys.id, key.id));
+		await heartbeatTick();
+		expect(socket.closes).toEqual([
+			{ code: WS_CLOSE_AUTHORITY_CHANGED, reason: "api_key_owner_changed" },
+		]);
+	});
+
+	test("an owner demoted from admin stops being told about other members' requests", async () => {
+		await setStoredMode("team");
+		const boss = await seedLocalUser("dm-boss", "admin");
+		const bob = await seedLocalUser("dm-bob");
+		const key = await seedKey("dm-manage", ["manage"], boss.id);
+		await seedSession("t2", bob.id);
+		await openHitlRequest({ proposalId: "p-t2", sessionId: "t2" });
+		const socket = await openSocket({ userId: boss.id, keyId: key.id, scopes: ["manage"] });
+		const bus = broadcaster();
+		await frameFor(bus, "t2");
+		expect(socket.frames.at(-1)?.data.session.watcherOpen).toBe(true);
+
+		await getDb().update(users).set({ role: "user" }).where(eq(users.id, boss.id));
+		await heartbeatTick();
+		await frameFor(bus, "t2");
+		expect(socket.closes).toEqual([]);
+		expect("watcherOpen" in (socket.frames.at(-1)?.data.session ?? {})).toBe(false);
+	});
+
+	test("a refresh that fails drops the reader: the socket is told nothing until a refresh works", async () => {
+		await seedSession("t3", null);
+		await openHitlRequest({ proposalId: "p-t3", sessionId: "t3" });
+		const socket = await openSocket({ scopes: ["*"] });
+		const bus = broadcaster();
+		await frameFor(bus, "t3");
+		expect(socket.frames.at(-1)?.data.session.watcherOpen).toBe(true);
+
+		const select = spyOn(getDb(), "select").mockImplementation(() => {
+			throw new Error("db down");
+		});
+		await heartbeatTick();
+		select.mockRestore();
+		await frameFor(bus, "t3");
+		expect("watcherOpen" in (socket.frames.at(-1)?.data.session ?? {})).toBe(false);
+
+		await heartbeatTick();
+		await frameFor(bus, "t3");
+		expect(socket.frames.at(-1)?.data.session.watcherOpen).toBe(true);
+	});
+});
+
+describe("frames for one session carry readings in delivery order", () => {
+	test("lookups that finish in reverse order still deliver the later frame the later reading", async () => {
+		await seedSession("o1", null);
+		const socket = await openSocket({ scopes: ["*"] });
+		const releases: Array<() => void> = [];
+		const bus = broadcaster({
+			annotate: (session) =>
+				new Promise<Session>((resolve) => {
+					const index = releases.length;
+					releases.push(() => resolve({ ...session, watcherOpen: index === 0 } as Session));
+				}),
+		});
+		const [row] = await getDb().select().from(sessions);
+		const emit = () =>
+			bus.emit("session_updated", mapSessionDto(row as never) as unknown as Session);
+		emit();
+		emit();
+		await settle();
+		// The chain starts the second lookup only after the first frame is out, so releasing the
+		// second first can't happen: release in whatever order they have appeared.
+		expect(releases).toHaveLength(1);
+		releases[0]?.();
+		await settle();
+		expect(releases).toHaveLength(2);
+		releases[1]?.();
+		await settle();
+		expect(socket.frames.map((f) => f.data.session.watcherOpen)).toEqual([true, false]);
 	});
 });
