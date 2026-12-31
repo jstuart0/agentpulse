@@ -71,6 +71,8 @@ interface WsClient {
 	restricted: boolean;
 	/** A restricted socket's current authority; null until resolved (nothing is delivered meanwhile). */
 	reader: RestrictedReader | null;
+	/** The instance mode the socket was first judged under. Kept apart from `reader`, which a failed refresh clears, so a mode change is never missed. */
+	connectedMode: InstanceMode | null;
 	/** Bumped by every restricted sweep, so a subscribe judged against older state can tell and look again. */
 	epoch: number;
 	/** Token bucket for control messages. */
@@ -109,6 +111,7 @@ export async function handleWsOpen(ws: ServerWebSocket<unknown>): Promise<void> 
 		refreshSeq: 0,
 		restricted: !scopesIncludeManage(scopes),
 		reader: null,
+		connectedMode: null,
 		epoch: 0,
 		tokens: WS_MESSAGE_BURST,
 		tokensAt: Date.now(),
@@ -403,16 +406,18 @@ async function sendToPermittedReaders(
 	let ownerRead = false;
 	for (const client of listening) {
 		if (client.restricted) {
-			const reader = client.reader;
-			if (!reader) continue;
-			if (reader.mode !== "solo") {
+			if (!client.reader) continue;
+			if (client.reader.mode !== "solo") {
 				if ("adminOnly" in subject) {
-					if (reader.actor.role !== "admin") continue;
+					if (client.reader.actor.role !== "admin") continue;
 				} else {
 					if (!ownerRead) {
 						owner = await sessionOwnerForInbox(subject.sessionId);
 						ownerRead = true;
 					}
+					// The reader is read again after the await: a sweep may have cleared or replaced it meanwhile.
+					const reader = client.reader;
+					if (!reader || !clients.has(client.ws)) continue;
 					if (opts.denyUnknownOwner && !owner) continue;
 					if (!canReadSession(reader.actor, owner ?? {})) continue;
 				}
@@ -489,8 +494,27 @@ export function broadcastToSession(sessionId: string, type: WsMessageType, data:
 export function startHeartbeat() {
 	setInterval(() => {
 		sendHeartbeats();
-		void heartbeatTick();
+		void guardedHeartbeatTick();
 	}, WS_HEARTBEAT_INTERVAL_MS);
+}
+
+let heartbeatTickRunning = false;
+
+/**
+ * One authorization sweep unless the previous one is still running, so a slow database can't pile
+ * ticks up. Returns whether this call ran a sweep.
+ */
+export async function guardedHeartbeatTick(): Promise<boolean> {
+	if (heartbeatTickRunning) return false;
+	heartbeatTickRunning = true;
+	try {
+		await heartbeatTick();
+		return true;
+	} catch {
+		return true;
+	} finally {
+		heartbeatTickRunning = false;
+	}
 }
 
 /** One heartbeat to every open socket. Exported so a test can sum what actually goes out. */
@@ -594,6 +618,35 @@ async function sweepGatedIdentities(): Promise<void> {
 
 setWsRevalidationListener(heartbeatTick);
 
+/** How long an authority lookup may take before it counts as failed (the reader is then cleared). */
+export const WS_AUTHORITY_LOOKUP_TIMEOUT_MS = 5000;
+let authorityLookupTimeoutMs = WS_AUTHORITY_LOOKUP_TIMEOUT_MS;
+
+/** Test-only: shorten the authority lookup deadline (null restores it). */
+export function _setAuthorityLookupTimeoutForTest(ms: number | null): void {
+	authorityLookupTimeoutMs = ms ?? WS_AUTHORITY_LOOKUP_TIMEOUT_MS;
+}
+
+/** The lookup's result, or a rejection once the deadline passes; a lookup that hangs must not hold a socket's authority. */
+function withAuthorityDeadline<T>(lookup: Promise<T>): Promise<T> {
+	return new Promise<T>((resolve, reject) => {
+		const timer = setTimeout(
+			() => reject(new Error("authority lookup timed out")),
+			authorityLookupTimeoutMs,
+		);
+		lookup.then(
+			(value) => {
+				clearTimeout(timer);
+				resolve(value);
+			},
+			(err) => {
+				clearTimeout(timer);
+				reject(err);
+			},
+		);
+	});
+}
+
 /**
  * The restricted sockets' authority from live state. A deleted or deactivated
  * key ends the socket (4001); a key handed to someone else, or an instance
@@ -612,10 +665,12 @@ async function refreshRestrictedReaders(targets: WsClient[]): Promise<void> {
 	const tickets = new Map(withKeys.map((client) => [client, ++client.refreshSeq] as const));
 	const newest = (client: WsClient) => tickets.get(client) === client.refreshSeq;
 	try {
-		const [keyStates, mode] = await Promise.all([
-			getApiKeyLiveStates([...new Set(withKeys.flatMap((c) => (c.keyId ? [c.keyId] : [])))]),
-			getMode(),
-		]);
+		const [keyStates, mode] = await withAuthorityDeadline(
+			Promise.all([
+				getApiKeyLiveStates([...new Set(withKeys.flatMap((c) => (c.keyId ? [c.keyId] : [])))]),
+				getMode(),
+			]),
+		);
 		for (const client of withKeys) {
 			if (!newest(client)) continue;
 			const state = client.keyId ? keyStates.get(client.keyId) : undefined;
@@ -627,7 +682,7 @@ async function refreshRestrictedReaders(targets: WsClient[]): Promise<void> {
 				closeClient(client, "api_key_owner_changed", WS_CLOSE_AUTHORITY_CHANGED);
 				continue;
 			}
-			if (client.reader && client.reader.mode !== mode) {
+			if (client.connectedMode !== null && client.connectedMode !== mode) {
 				closeClient(client, "instance_mode_changed", WS_CLOSE_AUTHORITY_CHANGED);
 				continue;
 			}
@@ -641,8 +696,9 @@ async function refreshRestrictedReaders(targets: WsClient[]): Promise<void> {
 				displayName: null,
 				ownerRole: state.ownerRole,
 			};
-			const role = await resolveEffectiveRole(identity, mode);
+			const role = await withAuthorityDeadline(resolveEffectiveRole(identity, mode));
 			if (!newest(client)) continue;
+			client.connectedMode ??= mode;
 			client.reader = { actor: { userId: client.userId, label: "api_key", role, mode }, mode };
 		}
 	} catch (err) {
@@ -669,19 +725,21 @@ async function refreshWatcherReaders(targets: WsClient[]): Promise<void> {
 	try {
 		const keyIds = [...new Set(plain.flatMap((c) => (c.keyId ? [c.keyId] : [])))];
 		const humanIds = [...new Set(plain.flatMap((c) => (!c.keyId && c.userId ? [c.userId] : [])))];
-		const [keyStates, mode, humanRows] = await Promise.all([
-			getApiKeyLiveStates(keyIds),
-			getMode(),
-			// An async wrapper: a synchronous throw from the query builder must reject this promise, not
-			// escape while the other two lookups are still running unobserved.
-			(async () =>
-				humanIds.length === 0
-					? []
-					: getDb()
-							.select({ id: users.id, role: users.role })
-							.from(users)
-							.where(inArray(users.id, humanIds)))(),
-		]);
+		const [keyStates, mode, humanRows] = await withAuthorityDeadline(
+			Promise.all([
+				getApiKeyLiveStates(keyIds),
+				getMode(),
+				// An async wrapper: a synchronous throw from the query builder must reject this promise, not
+				// escape while the other two lookups are still running unobserved.
+				(async () =>
+					humanIds.length === 0
+						? []
+						: getDb()
+								.select({ id: users.id, role: users.role })
+								.from(users)
+								.where(inArray(users.id, humanIds)))(),
+			]),
+		);
 		const humanRoles = new Map(humanRows.map((row) => [row.id, row.role]));
 		for (const client of plain) {
 			if (!newest(client)) continue;
@@ -709,7 +767,7 @@ async function refreshWatcherReaders(targets: WsClient[]): Promise<void> {
 						? "admin"
 						: "user",
 			};
-			const role = await resolveEffectiveRole(identity, mode);
+			const role = await withAuthorityDeadline(resolveEffectiveRole(identity, mode));
 			if (!newest(client)) continue;
 			client.watcherReader = {
 				actor: { userId: client.userId, label: client.keyId ? "api_key" : "user", role, mode },
@@ -829,17 +887,29 @@ export interface WsBroadcasterOptions {
  * (logs a warning). Prevents listener accumulation on hot-reload or accidental
  * double-init.
  *
- * `annotate` adds what a pushed session row can't carry itself (its machine,
+ * `annotate` adds what a pushed session row can't carry itself (its machine and its `watcherOpen`,
  * which the composition root supplies). The broadcaster stays ignorant of how.
- * Order matters only within one session (its creation must reach a dashboard
- * before its first event), so each session has its own short chain: a slow
- * lookup holds up that session's later pushes and nothing else, and an event for
- * a session with nothing pending is sent at once. A lookup is given up on after a
- * short timeout (the row goes out as it was; the dashboard reads a missing
- * machine as "can't tell"), and at most a bounded number are in flight, so a
- * hung database can neither stall the live feed nor grow a queue. A lookup that
- * fails sends the row as it was. Without `annotate` every push is sent at once,
- * untouched.
+ *
+ * Order matters within one session (its creation must reach a dashboard before its first event, and
+ * a row must not pass an event that was queued before it), so each session has its own queue and one
+ * drain at a time. A drain takes everything queued at that moment as one batch and makes ONE lookup,
+ * on the batch's newest row; the lookup's additions are applied to every row in the batch, and every
+ * row and event is then delivered in arrival order. Nothing is merged or dropped, so a transition
+ * that exists only in an earlier row (working -> idle -> working) still reaches the client. The
+ * lookup is paid per batch, not per frame, so a queue drains at the rate frames arrive however slow
+ * the lookup is.
+ *
+ * Batch-stamp semantics: every row in a batch carries the NEWEST lookup's `watcherOpen`, which is at
+ * least as new as every frame in the batch. Clients must read `watcherOpen` as state, not as an edge
+ * between consecutive frames: iOS does (APDomain/WireBridge.swift) and detects no edges on it, and
+ * the web doesn't read it at all. A row's own fields (status, waitKind, ...) are never rewritten.
+ *
+ * A lookup is given up on after a short timeout (the rows go out as they were; a missing field is
+ * read as "can't tell"), at most a bounded number are in flight, and a lookup that fails or throws
+ * sends the rows as they were, so a hung database stalls neither the feed nor the queue. An event
+ * for a session with nothing queued is sent at once. `turn_settled` and `inbox_changed` don't use
+ * this queue at all: they are not session frames and are sent at once, by design. Without
+ * `annotate` every push is sent at once, untouched.
  */
 export function initWsBroadcaster(bus: SessionBusLike, options?: WsBroadcasterOptions): void {
 	if (initializedBuses.has(bus)) {
@@ -865,7 +935,12 @@ export function initWsBroadcaster(bus: SessionBusLike, options?: WsBroadcasterOp
 	const stamped = (session: Session): Promise<Session> => {
 		if (!annotate || inFlight >= maxInFlight) return Promise.resolve(session);
 		inFlight += 1;
-		const lookup = annotate(session);
+		let lookup: Promise<Session>;
+		try {
+			lookup = annotate(session);
+		} catch (err) {
+			lookup = Promise.reject(err);
+		}
 		void lookup.then(
 			() => {
 				inFlight -= 1;
