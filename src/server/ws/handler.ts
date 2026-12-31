@@ -881,7 +881,9 @@ export function initWsBroadcaster(bus: SessionBusLike, options?: WsBroadcasterOp
 			return;
 		}
 		// The lookup starts inside the chain, so a frame delivered later never carries an older reading.
-		sendInOrder(session.sessionId, async () => broadcast(type, { session: await stamped(session) }));
+		sendInOrder(session.sessionId, async () =>
+			broadcast(type, { session: await stamped(session) }),
+		);
 	};
 
 	bus.on("session_created", (session) => pushSession("session_created", session));
