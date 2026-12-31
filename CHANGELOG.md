@@ -17,6 +17,16 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 - **Fixed:** a successful telemetry ping no longer fails afterwards writing a null `telemetry:last_error` (the value column is NOT NULL), which made `sendTelemetryNow` report an error for a ping that had been sent.
 - Migration `0028_analysis_worklog_edits`, both dialects, applied at boot: new tables `analysis_worklog_edits` and `analysis_worklog_standing`, and the column `ai_analysis_runs.last_edit_version`. Only the server needs upgrading.
 - Rolling back below it requires deleting the rows of both new tables first, which destroys every saved edit. See [Upgrading to migration 0028](deploy/k8s/README.md#upgrading-to-migration-0028-sqlite-and-postgres-work-log-editing).
+- **Deploy order for session attention (S12): the relay first, then this server.** A relay that doesn't know the Live Activity `attention` key refuses it. The server then sends that device's states without the key and retries once without it, so the gap is 15-30 s plus any rate-limit hold. No migration. Known residual: a fresh Drizzle SQLite install has no index on `ai_hitl_requests(session_id)` (only legacy-init installs have one, and `main` has the same gap); the watcher lookup still avoids a full table scan, and the index is a follow-up.
+
+### Added (session attention, S12)
+
+- **Why a session waits.** Session rows, cards, `GET /sessions/:id` and the `session_created` / `session_updated` frames carry `waitKind` (`permission`, `agent` or `turn`, an open-valued string; only while the session is waiting) and `watcherOpen` (an open, unexpired watcher request). `watcherOpen` goes only to a caller who can read the session and is worked out on every read and frame, never stored; absent means unknown.
+- **`GET /sessions?attention=blocked`** lists the Blocked set (an open permission wait or an open watcher request), with `total` and `truncated`. Any other value 400s `invalid_attention`; combined with `operational`, `status` or `fields` it 400s `unsupported_combination`.
+- **`stats.attention`** in `GET /sessions/stats` is `{blocked, yourTurn, unknown, truncated}`. `unknown` counts waiting sessions whose watcher state was withheld from this caller.
+- **Live Activity pushes** gain an optional `attention` (`blocked` or `yourTurn`) on a waiting state. Updates are latest-wins and one is in flight per device and activity.
+- New capability `sessionAttention`.
+- **WebSocket.** `watcherOpen` is stamped on each frame and removed per recipient who can't read the session. When frames for a session queue up, one lookup covers the batch and every frame is still sent, in order. Authority refreshes take a per-socket ticket and fail closed, with a 5 s deadline. A socket whose key changes owner closes with 4003, now for unrestricted sockets as well as restricted ones.
 
 ### Added (notification noise)
 
