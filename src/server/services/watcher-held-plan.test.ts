@@ -67,7 +67,7 @@ describe.skipIf(!isSqliteTest)("the held-session statement's plan", () => {
 		seed(db);
 		const plan = planOf(db);
 		expect(plan).toMatch(
-			/SEARCH ai_hitl_requests USING INDEX idx_ai_hitl_requests_\w+ \(session_id=\?/,
+			/SEARCH ai_hitl_requests (?:EXISTS )?USING INDEX idx_ai_hitl_requests_\w+ \(session_id=\?/,
 		);
 		expect(plan).not.toMatch(/SCAN ai_hitl_requests(?! USING)/);
 	});
@@ -78,7 +78,7 @@ describe.skipIf(!isSqliteTest)("the held-session statement's plan", () => {
 		migrate(drizzle(db), { migrationsFolder: MIGRATIONS });
 		seed(db);
 		const plan = planOf(db);
-		expect(plan).toMatch(/SEARCH ai_hitl_requests USING .*\(session_id=\?/);
+		expect(plan).toMatch(/SEARCH ai_hitl_requests (?:EXISTS )?USING .*\(session_id=\?/);
 		expect(plan).not.toMatch(/SCAN ai_hitl_requests(?! USING)/);
 	});
 });

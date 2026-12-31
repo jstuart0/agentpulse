@@ -168,7 +168,7 @@ describe("session attention cost", () => {
 		// A database that ran the legacy init has idx_ai_hitl_requests_*; a fresh Drizzle-path install has
 		// no index on this table, and SQLite builds an automatic one for the query. Either is a keyed
 		// SEARCH on session_id; what must never appear is a scan of the table per session.
-		expect(text).toMatch(/SEARCH ai_hitl_requests USING .*\(session_id=\?/);
+		expect(text).toMatch(/SEARCH ai_hitl_requests (?:EXISTS )?USING .*\(session_id=\?/);
 		expect(text).not.toMatch(/SCAN ai_hitl_requests(?! USING)/);
 	});
 
