@@ -108,7 +108,7 @@ jobs:
     name: Test (Postgres backend)
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45  # main runs reached 30 min with no failures (#89, #91)
     services:
       postgres:
         image: postgres:16-alpine
