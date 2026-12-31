@@ -4,7 +4,11 @@
  * session stopped: never "finished", never a task the agent reported.
  */
 import { describe, expect, test } from "bun:test";
-import { turnStoppedNotification } from "./turn-stopped-notification.js";
+import {
+	type HiddenTabMessage,
+	hiddenTabNotification,
+	turnStoppedNotification,
+} from "./turn-stopped-notification.js";
 
 describe("turnStoppedNotification", () => {
 	test("the title is '<name> stopped' and the body is 'In <directory>', for any agent", () => {
@@ -72,5 +76,73 @@ describe("turnStoppedNotification", () => {
 		});
 		expect(capped.title.length).toBeLessThan(100);
 		expect((capped.body ?? "").length).toBeLessThan(100);
+	});
+});
+
+describe("hidden-tab decision", () => {
+	const session = {
+		sessionId: "abcdef123456",
+		displayName: "otter",
+		cwd: "/w/api",
+		isWorking: false,
+	};
+	const frames = {
+		turn_settled: { type: "turn_settled" } as HiddenTabMessage,
+		session_updated: { type: "session_updated", session } as HiddenTabMessage,
+	};
+	const cases: Array<[boolean, boolean, keyof typeof frames, boolean, string | null]> = [];
+	for (const hidden of [true, false])
+		for (const everyTurn of [true, false])
+			for (const frame of ["turn_settled", "session_updated"] as const)
+				for (const inScope of [true, false]) {
+					const speaks = hidden && inScope && (frame === "turn_settled" ? !everyTurn : everyTurn);
+					cases.push([
+						hidden,
+						everyTurn,
+						frame,
+						inScope,
+						speaks ? (frame === "turn_settled" ? "otter: your turn" : "otter stopped") : null,
+					]);
+				}
+
+	test("the table has 16 cases", () => {
+		expect(cases).toHaveLength(16);
+	});
+
+	for (const [hidden, everyTurn, frame, inScope, expected] of cases) {
+		const name = `${hidden ? "hidden" : "visible"}, every-turn ${everyTurn ? "on" : "off"}, ${
+			frame === "turn_settled" ? "turn_settled" : "working to idle"
+		}, ${inScope ? "in" : "out of"} scope gives ${expected ?? "no notification"}`;
+		test(name, () => {
+			const note = hiddenTabNotification(
+				frames[frame],
+				{ hidden, inScope, stored: session, wasWorking: true },
+				everyTurn,
+			);
+			expect(note?.title ?? null).toBe(expected);
+		});
+	}
+
+	test("hidden, every-turn off, working to idle gives no notification", () => {
+		expect(
+			hiddenTabNotification(
+				frames.session_updated,
+				{ hidden: true, inScope: true, wasWorking: true },
+				false,
+			),
+		).toBeNull();
+	});
+
+	test("a settled frame for a session not in the store gives nothing, and a session that wasn't working gives no stop", () => {
+		expect(
+			hiddenTabNotification(frames.turn_settled, { hidden: true, inScope: true }, false),
+		).toBeNull();
+		expect(
+			hiddenTabNotification(
+				frames.session_updated,
+				{ hidden: true, inScope: true, wasWorking: false },
+				true,
+			),
+		).toBeNull();
 	});
 });

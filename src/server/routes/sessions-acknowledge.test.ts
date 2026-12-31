@@ -18,6 +18,10 @@ const { _resetBucketsForTest, _setRateLimitClockForTest, RATE_LIMIT_CAPACITY, tr
 	await import("../middleware/hook-rate-limit.js");
 const { sessionBus } = await import("../services/notifier.js");
 const { getOperationalStatus } = await import("../../shared/session-state.js");
+const { manualScheduler } = await import("../test-utils/manual-scheduler.js");
+const { noteStop, startTurnSettle, stopTurnSettle } = await import(
+	"../services/push/turn-settle.js"
+);
 
 const originalDisableAuth = config.disableAuth;
 
@@ -709,5 +713,64 @@ describe("DELETE /sessions/:sessionId/acknowledge — mark as unseen (AGEN)", ()
 
 		const res = await unacknowledge("s-unack-ingest-scope", bearerHeaders(key));
 		expect(res.status).toBe(403);
+	});
+});
+
+describe("settle: acknowledging cancels a settling Your turn", () => {
+	const STOP_AT = "2026-10-01T08:59:00.000Z";
+	// The row read always says "valid", so a push that does not fire was cancelled, not rejected by the row.
+	const arm = () => {
+		const clock = manualScheduler();
+		const settled: string[] = [];
+		startTurnSettle({
+			scheduler: clock.scheduler,
+			isIngestBusy: () => false,
+			readSettleState: async () => ({
+				isWorking: false,
+				lastAgentTurnCompletedAt: STOP_AT,
+				lastUserAcknowledgedAt: null,
+				status: "active",
+				isArchived: false,
+				hasOpenWait: false,
+			}),
+			onSettled: (info) => void settled.push(info.sessionId),
+		});
+		return { clock, settled };
+	};
+	afterEach(() => stopTurnSettle());
+
+	async function user(label: string) {
+		const created = await createUser({
+			username: `${label}-${crypto.randomUUID()}`,
+			password: "AckTest1Password!",
+			role: "user",
+		});
+		return {
+			id: created.id,
+			headers: cookieHeaders((await issueSession({ userId: created.id })).token),
+		};
+	}
+
+	test("settle: POST acknowledged cancels; POST refused and DELETE do not", async () => {
+		const owner = await user("settle-owner");
+		const stranger = await user("settle-stranger");
+		for (const id of ["st-ack", "st-refused", "st-delete"]) {
+			await seedSession(id, owner.id, { lastAgentTurnCompletedAt: STOP_AT });
+		}
+		const { clock, settled } = arm();
+		for (const id of ["st-ack", "st-refused", "st-delete"]) {
+			noteStop(id, { stopAt: STOP_AT, turnKey: "e1", pending: "none" });
+		}
+
+		expect((await acknowledge("st-ack", owner.headers)).status).toBe(200);
+		expect(await (await acknowledge("st-refused", stranger.headers)).json()).toEqual({
+			acknowledged: false,
+			reason: "not_owner",
+		});
+		expect((await unacknowledge("st-delete", owner.headers)).status).toBe(200);
+		expect((await acknowledge("no-such-session", owner.headers)).status).toBe(404);
+
+		await clock.advance(31_000);
+		expect(settled.sort()).toEqual(["st-delete", "st-refused"]);
 	});
 });

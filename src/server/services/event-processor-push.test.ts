@@ -4,10 +4,20 @@
  * can slow ingest: with five registered phones and a relay that never answers,
  * events keep being processed at 100 a second with a p95 under 50 ms.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	setSystemTime,
+	test,
+} from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
+import { manualScheduler, quiesce } from "../test-utils/manual-scheduler.js";
 import "../db/__test_db.js";
 import type { HookEventPayload } from "../../shared/types.js";
 import { asKey, deviceBody } from "../test-utils/device-fixtures.js";
@@ -22,11 +32,13 @@ import type { PushDevice, PushEvent } from "./push/types.js";
 
 const { config } = await import("../config.js");
 const { initializeDatabase, getDb } = await import("../db/client.js");
-const { events, launchRequests, mobileDeviceActivities, mobileDevices, sessions } = await import(
-	"../db/schema/index.js"
-);
+const { aiHitlRequests, events, launchRequests, mobileDeviceActivities, mobileDevices, sessions } =
+	await import("../db/schema/index.js");
 const { app } = await import("../app.js");
-const { processHookEvent, markSessionFailed } = await import("./event-processor.js");
+const { processHookEvent, markSessionFailed, applyApprovalWait } = await import(
+	"./event-processor.js"
+);
+const { startTurnSettle, stopTurnSettle } = await import("./push/turn-settle.js");
 const {
 	ANON_ORIGIN,
 	MAX_INFLIGHT_PER_ORIGIN,
@@ -198,7 +210,7 @@ describe("permission wait", () => {
 });
 
 describe("turns, completion and failure", () => {
-	test("each Stop fires turn_completed once; other tool events fire nothing", async () => {
+	test("each accepted Stop fires turn_ended once, with the stored row's identity; other tool events fire nothing", async () => {
 		await mkSession("t1");
 		record();
 		await processHookEvent(hook("t1", "PreToolUse", { tool_name: "Bash" }), "claude_code");
@@ -207,7 +219,9 @@ describe("turns, completion and failure", () => {
 		expect(types()).toEqual([]);
 		await processHookEvent(hook("t1", "Stop"), "claude_code");
 		await flush();
-		expect(seen).toEqual([{ type: "turn_completed", sessionId: "t1" }]);
+		expect(seen).toEqual([
+			{ type: "turn_ended", sessionId: "t1", turnKey: expect.stringMatching(/^e\d+$/) },
+		]);
 	});
 
 	test("a Stop after the session ended (the terminal latch) fires no turn", async () => {
@@ -533,7 +547,12 @@ describe("dispatch never blocks ingest", () => {
 			for (let i = 0; i < 5; i++) {
 				const res = await app.request(
 					"/api/v1/devices",
-					jsonRequest("POST", await deviceBody(), asKey(key.key)),
+					// Every-turn is an opt-in, and it is what a Stop sends at once: the push that reaches the relay.
+					jsonRequest(
+						"POST",
+						await deviceBody({ prefs: { showContent: true, categories: { TURN_ENDED: true } } }),
+						asKey(key.key),
+					),
 				);
 				expect(res.status).toBe(201);
 			}
@@ -668,5 +687,412 @@ describe("a launch's correlation id can't point enrichment at someone else's ses
 		await updateLaunchDispatchStatus({ supervisorId: "sup-1", launchId: id, status: "running" });
 		await flush();
 		expect(seen[0]).toMatchObject({ type: "launch_status", requesterUserId: "alice" });
+	});
+});
+
+// The settle window through the real ingest path: a Stop arms a candidate, the manual scheduler stands in for the
+// clock, and the sink is the recording push runtime. `turn_completed` is the settled "Your turn".
+describe("settle matrix", () => {
+	let clock: ReturnType<typeof manualScheduler>;
+	const ticks = quiesce;
+	const count = (type: string) => seen.filter((e) => e.type === type).length;
+	const SETTLE_MS = 30_000;
+	const PENDING_MS = 600_000;
+
+	beforeEach(() => {
+		clock = manualScheduler();
+		startTurnSettle({ scheduler: clock.scheduler, isIngestBusy: () => false });
+	});
+	afterEach(() => stopTurnSettle());
+
+	type Case = {
+		name: string;
+		/** What happens after the Stop; the case asserts how many settled pushes the window then yields. */
+		after: (id: string) => Promise<unknown>;
+		expectSettled: 0 | 1;
+		prepare?: Record<string, unknown>;
+	};
+	const send =
+		(name: string, extra: Partial<HookEventPayload> = {}) =>
+		(id: string) =>
+			processHookEvent(hook(id, name, extra), "claude_code");
+	const SETTLE_MATRIX: Case[] = [
+		{ name: "UserPromptSubmit cancels", after: send("UserPromptSubmit"), expectSettled: 0 },
+		{ name: "SessionStart cancels", after: send("SessionStart"), expectSettled: 0 },
+		{ name: "Interrupt cancels", after: send("Interrupt"), expectSettled: 0 },
+		{
+			name: "a PreToolUse in an open turn cancels (out of order: it also reopens the turn)",
+			after: send("PreToolUse", { tool_name: "Bash" }),
+			expectSettled: 0,
+		},
+		{
+			name: "a PermissionRequest cancels",
+			after: send("PermissionRequest", { tool_name: "Bash", tool_use_id: "perm-1" }),
+			expectSettled: 0,
+		},
+		{
+			name: "a Codex approval opening cancels",
+			after: (id) => applyApprovalWait(id, "appr-1", "open"),
+			expectSettled: 0,
+		},
+		{
+			name: "a synthetic UserAcknowledge cancels",
+			after: send("UserAcknowledge"),
+			expectSettled: 0,
+		},
+		{
+			name: "a PostToolUse after the Stop does not cancel",
+			after: send("PostToolUse", { tool_name: "Bash" }),
+			expectSettled: 1,
+		},
+		{
+			name: "a PostToolUseFailure does not cancel",
+			after: send("PostToolUseFailure", { tool_name: "Bash" }),
+			expectSettled: 1,
+		},
+		{
+			name: "a SubagentStart does not cancel",
+			after: send("SubagentStart", { agent_id: "a1" }),
+			expectSettled: 1,
+		},
+		{
+			name: "a SubagentStop does not cancel",
+			after: send("SubagentStop", { agent_id: "a1" }),
+			expectSettled: 1,
+		},
+		{
+			name: "a TaskCreated does not cancel",
+			after: send("TaskCreated", { task_subject: "t" }),
+			expectSettled: 1,
+		},
+		{
+			name: "a TaskCompleted does not cancel",
+			after: send("TaskCompleted", { task_subject: "t" }),
+			expectSettled: 1,
+		},
+		{
+			name: "a PreCompact does not cancel",
+			after: send("PreCompact", { trigger: "auto" }),
+			expectSettled: 1,
+		},
+		{
+			name: "a PostCompact does not cancel",
+			after: send("PostCompact", { trigger: "auto" }),
+			expectSettled: 1,
+		},
+		{
+			name: "a PermissionDenied does not cancel",
+			after: send("PermissionDenied", { tool_name: "Bash" }),
+			expectSettled: 1,
+		},
+		{
+			name: "an idle_prompt Notification does not cancel",
+			after: send("Notification", { message: "idle", notification_type: "idle_prompt" } as never),
+			expectSettled: 1,
+		},
+		{
+			name: "an elicitation_dialog Notification does not cancel",
+			after: send("Notification", {
+				message: "q",
+				notification_type: "elicitation_dialog",
+			} as never),
+			expectSettled: 1,
+		},
+		{
+			name: "a permission_prompt Notification does not cancel",
+			after: send("Notification", {
+				message: "p",
+				notification_type: "permission_prompt",
+			} as never),
+			expectSettled: 1,
+		},
+		{
+			name: "an auth_success Notification does not cancel",
+			after: send("Notification", { message: "a", notification_type: "auth_success" } as never),
+			expectSettled: 1,
+		},
+		{
+			name: "a PreToolUse of a turn already closed does not cancel",
+			after: send("PreToolUse", { tool_name: "Bash", turn_id: "closed-1" } as never),
+			expectSettled: 1,
+		},
+		{
+			name: "an unfenced SessionEnd flushes before the window",
+			after: send("SessionEnd"),
+			expectSettled: 1,
+		},
+		{
+			name: "an unclassified Notification does not cancel",
+			after: send("Notification", { message: "x", notification_type: "something_new" } as never),
+			expectSettled: 1,
+		},
+		{
+			name: "another session's UserPromptSubmit does not cancel this one",
+			after: async () => {
+				await mkSession("sm-other-1");
+				return processHookEvent(hook("sm-other-1", "UserPromptSubmit"), "claude_code");
+			},
+			expectSettled: 1,
+		},
+		{
+			name: "another session's PermissionRequest does not cancel this one",
+			after: async () => {
+				await mkSession("sm-other-2");
+				return processHookEvent(
+					hook("sm-other-2", "PermissionRequest", { tool_name: "Bash", tool_use_id: "o" }),
+					"claude_code",
+				);
+			},
+			expectSettled: 1,
+		},
+		{
+			name: "a second Stop re-arms rather than doubling the push",
+			after: send("Stop"),
+			expectSettled: 1,
+		},
+		{
+			name: "a fenced SessionEnd (it holds an approval) flushes nothing",
+			after: send("SessionEnd"),
+			expectSettled: 0,
+			prepare: { metadata: { permissionWait: { ids: ["approval:x"], anon: 0, prevStatus: null } } },
+		},
+	];
+
+	test("the case table covers every row of the transition table", () => {
+		expect(SETTLE_MATRIX.length).toBeGreaterThanOrEqual(27);
+		expect(SETTLE_MATRIX.map((c) => c.name)).toContain(
+			"a PostToolUse after the Stop does not cancel",
+		);
+	});
+
+	for (const c of SETTLE_MATRIX) {
+		test(`settle matrix: ${c.name}`, async () => {
+			const id = `sm-${crypto.randomUUID()}`;
+			await mkSession(id, c.prepare ?? {});
+			record();
+			const stopExtra = c.name.includes("already closed") ? ({ turn_id: "closed-1" } as never) : {};
+			await processHookEvent(hook(id, "Stop", stopExtra), "claude_code");
+			await ticks();
+			expect(count("turn_ended")).toBe(1);
+			await c.after(id);
+			await ticks();
+			const flushed = c.name.includes("SessionEnd");
+			if (flushed) {
+				// A flush goes now, before any window has passed; a fenced one doesn't, then or later.
+				await ticks();
+				expect(count("turn_completed")).toBe(c.expectSettled);
+			}
+			await clock.advance(SETTLE_MS + 1);
+			await ticks();
+			expect(count("turn_completed")).toBe(c.expectSettled);
+		});
+	}
+
+	test("settle matrix: a permission wait that closes again inside the window still cancels (the permission push took over)", async () => {
+		await mkSession("sm-wait-closed");
+		await mkSession("sm-approval-closed");
+		record();
+		for (const id of ["sm-wait-closed", "sm-approval-closed"]) {
+			await processHookEvent(hook(id, "Stop"), "claude_code");
+		}
+		await processHookEvent(
+			hook("sm-wait-closed", "PermissionRequest", { tool_name: "Bash", tool_use_id: "w1" }),
+			"claude_code",
+		);
+		await processHookEvent(
+			hook("sm-wait-closed", "PostToolUse", { tool_name: "Bash", tool_use_id: "w1" }),
+			"claude_code",
+		);
+		await applyApprovalWait("sm-approval-closed", "a1", "open");
+		await applyApprovalWait("sm-approval-closed", "a1", "close");
+		await clock.advance(SETTLE_MS + 1);
+		await ticks();
+		expect(count("turn_completed")).toBe(0);
+		expect(count("permission_wait")).toBe(2);
+	});
+
+	test("settle matrix: a Stop latched by an earlier SessionEnd arms nothing and sends nothing", async () => {
+		await mkSession("sm-latch");
+		record();
+		await processHookEvent(hook("sm-latch", "SessionEnd"), "claude_code");
+		await ticks();
+		seen = [];
+		await processHookEvent(hook("sm-latch", "Stop"), "claude_code");
+		await clock.advance(PENDING_MS);
+		await ticks();
+		expect(types()).toEqual([]);
+	});
+
+	test("settle matrix: another session's events don't cancel this one", async () => {
+		await mkSession("sm-a");
+		await mkSession("sm-b");
+		record();
+		await processHookEvent(hook("sm-a", "Stop"), "claude_code");
+		await processHookEvent(hook("sm-b", "UserPromptSubmit"), "claude_code");
+		await processHookEvent(
+			hook("sm-b", "PermissionRequest", { tool_name: "Bash", tool_use_id: "p" }),
+			"claude_code",
+		);
+		await clock.advance(SETTLE_MS + 1);
+		await ticks();
+		expect(
+			seen
+				.filter((e) => e.type === "turn_completed")
+				.map((e) => (e as { sessionId: string }).sessionId),
+		).toEqual(["sm-a"]);
+	});
+
+	test("settle matrix: the same Stop delivered twice gives one turn_ended and one turn_completed", async () => {
+		await mkSession("sm-dup");
+		record();
+		const ctx = { keyId: "anonymous", deliveryId: "delivery-1", origin: "native" as const };
+		const stop = hook("sm-dup", "Stop", { last_assistant_message: "done" });
+		await processHookEvent(stop, "claude_code", ctx);
+		await processHookEvent(stop, "claude_code", ctx);
+		await clock.advance(SETTLE_MS + 1);
+		await ticks();
+		expect([count("turn_ended"), count("turn_completed")]).toEqual([1, 1]);
+	});
+
+	test("settle matrix: two Stops with distinct identities at one frozen clock tick give two of each", async () => {
+		await mkSession("sm-tick-a");
+		await mkSession("sm-tick-b");
+		record();
+		setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
+		try {
+			await processHookEvent(hook("sm-tick-a", "Stop"), "claude_code");
+			await processHookEvent(hook("sm-tick-b", "Stop"), "claude_code");
+		} finally {
+			setSystemTime();
+		}
+		await clock.advance(SETTLE_MS + 1);
+		await ticks();
+		expect([count("turn_ended"), count("turn_completed")]).toEqual([2, 2]);
+	});
+
+	test("settle matrix: one session, two Codex Stops with distinct turn ids in one tick give two of each", async () => {
+		await mkSession("sm-codex", { agentType: "codex_cli" });
+		record();
+		const stopWith = (turnId: string) =>
+			processHookEvent(
+				hook("sm-codex", "Stop", { turn_id: turnId, transcript_path: "/t.jsonl" } as never),
+				"codex_cli",
+			);
+		setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
+		try {
+			await stopWith("turn-1");
+			await stopWith("turn-2");
+		} finally {
+			setSystemTime();
+		}
+		await ticks();
+		expect(
+			seen.filter((e) => e.type === "turn_ended").map((e) => (e as { turnKey?: string }).turnKey),
+		).toEqual(["turn-1", "turn-2"]);
+	});
+
+	test("a burst of Stops carrying background_tasks fires no turn_completed inside the pending window", async () => {
+		await mkSession("sm-burst");
+		record();
+		for (let i = 0; i < 5; i++) {
+			await processHookEvent(
+				hook("sm-burst", "Stop", {
+					background_tasks: [{ type: "subagent" }],
+					session_crons: [],
+				}),
+				"claude_code",
+			);
+		}
+		await clock.advance(SETTLE_MS + 1);
+		await ticks();
+		expect([count("turn_completed"), count("turn_ended")]).toEqual([0, 5]);
+		await clock.advance(PENDING_MS);
+		await ticks();
+		expect(count("turn_completed")).toBe(1);
+	});
+
+	test("best effort, as the copy says", async () => {
+		const subagentStop = { background_tasks: [{ type: "subagent" }], session_crons: [] };
+		// a SubagentStop with no later Stop: still the full 10 minutes
+		await mkSession("be-1");
+		record();
+		await processHookEvent(hook("be-1", "Stop", subagentStop), "claude_code");
+		await processHookEvent(hook("be-1", "SubagentStop", { agent_id: "a1" }), "claude_code");
+		await clock.advance(SETTLE_MS + 1);
+		await ticks();
+		expect(count("turn_completed")).toBe(0);
+		await clock.advance(PENDING_MS - SETTLE_MS - 1);
+		await ticks();
+		expect(count("turn_completed")).toBe(1);
+
+		// a child still running at 10 minutes: "Your turn" goes anyway
+		await mkSession("be-2");
+		await processHookEvent(hook("be-2", "Stop", subagentStop), "claude_code");
+		await clock.advance(PENDING_MS - 1);
+		await ticks();
+		expect(count("turn_completed")).toBe(1);
+		await clock.advance(1);
+		await ticks();
+		expect(count("turn_completed")).toBe(2);
+
+		// SessionEnd during the pending window: now
+		await mkSession("be-3");
+		await processHookEvent(hook("be-3", "Stop", subagentStop), "claude_code");
+		await processHookEvent(hook("be-3", "SessionEnd"), "claude_code");
+		await ticks();
+		expect(count("turn_completed")).toBe(3);
+	});
+
+	test("a Stop whose only background task is a shell fires turn_completed after the normal window", async () => {
+		await mkSession("sm-shell");
+		record();
+		await processHookEvent(
+			hook("sm-shell", "Stop", { background_tasks: [{ type: "shell" }], session_crons: [] }),
+			"claude_code",
+		);
+		await clock.advance(SETTLE_MS + 1);
+		await ticks();
+		expect(count("turn_completed")).toBe(1);
+	});
+
+	test("two finishes 40s apart each fire turn_completed", async () => {
+		await mkSession("sm-two");
+		record();
+		await processHookEvent(hook("sm-two", "Stop"), "claude_code");
+		await clock.advance(SETTLE_MS + 1);
+		await ticks();
+		expect(count("turn_completed")).toBe(1);
+		await clock.advance(10_000);
+		await processHookEvent(hook("sm-two", "UserPromptSubmit"), "claude_code");
+		await processHookEvent(hook("sm-two", "Stop"), "claude_code");
+		await clock.advance(SETTLE_MS + 1);
+		await ticks();
+		expect(count("turn_completed")).toBe(2);
+	});
+
+	test("a watcher request that opens inside the window gives no settled push (D25); an expired or answered one does", async () => {
+		const open = (sessionId: string, over: Record<string, unknown>) =>
+			getDb()
+				.insert(aiHitlRequests)
+				.values({ proposalId: `p-${sessionId}`, sessionId, status: "awaiting_reply", ...over })
+				.execute();
+		await mkSession("hitl-open");
+		await mkSession("hitl-expired");
+		await mkSession("hitl-answered");
+		record();
+		for (const id of ["hitl-open", "hitl-expired", "hitl-answered"]) {
+			await processHookEvent(hook(id, "Stop"), "claude_code");
+		}
+		await open("hitl-open", { expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+		await open("hitl-expired", { expiresAt: new Date(Date.now() - 1_000).toISOString() });
+		await open("hitl-answered", { status: "applied" });
+		await clock.advance(SETTLE_MS + 1);
+		await ticks();
+		expect(
+			seen
+				.filter((e) => e.type === "turn_completed")
+				.map((e) => (e as { sessionId: string }).sessionId)
+				.sort(),
+		).toEqual(["hitl-answered", "hitl-expired"]);
 	});
 });

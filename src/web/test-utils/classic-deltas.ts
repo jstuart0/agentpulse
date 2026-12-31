@@ -296,6 +296,40 @@ export const ALLOWED_CLASSIC_DELTAS: readonly ClassicDelta[] = [
 			),
 	},
 	{
+		id: "notification-opt-in-rows",
+		golden: "settings",
+		reason:
+			"Notification noise: Settings > Appearance gains two browser-local switches, 'Notify on every turn' and 'Notify when a session starts', after the project colour row.",
+		apply: (text) => {
+			const row = (LABEL: string, DETAIL: string) =>
+				[
+					`<div class="flex items-center justify-between gap-4 border-t border-border pt-4 mt-4">`,
+					"<div>",
+					`<p class="text-sm text-foreground">${LABEL}</p>`,
+					`<p class="text-xs text-muted-foreground">${DETAIL}</p>`,
+					"</div>",
+					`<button type="button" role="switch" aria-checked="false" aria-label="${LABEL}" class="relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-ring" style="background-color:hsl(var(--muted))">`,
+					`<span class="inline-block h-4 w-4 rounded-full bg-card border border-border transition-transform" style="transform:translateX(4px)">`,
+					"</span>",
+					"</button>",
+					"</div>",
+					"",
+				].join("\n");
+			const rows =
+				row(
+					"Notify on every turn",
+					"Notify each time an agent stops, instead of once it’s your turn. This browser only.",
+				) +
+				row(
+					"Notify when a session starts",
+					"Show a notification for each new session. This browser only.",
+				);
+			const anchor = text.indexOf("Project color tint");
+			const end = text.indexOf("</section>", anchor);
+			return `${text.slice(0, end)}${rows}${text.slice(end)}`;
+		},
+	},
+	{
 		id: "H4-no-sessions-nav-item",
 		golden: "shell",
 		reason:

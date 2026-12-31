@@ -241,6 +241,15 @@ export const CAPABILITY_FEATURES: readonly CapabilityFeature[] = [
 		proof: { kind: "route", method: "POST", path: "/update/check" },
 		value: true,
 	},
+	{
+		// The "Your turn" push is sent once, after the agent has settled, and an every-turn push (`turn_ended`) is a
+		// separate opt-in. Same availability as every push feature: a configured relay.
+		name: "settledTurnPush",
+		proof: { kind: "route", method: "POST", path: "/devices/:id/test" },
+		value: true,
+		pushEvents: ["turn_ended"],
+		isAvailable: (snapshot) => snapshot.push.available,
+	},
 ];
 
 /** What the availability checks may look at; read once per request. */

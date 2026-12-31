@@ -9,6 +9,7 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ### Upgrade notes
 
+- Server-only, no migration, and single replica. The settled "Your turn" push keeps its candidates in memory, so a restart drops the ones armed in the last window. An app that hasn't been updated still gets the "Your turn" push (now at normal level, once the agent has settled) and nothing new.
 - **The Current layout is now the default**, for everyone who hasn't chosen one. Anyone can go back in Settings → Appearance (or the mobile drawer), and Classic stays available. A stored choice always wins.
 - Migration `0029_ui_layout_reports`, both dialects, applied at boot: new tables `ui_layout_reports` and `ui_layout_counters` (which layout, and for Current which session list, each person or key last used; capped at 10,000 rows and pruned after 30 days, even with event retention off). Only the server needs upgrading. Rolling back below it leaves the tables in place. See [Upgrading to migration 0029](deploy/k8s/README.md#upgrading-to-migration-0029-sqlite-and-postgres-layout-reports).
   - The migration is unreleased and was edited in place to add `session_list`: a development database that already ran an earlier 0029 needs its two tables dropped before the next start.
@@ -16,6 +17,17 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 - **Fixed:** a successful telemetry ping no longer fails afterwards writing a null `telemetry:last_error` (the value column is NOT NULL), which made `sendTelemetryNow` report an error for a ping that had been sent.
 - Migration `0028_analysis_worklog_edits`, both dialects, applied at boot: new tables `analysis_worklog_edits` and `analysis_worklog_standing`, and the column `ai_analysis_runs.last_edit_version`. Only the server needs upgrading.
 - Rolling back below it requires deleting the rows of both new tables first, which destroys every saved edit. See [Upgrading to migration 0028](deploy/k8s/README.md#upgrading-to-migration-0028-sqlite-and-postgres-work-log-editing).
+
+### Added (notification noise)
+
+- **Every-turn push is its own opt-in.** A new category `TURN_ENDED` (event `turn_ended`, off by default, at most 5 an hour per session) is sent at once on every finished turn of a hook-reporting agent or a managed session, to devices that turn it on. New capability `settledTurnPush`. No payload member was added.
+- Environment variables `AGENTPULSE_PUSH_TURN_SETTLE_MS` (30000) and `AGENTPULSE_PUSH_TURN_PENDING_SETTLE_MS` (600000).
+
+### Changed (notification noise)
+
+- **⚠ "Your turn" is sent once, after the agent has settled, at normal level.** `turn_completed` / `NEEDS_YOU_TURN` used to fire on every Stop at time-sensitive level. It now waits about 30 seconds after the agent stops, or up to 10 minutes while its subagents or scheduled work are reported in flight, and is skipped when you've answered, started a new turn, or the session is waiting on a permission or a watcher request. Best effort: an agent that reports no pending work (Codex, OpenCode, managed sessions, an older Claude Code) can get it early. A device that gets the every-turn push for a turn doesn't also get "Your turn" for it. A session ending sends it at once.
+- **The dashboard follows the same rule in a hidden tab.** It says "<name>: your turn" once the turn settles, and "<name> needs your approval" or "<name> needs your reply" when a permission wait or a watcher request opens. The needs-approval and needs-reply alerts are on by default. Two browser-local opt-ins, both off by default and kept in this browser only, change the rest: "Notify on every turn" swaps the settled notice for a "stopped" one on each turn, and "Notify when a session starts" turns on the "New session" notification. In team mode a tab alerts only for the viewer's own sessions.
+- **New WebSocket frame `turn_settled`, body `{ sessionId }` and nothing else.** The server sends it when a turn settles (the same moment as the "Your turn" push, whether or not push is set up). It goes only to web readers who can read the session: in solo mode every web socket, in team mode only a reader of that session, and never to a mobile socket. The dashboard uses it to show the hidden-tab "your turn" notice.
 
 ### Added (UI usability campaign)
 

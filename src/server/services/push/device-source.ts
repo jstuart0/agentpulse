@@ -14,6 +14,7 @@ import {
 	sessions,
 	users,
 } from "../../db/schema/index.js";
+import { hasLiveOpenHitl } from "../ai/hitl-service.js";
 import type { ThreadOwner } from "../ask/thread-ownership.js";
 import type {
 	EligibleDevice,
@@ -21,6 +22,7 @@ import type {
 	PushSubjectReader,
 	SubjectOwner,
 } from "./push-targets.js";
+import type { SettleRowState } from "./turn-settle.js";
 import type { DevicePrefs, PushDevice, QuietHours, SessionSnapshot } from "./types.js";
 
 type DeviceRow = typeof mobileDevices.$inferSelect;
@@ -208,4 +210,37 @@ export async function readSessionSnapshot(sessionId: string): Promise<SessionSna
 		.where(eq(sessions.sessionId, sessionId))
 		.limit(1);
 	return row ? { ...row, ownerUserId: row.ownerUserId ?? null } : null;
+}
+
+/**
+ * The reads behind a settled "Your turn": the columns the fire-time check judges, and whether the session holds
+ * an open permission or approval wait or a live watcher (HITL) request, either of which is a louder alert's job
+ * (D25). Null when the session is gone.
+ */
+export async function readSettleState(sessionId: string): Promise<SettleRowState | null> {
+	const [row] = await getDb()
+		.select({
+			isWorking: sessions.isWorking,
+			lastAgentTurnCompletedAt: sessions.lastAgentTurnCompletedAt,
+			lastUserAcknowledgedAt: sessions.lastUserAcknowledgedAt,
+			status: sessions.status,
+			isArchived: sessions.isArchived,
+			metadata: sessions.metadata,
+		})
+		.from(sessions)
+		.where(eq(sessions.sessionId, sessionId))
+		.limit(1);
+	if (!row) return null;
+	const wait = (row.metadata as Record<string, unknown> | null)?.permissionWait as
+		| { ids?: unknown; anon?: unknown }
+		| undefined;
+	const waitingOn = (Array.isArray(wait?.ids) ? wait.ids.length : 0) + (Number(wait?.anon) || 0);
+	return {
+		isWorking: row.isWorking,
+		lastAgentTurnCompletedAt: row.lastAgentTurnCompletedAt ?? null,
+		lastUserAcknowledgedAt: row.lastUserAcknowledgedAt ?? null,
+		status: row.status,
+		isArchived: row.isArchived,
+		hasOpenWait: waitingOn > 0 || (await hasLiveOpenHitl(sessionId)),
+	};
 }

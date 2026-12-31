@@ -46,6 +46,8 @@ import { constrainForkRowContent, normalizeForkRowPayload } from "./fork-call-ro
 import { redactShortForStorage } from "./ingest-redaction.js";
 import { cleanMachineName } from "./machine-name.js";
 import { generateSessionName } from "./name-generator.js";
+import { ANON_ORIGIN, dispatchEvent } from "./push/dispatch.js";
+import { cancelSettle, noteStop } from "./push/turn-settle.js";
 import { ownerForNewSession } from "./session-attribution.js";
 import { mapSessionDto } from "./session-dto.js";
 import {
@@ -712,7 +714,10 @@ export async function appendManagedSessionEvents(
 	const prepared = await prepareManagedEvents(supervisorId, sessionId, events);
 	const stored = await insertNormalizedEvents(sessionId, prepared, { sender: `s:${supervisorId}` });
 	// No delivery id means no receipt transaction to ride: the update follows the insert.
-	await applyManagedTurnBoundaries(getDb(), sessionId, prepared, { late: options.late === true });
+	const boundary = await applyManagedTurnBoundaries(getDb(), sessionId, prepared, {
+		late: options.late === true,
+	});
+	if (options.late !== true) announceManagedBoundary(sessionId, boundary);
 	return stored;
 }
 
@@ -730,7 +735,8 @@ export async function appendManagedSessionDelivery(
 	options: { late?: boolean } = {},
 ): Promise<ManagedInsertResult> {
 	const prepared = await prepareManagedEvents(supervisorId, sessionId, events);
-	return insertManagedEvents(
+	let boundary: ManagedBoundary | null = null;
+	const result = await insertManagedEvents(
 		sessionId,
 		prepared,
 		{ senderId: supervisorId, ...delivery },
@@ -739,11 +745,58 @@ export async function appendManagedSessionDelivery(
 			// Inside the receipt transaction, on the batch as sent: a row the window dropped still counts.
 			// The production update always runs first; a test's seam is added after it, never instead of it.
 			afterRows: async (tx) => {
-				await applyManagedTurnBoundaries(tx, sessionId, prepared, { late: options.late === true });
+				boundary = await applyManagedTurnBoundaries(tx, sessionId, prepared, {
+					late: options.late === true,
+				});
 				await deps?.afterRows?.(tx);
 			},
 		},
 	);
+	// Only now has the transaction committed, and never for a replay (afterRows didn't run) or a rollback (it threw).
+	if (!result.replay && options.late !== true) announceManagedBoundary(sessionId, boundary);
+	return result;
+}
+
+/** A managed turn change that was written: what it was and when (the stamp the row carries). */
+export interface ManagedBoundary {
+	change: TurnChange;
+	at: string;
+}
+
+const MAX_TURN_SEQUENCES = 10_000;
+const turnSequences = new Map<string, number>();
+
+/** A per-session counter that only goes up, so two turn ends in one millisecond still get distinct identities. */
+function nextTurnSequence(sessionId: string): number {
+	const next = (turnSequences.get(sessionId) ?? 0) + 1;
+	turnSequences.delete(sessionId);
+	turnSequences.set(sessionId, next);
+	if (turnSequences.size > MAX_TURN_SEQUENCES) {
+		const oldest = turnSequences.keys().next().value;
+		if (oldest !== undefined) turnSequences.delete(oldest);
+	}
+	return next;
+}
+
+/**
+ * The push side of a managed turn change, called once the write behind it has committed. A turn end arms
+ * "Your turn" (best effort: a managed runtime reports nothing about work still in flight) and sends the
+ * every-turn push; a start, an interrupt or a stop cancels. The person-interrupted end is not a finish.
+ */
+function announceManagedBoundary(sessionId: string, boundary: ManagedBoundary | null): void {
+	if (!boundary) return;
+	if (boundary.change !== "end") {
+		cancelSettle(sessionId);
+		return;
+	}
+	const turnKey = `m${Date.parse(boundary.at)}-${nextTurnSequence(sessionId)}`;
+	noteStop(sessionId, {
+		stopAt: boundary.at,
+		turnKey,
+		pending: "unknown",
+		origin: ANON_ORIGIN,
+	});
+	void dispatchEvent({ type: "turn_ended", sessionId, turnKey }, ANON_ORIGIN);
 }
 
 /** The slice of an event the turn rules read; a NormalizedEvent satisfies it. */
@@ -811,6 +864,9 @@ function turnChangeOf(
  * event clears the working flag and the turn start. A takeover fork's turn events carry the Claude marker and
  * move the row exactly as a Codex turn's do.
  *
+ * Returns the change that was written (null when nothing was), and does nothing else: a caller acts on it
+ * after its own commit, and not at all for a replay, a late report or a rollback.
+ *
  * Statements: none for a batch with no relevant event (a launched Claude's prompt or completion lacks the
  * marker, so no agent-type read is needed to decide that); one guarded UPDATE otherwise. That includes
  * ManagedSessionStopped, which carries no marker and clears working on either agent's row. The guard keeps
@@ -824,10 +880,10 @@ export async function applyManagedTurnBoundaries(
 	sessionId: string,
 	incoming: readonly TurnBoundaryEvent[],
 	options: { late: boolean },
-): Promise<void> {
+): Promise<ManagedBoundary | null> {
 	let last: { change: TurnChange; agent: TurnAgent | null } | null = null;
 	for (const event of incoming) last = turnChangeOf(event, options.late) ?? last;
-	if (last === null) return;
+	if (last === null) return null;
 	// A Claude turn marker moves only a takeover fork's row. A launched Claude's own hooks own its working
 	// state, so the same marker on one of those changes nothing (the supervisor that owns it has no reason to
 	// send it). Read from the launch, which only a launch request writes; one extra statement, only for a batch
@@ -838,7 +894,9 @@ export async function applyManagedTurnBoundaries(
 			.from(launchRequests)
 			.where(eq(launchRequests.launchCorrelationId, sessionId))
 			.limit(1);
-		if ((launch?.metadata as Record<string, unknown> | null)?.boundObservedSession !== true) return;
+		if ((launch?.metadata as Record<string, unknown> | null)?.boundObservedSession !== true) {
+			return null;
+		}
 	}
 
 	const now = new Date().toISOString();
@@ -869,7 +927,7 @@ export async function applyManagedTurnBoundaries(
 			: last.agent === "claude_code"
 				? sql`= 'claude_code'`
 				: sql`= 'codex_cli'`;
-	await db
+	const written = await db
 		.update(sessions)
 		.set(updates)
 		.where(
@@ -877,7 +935,11 @@ export async function applyManagedTurnBoundaries(
 				eq(sessions.sessionId, sessionId),
 				sql`coalesce((select ${launchRequests.agentType} from ${launchRequests} where ${launchRequests.launchCorrelationId} = ${sessions.sessionId}), ${sessions.agentType}) ${agents}`,
 			),
-		);
+		)
+		.returning({ id: sessions.id });
+	// Nothing was written (another runtime's session, or no row): nothing changed, so nothing is announced.
+	if (written.length === 0) return null;
+	return { change: last.change, at: now };
 }
 
 /** The launch's agent type outranks the session row's (a hook can create the row first, choosing its own). */

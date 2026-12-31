@@ -1,6 +1,11 @@
 import { EventEmitter } from "node:events";
 import type { Session, SessionEvent, WsMessageType } from "../../shared/types.js";
-import { type InboxChangeSubject, broadcast, broadcastInboxChanged } from "../ws/handler.js";
+import {
+	type InboxChangeSubject,
+	broadcast,
+	broadcastInboxChanged,
+	broadcastTurnSettled,
+} from "../ws/handler.js";
 import type { Boundary } from "./ai/turn-identity.js";
 import { mapSessionDto } from "./session-dto.js";
 
@@ -70,6 +75,22 @@ export function notifyInboxChanged(subject: InboxChangeSubject): void {
 		.catch((err) => {
 			console.error(
 				"[ws] inbox_changed broadcast failed",
+				err instanceof Error ? err.name : "unknown",
+			);
+		})
+		.finally(() => pendingInboxBroadcasts.delete(sent));
+	pendingInboxBroadcasts.add(sent);
+}
+
+/**
+ * A session's turn settled: tell the web dashboards allowed to see it. Fire-and-forget, like `notifyInboxChanged`.
+ * The settle module calls it through its listener (wired in `index.ts`), whether or not push is configured.
+ */
+export function notifyTurnSettled(sessionId: string): void {
+	const sent: Promise<void> = broadcastTurnSettled(sessionId)
+		.catch((err) => {
+			console.error(
+				"[ws] turn_settled broadcast failed",
 				err instanceof Error ? err.name : "unknown",
 			);
 		})

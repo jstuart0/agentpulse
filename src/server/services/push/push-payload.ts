@@ -44,7 +44,8 @@ interface CategoryRule {
 }
 
 const RULES: Record<PushEvent["type"], CategoryRule> = {
-	turn_completed: { category: "NEEDS_YOU_TURN", level: "time-sensitive", defaultOn: true },
+	turn_completed: { category: "NEEDS_YOU_TURN", level: "active", defaultOn: true },
+	turn_ended: { category: "TURN_ENDED", level: "active", defaultOn: false },
 	permission_wait: { category: "NEEDS_YOU_PERMISSION", level: "time-sensitive", defaultOn: true },
 	session_failed: { category: "SESSION_FAILED", level: "active", defaultOn: true },
 	session_completed: { category: "SESSION_COMPLETED", level: "passive", defaultOn: false },
@@ -146,7 +147,11 @@ export function dedupeKeyFor(event: PushEvent): string {
 	if (category === "SESSION_FAILED" || category === "SESSION_COMPLETED") {
 		return `${category}|${sessionKeyFor(event)}`;
 	}
-	return `${event.type}|${primaryIdFor(event)}`;
+	const base = `${event.type}|${primaryIdFor(event)}`;
+	// Two finishes of one session are two events: the turn's own identity keeps them apart.
+	return (event.type === "turn_completed" || event.type === "turn_ended") && event.turnKey
+		? `${base}|${event.turnKey}`
+		: base;
 }
 
 export function primaryIdFor(event: PushEvent): string {

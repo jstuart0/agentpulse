@@ -29,6 +29,7 @@ import {
 	notifySessionUpdated,
 	notifyWatcherWake,
 } from "../services/notifier.js";
+import { setIngestQueueProbe } from "../services/push/turn-settle.js";
 import { getSession } from "../services/session-tracker.js";
 import { bumpUsageCounter } from "../services/session-usage-counters.js";
 import { ingestUsage, usageBodySessionId } from "../services/session-usage-ingest.js";
@@ -96,6 +97,12 @@ function enqueueSessionTask(sessionId: string, task: () => Promise<void>): void 
 		}
 	});
 }
+
+/** True while a hook for this session is queued or running: a "Your turn" push judged now might be about to go stale. */
+export function isSessionQueueBusy(sessionId: string): boolean {
+	return sessionTaskQueues.has(sessionId);
+}
+setIngestQueueProbe(isSessionQueueBusy);
 
 /** Reset for tests only — do not call in production code. */
 export function _resetSessionQueuesForTest(): void {

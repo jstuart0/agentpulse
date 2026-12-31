@@ -11,7 +11,15 @@ import { describe, expect, test } from "bun:test";
 import { hitlOpenedEvent } from "../ai/runner.js";
 import { MAX_PLAINTEXT_BYTES, fitPayload } from "./hpke-seal.js";
 import type { PushPayload } from "./hpke-seal.js";
-import { MAX_TITLE_CHARS, PushPayloadSchema, buildPushPayload } from "./push-payload.js";
+import {
+	MAX_TITLE_CHARS,
+	PushPayloadSchema,
+	baseLevelFor,
+	buildPushPayload,
+	categoryFor,
+	dedupeKeyFor,
+	isCategoryEnabled,
+} from "./push-payload.js";
 import type { DevicePrefs, PushDevice, PushEvent } from "./types.js";
 
 const ID64 = "a".repeat(64);
@@ -189,5 +197,46 @@ describe("the sealed size", () => {
 			);
 		}
 		expect(fitted.payload.proposalCount).toBe(3);
+	});
+});
+
+describe("rules and turn dedupe keys", () => {
+	test("Your turn is on at normal level, every turn is off at normal level, and neither is time-sensitive", () => {
+		const settled: PushEvent = { type: "turn_completed", sessionId: "s1" };
+		const every: PushEvent = { type: "turn_ended", sessionId: "s1" };
+		expect([
+			categoryFor(settled),
+			baseLevelFor(settled),
+			isCategoryEnabled({}, "NEEDS_YOU_TURN"),
+		]).toEqual(["NEEDS_YOU_TURN", "active", true]);
+		expect([categoryFor(every), baseLevelFor(every), isCategoryEnabled({}, "TURN_ENDED")]).toEqual([
+			"TURN_ENDED",
+			"active",
+			false,
+		]);
+		expect(isCategoryEnabled({ categories: { TURN_ENDED: true } }, "TURN_ENDED")).toBe(true);
+		expect(baseLevelFor({ type: "permission_wait", sessionId: "s1" })).toBe("time-sensitive");
+	});
+
+	test("the dedupe key carries the turn's identity, so two finishes of one session are two events", () => {
+		for (const type of ["turn_completed", "turn_ended"] as const) {
+			const key = (turnKey?: string) =>
+				dedupeKeyFor({ type, sessionId: "s1", turnKey } as PushEvent);
+			expect(key("e1")).toBe(`${type}|s1|e1`);
+			expect(key("e1")).not.toBe(key("e2"));
+			expect(key()).toBe(`${type}|s1`);
+		}
+	});
+
+	test("the turn key never goes on the wire: the payload has no such member and still validates", () => {
+		for (const type of ["turn_completed", "turn_ended"] as const) {
+			const payload = build({ type, sessionId: "s1", turnKey: "e1" } as PushEvent);
+			expect("turnKey" in payload).toBe(false);
+			expect(JSON.stringify(payload)).not.toContain("e1");
+			expect(PushPayloadSchema.safeParse(payload).success).toBe(true);
+		}
+		expect(build({ type: "turn_ended", sessionId: "s1", turnKey: "e1" } as PushEvent).cat).toBe(
+			"TURN_ENDED",
+		);
 	});
 });

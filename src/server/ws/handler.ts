@@ -326,8 +326,34 @@ export async function broadcastInboxChanged(subject: InboxChangeSubject): Promis
 		type: "inbox_changed",
 		data: { at: new Date().toISOString() },
 	});
+	await sendToPermittedReaders(message, subject, { skipMobile: false, denyUnknownOwner: false });
+}
+
+/**
+ * Tells web dashboards a session's turn has settled ("it's your turn"). The frame is `{sessionId}` and nothing
+ * else, and it never reaches a phone (a phone has its own push). `broadcast()` would hand it to every web-profile
+ * socket, restricted ones included, so this filters per client: a restricted socket hears it in solo mode, and in
+ * team mode only when its reader may read the session; an unknown session is heard by no restricted socket.
+ */
+export async function broadcastTurnSettled(sessionId: string): Promise<void> {
+	const message = JSON.stringify({ type: "turn_settled", data: { sessionId } });
+	await sendToPermittedReaders(
+		message,
+		{ sessionId },
+		{ skipMobile: true, denyUnknownOwner: true },
+	);
+}
+
+/** Sends one serialized frame to each socket on the sessions channel that may hear a change to `subject`. */
+async function sendToPermittedReaders(
+	message: string,
+	subject: InboxChangeSubject,
+	opts: { skipMobile: boolean; denyUnknownOwner: boolean },
+): Promise<void> {
 	const listening = [...clients.values()].filter(
-		(client) => client.channels.has("sessions") || client.channels.has("*"),
+		(client) =>
+			(client.channels.has("sessions") || client.channels.has("*")) &&
+			!(opts.skipMobile && client.profile === "mobile"),
 	);
 	let owner: { ownerUserId?: string | null } | undefined;
 	let ownerRead = false;
@@ -343,6 +369,7 @@ export async function broadcastInboxChanged(subject: InboxChangeSubject): Promis
 						owner = await sessionOwnerForInbox(subject.sessionId);
 						ownerRead = true;
 					}
+					if (opts.denyUnknownOwner && !owner) continue;
 					if (!canReadSession(reader.actor, owner ?? {})) continue;
 				}
 			}
