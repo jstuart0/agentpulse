@@ -420,6 +420,7 @@ describe("operational=waiting composed with owner and q", () => {
 });
 
 interface StatsBody {
+	attention: { blocked: number; yourTurn: number; unknown: number; truncated: boolean };
 	ownerScope: { kind: string; userId?: string };
 	hostFilter: { kind: string };
 	total: number;
@@ -523,6 +524,7 @@ describe("GET /sessions/stats?owner=", () => {
 			byAgentType: { claude_code: 1, codex_cli: 1, copilot_cli: 0, opencode: 0 },
 			truncated: false,
 			operational: { waiting: 1, working: 1, idle: 1, error: 1 },
+			attention: { blocked: 0, yourTurn: 1, unknown: 0, truncated: false },
 			// ended today: the completed row and the archived one; the failed one
 			completedToday: 2,
 			failedToday: 1,
@@ -549,6 +551,7 @@ describe("GET /sessions/stats?owner=", () => {
 			byAgentType: { claude_code: 4, codex_cli: 1, copilot_cli: 0, opencode: 0 },
 			truncated: false,
 			operational: { waiting: 1, working: 4, idle: 1, error: 1 },
+			attention: { blocked: 0, yourTurn: 1, unknown: 0, truncated: false },
 			completedToday: 5,
 			failedToday: 1,
 			launchesToday: 0,

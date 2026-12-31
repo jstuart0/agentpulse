@@ -14,15 +14,21 @@ import {
 	COMPLETED_DISMISSAL_SEC,
 	LATE_UPDATE_MAX_WAIT_MS,
 	LATE_UPDATE_QUIET_MS,
+	LEGACY_RELAY_MS,
 	LiveActivityPublisher,
 	type LiveActivityRow,
+	PUBLISHER_INTERVAL_MS,
 	type SessionView,
 } from "./live-activity-publisher.js";
+import { PushService } from "./push-service.js";
 import type { ActivityOutcome, ActivityUpdate } from "./push-service.js";
 import type { EligibleDevice } from "./push-targets.js";
+import type { LiveActivityRequest, RelayResult } from "./relay-client.js";
 import type { PushDevice } from "./types.js";
 
 const T0 = Date.UTC(2026, 0, 15, 12, 0, 0);
+
+type PublisherService = ConstructorParameters<typeof LiveActivityPublisher>[0]["service"];
 
 const device = (id: string, userId: string): PushDevice => ({
 	id,
@@ -65,12 +71,15 @@ class Harness {
 	readOwnersError: Error | null = null;
 	warnings: { message: string; fields?: Record<string, unknown> }[] = [];
 	timers: { fn: () => void; due: number; cancelled: boolean }[] = [];
+	watcherOpen = false;
+	watcherLookup: (sessionId: string) => Promise<boolean> = async () => this.watcherOpen;
 	publisher: LiveActivityPublisher;
 
-	constructor() {
+	constructor(realService?: (clock: { now: () => number }) => PublisherService) {
 		this.devices.set("phone", { device: device("phone", "alice"), role: "member" });
 		this.publisher = new LiveActivityPublisher({
-			service: {
+			readWatcherOpen: (id) => this.watcherLookup(id),
+			service: realService?.({ now: () => this.now }) ?? {
 				sendActivityUpdate: async (d, update) => {
 					this.sent.push({ deviceId: d.id, update });
 					const status = this.outcome(d.id);
@@ -785,5 +794,392 @@ describe("a relay that says the activity is not there", () => {
 		h.rejectError = "payload_too_large";
 		for (let i = 0; i < 4; i++) await flushOnce();
 		expect(h.ended).toEqual([]);
+	});
+});
+
+// ── the `attention` key, through the real PushService ──────────────────────────
+
+/** A relay that records every Live Activity post and answers from a script. */
+class FakeRelay {
+	posts: Array<{ token: string; request: LiveActivityRequest }> = [];
+	script: (token: string, request: LiveActivityRequest) => RelayResult = () => ({
+		kind: "accepted",
+		pushId: null,
+	});
+	/** Refuses any state that carries `attention`, as a relay that predates the key does. */
+	refuseKey = false;
+
+	poster = {
+		postAlert: async (): Promise<RelayResult> => ({ kind: "accepted", pushId: null }),
+		postLiveActivity: async (token: string, request: LiveActivityRequest): Promise<RelayResult> => {
+			this.posts.push({ token, request });
+			if (this.refuseKey && "attention" in request.contentState) {
+				return { kind: "rejected", status: 400, error: "invalid_content_state" };
+			}
+			return this.script(token, request);
+		},
+	};
+
+	states() {
+		return this.posts.map((p) => p.request.contentState as Record<string, unknown>);
+	}
+	keyed() {
+		return this.states().map((s) => ("attention" in s ? s.attention : null));
+	}
+}
+
+function realHarness() {
+	const relay = new FakeRelay();
+	let service: PushService | null = null;
+	const harness = new Harness((clock) => {
+		service = new PushService({
+			relay: relay.poster,
+			revocations: {
+				tokenRejected: () => undefined,
+				deviceGone: () => undefined,
+				activityGone: () => undefined,
+			},
+			readSendToken: (stored: string) => stored,
+			clock,
+			logger: { info: () => undefined, warn: () => undefined },
+		} as never);
+		return service;
+	});
+	harness.publisher.start();
+	return { h: harness, relay, service: service as unknown as PushService };
+}
+
+const turnEnded = new Date(T0 - 60_000).toISOString();
+const WAITING_PERMISSION = {
+	operationalStatus: "waiting",
+	status: "active",
+	isWorking: true,
+	metadata: { permissionWait: { ids: ["t1"], anon: 0, prevStatus: null } },
+} as unknown as Partial<Session>;
+const WAITING_TURN = {
+	operationalStatus: "waiting",
+	status: "active",
+	isWorking: false,
+	metadata: {},
+	lastAgentTurnCompletedAt: turnEnded,
+	lastUserAcknowledgedAt: null,
+} as unknown as Partial<Session>;
+const WORKING = {
+	operationalStatus: "working",
+	status: "active",
+	isWorking: true,
+	metadata: {},
+} as unknown as Partial<Session>;
+
+/** Follows a waiting-for-permission session, so the first state carries `attention: "blocked"`. */
+const WAITING_VIEW: SessionView = {
+	ownerUserId: "alice",
+	status: "waiting",
+	toolCount: 3,
+	archived: false,
+	attention: "blocked",
+	watcherOpen: false,
+};
+
+describe("attention on the Live Activity state", () => {
+	test("attention: a permission wait sends blocked, a turn sends yourTurn, working sends no key", async () => {
+		const { h, relay } = realHarness();
+		await h.publisher.follow(h.row());
+		expect(relay.keyed()).toEqual([null]);
+
+		h.updated(WAITING_PERMISSION);
+		await h.settle();
+		h.updated(WORKING);
+		await h.settle();
+		h.updated(WAITING_TURN);
+		await h.settle();
+		expect(relay.states().map((s) => s.status)).toEqual([
+			"working",
+			"waiting",
+			"working",
+			"waiting",
+		]);
+		expect(relay.keyed()).toEqual([null, "blocked", null, "yourTurn"]);
+		expect(Object.keys(relay.states()[2] as object).sort()).toEqual([
+			"status",
+			"statusSince",
+			"toolCount",
+			"trace",
+		]);
+	});
+
+	test("attention: an open request, then an ordinary frame, stays blocked; a decline frame goes back to yourTurn", async () => {
+		const { h, relay } = realHarness();
+		h.session = { ...WAITING_VIEW, attention: "yourTurn" };
+		await h.publisher.follow(h.row());
+		expect(relay.keyed()).toEqual(["yourTurn"]);
+
+		h.watcherOpen = true;
+		h.updated(WAITING_TURN); // the request opened: an ordinary frame, no status change
+		await h.settle();
+		expect(relay.keyed()).toEqual(["yourTurn", "blocked"]);
+
+		h.updated(WAITING_TURN); // another ordinary frame while it is still open
+		await h.settle();
+		expect(relay.keyed()).toEqual(["yourTurn", "blocked"]);
+
+		h.watcherOpen = false; // declined
+		h.updated(WAITING_TURN);
+		await h.settle();
+		expect(relay.keyed()).toEqual(["yourTurn", "blocked", "yourTurn"]);
+	});
+
+	test("attention: a lookup that fails keeps what was known, and a frame whose lookup is overtaken sends nothing", async () => {
+		const { h, relay } = realHarness();
+		h.session = { ...WAITING_VIEW, attention: "yourTurn" };
+		await h.publisher.follow(h.row());
+		const older: { resolve: (open: boolean) => void } = { resolve: () => undefined };
+		const newer: { resolve: (open: boolean) => void } = { resolve: () => undefined };
+		const pending = [older, newer];
+		h.watcherLookup = () =>
+			new Promise<boolean>((resolve) => {
+				(pending.shift() as typeof older).resolve = resolve;
+			});
+		h.updated(WAITING_TURN); // the older update
+		h.updated(WAITING_TURN); // the newer update
+		await h.settle();
+		newer.resolve(false); // the newer lookup answers first: nothing changed, nothing to send
+		await h.settle();
+		older.resolve(true); // the older answers last, with a state the newer already replaced
+		await h.settle();
+		expect(relay.keyed()).toEqual(["yourTurn"]);
+	});
+
+	test("attention: two updates whose lookups resolve in reverse order leave the newer state", async () => {
+		const { h, relay } = realHarness();
+		h.session = { ...WAITING_VIEW, attention: "yourTurn" };
+		await h.publisher.follow(h.row());
+		const resolvers: Array<(open: boolean) => void> = [];
+		h.watcherLookup = () => new Promise<boolean>((resolve) => resolvers.push(resolve));
+		h.updated(WAITING_TURN); // older: will learn the request is open
+		h.updated(WAITING_TURN); // newer: will learn it was declined already
+		await h.settle();
+		resolvers[1]?.(true); // the newer is the one that sees an open request (it started later)
+		await h.settle();
+		resolvers[0]?.(false); // the older resolves afterwards, with a stale answer
+		await h.settle();
+		expect(relay.keyed()).toEqual(["yourTurn", "blocked"]);
+		// Nor does the stale answer linger in the tracker: the next trace update still says blocked.
+		h.toolEvent();
+		h.now += BUCKET_MS;
+		await h.publisher.tick();
+		await h.settle();
+		expect(relay.keyed()).toEqual(["yourTurn", "blocked", "blocked"]);
+	});
+
+	test("attention: a lookup that throws leaves the earlier answer in place", async () => {
+		const { h, relay } = realHarness();
+		h.session = { ...WAITING_VIEW, attention: "blocked", watcherOpen: true };
+		await h.publisher.follow(h.row());
+		h.watcherLookup = async () => {
+			throw new Error("db down");
+		};
+		h.updated(WAITING_PERMISSION);
+		await h.settle();
+		expect(relay.keyed()).toEqual(["blocked"]);
+		expect(h.warnings.some((w) => w.message === "live activity watcher lookup failed")).toBe(true);
+	});
+});
+
+describe("attention fallback when a relay refuses the key (D13)", () => {
+	const tick = async (h: Harness, ms: number) => {
+		h.now += ms;
+		await h.publisher.tick();
+		await h.settle();
+	};
+
+	test("attention: a refusal in settleAll keeps dirty; one keyless send comes at the first tick 15 s later, despite the 75 s floor", async () => {
+		const { h, relay } = realHarness();
+		relay.refuseKey = true;
+		h.session = WAITING_VIEW;
+		await h.publisher.follow(h.row());
+		expect(relay.keyed()).toEqual(["blocked"]);
+
+		await tick(h, PUBLISHER_INTERVAL_MS - 1_000); // not yet due
+		expect(relay.posts).toHaveLength(1);
+		await tick(h, 1_000);
+		expect(relay.posts).toHaveLength(2);
+		expect(relay.keyed()).toEqual(["blocked", null]);
+		expect(h.now - T0).toBeLessThan(BUCKET_MS);
+
+		// Done: nothing further, and the floor applies again (the retry's bypass was cleared when it sent).
+		h.toolEvent();
+		await tick(h, 15_000);
+		expect(relay.posts).toHaveLength(2);
+		await tick(h, BUCKET_MS);
+		expect(relay.posts).toHaveLength(3);
+	});
+
+	test("attention: the same refusal from flushTrace has no second send in that tick, and retries at the next", async () => {
+		const { h, relay } = realHarness();
+		h.session = WAITING_VIEW;
+		await h.publisher.follow(h.row());
+		expect(relay.keyed()).toEqual(["blocked"]);
+		relay.refuseKey = true;
+		h.toolEvent();
+		await tick(h, BUCKET_MS);
+		expect(relay.keyed()).toEqual(["blocked", "blocked"]);
+		expect(relay.posts).toHaveLength(2); // refused, and no keyless send in the same tick
+		await tick(h, PUBLISHER_INTERVAL_MS);
+		expect(relay.keyed()).toEqual(["blocked", "blocked", null]);
+		// The relay stays legacy for the hour: later states go out keyless without being refused first.
+		h.updated(WAITING_TURN);
+		await h.settle();
+		h.updated(WORKING);
+		await h.settle();
+		h.updated(WAITING_PERMISSION);
+		await h.settle();
+		expect(relay.keyed().slice(3)).toEqual([null, null, null]);
+		await tick(h, LEGACY_RELAY_MS + 1_000);
+		h.updated(WAITING_TURN);
+		await h.settle();
+		expect(relay.keyed().at(-1)).toBe("yourTurn");
+	});
+
+	test("attention: with the relay bucket exhausted the retry waits out the hold, then sends the latest state; a hold shorter than the floor ends at the next tick", async () => {
+		const { h, relay, service } = realHarness();
+		relay.refuseKey = true;
+		h.session = WAITING_VIEW;
+		const phone = (h.devices.get("phone") as { device: PushDevice }).device;
+		await h.publisher.follow(h.row());
+		expect(relay.posts).toHaveLength(1);
+		h.toolEvent();
+		h.toolEvent();
+		await tick(h, PUBLISHER_INTERVAL_MS - 1_000);
+		// Spend the device's relay budget with other activities, just before the retry is due.
+		for (let i = 0; i < 12; i++) {
+			await service.sendActivityUpdate(phone, {
+				slot: `other-${i}`,
+				generation: 1,
+				event: "update",
+				contentState: { status: "working" },
+			});
+		}
+		const before = relay.posts.length;
+		await tick(h, 1_000); // retry due, bucket empty: rate limited, so held
+		expect(relay.posts).toHaveLength(before);
+		await tick(h, PUBLISHER_INTERVAL_MS); // 15 s into a 30 s hold
+		expect(relay.posts).toHaveLength(before);
+		await tick(h, PUBLISHER_INTERVAL_MS); // the hold is over, and the 75 s floor is not
+		expect(relay.posts).toHaveLength(before + 1);
+		const last = relay.states().at(-1) as { toolCount: number } & Record<string, unknown>;
+		expect("attention" in last).toBe(false);
+		expect(last.toolCount).toBe(5); // the latest state, two tool events in
+		expect(h.now - T0).toBeLessThan(BUCKET_MS);
+	});
+
+	test("attention: an end drops a pending retry", async () => {
+		const { h, relay } = realHarness();
+		relay.refuseKey = true;
+		h.session = WAITING_VIEW;
+		await h.publisher.follow(h.row());
+		h.updated({ operationalStatus: "completed" } as Partial<Session>);
+		await h.settle();
+		const ends = relay.posts.filter((p) => p.request.event === "end");
+		expect(ends).toHaveLength(1);
+		expect("attention" in (ends[0]?.request.contentState ?? {})).toBe(false);
+		const count = relay.posts.length;
+		await tick(h, PUBLISHER_INTERVAL_MS * 2);
+		expect(relay.posts).toHaveLength(count);
+	});
+
+	test("attention: two devices both get the keyless state", async () => {
+		const { h, relay } = realHarness();
+		relay.refuseKey = true;
+		h.devices.set("ipad", { device: device("ipad", "alice"), role: "member" });
+		h.devices.set("ipad", {
+			device: { ...device("ipad", "alice"), sendTokenCiphertext: "ipad-token" },
+			role: "member",
+		});
+		h.session = WAITING_VIEW;
+		await h.publisher.follow(h.row("phone"));
+		await h.publisher.follow(h.row("ipad", "s1", "slot-2"));
+		await tick(h, PUBLISHER_INTERVAL_MS);
+		const keyless = relay.posts.filter((p) => !("attention" in p.request.contentState));
+		expect(new Set(keyless.map((p) => p.token))).toEqual(new Set(["stored", "ipad-token"]));
+	});
+
+	test("attention: invalid_content_state without the key, and a rate limit, never set legacy", async () => {
+		const { h, relay } = realHarness();
+		relay.script = () => ({ kind: "rejected", status: 400, error: "invalid_content_state" });
+		await h.publisher.follow(h.row()); // working: no key to blame
+		relay.script = () => ({ kind: "budget", budget: "activity", retryAfterSec: 1 });
+		h.updated(WAITING_PERMISSION);
+		await h.settle();
+		expect(relay.keyed()).toEqual([null, "blocked"]); // refused for the budget, key still sent
+		relay.script = () => ({ kind: "accepted", pushId: null });
+		await tick(h, 5_000);
+		h.updated(WORKING);
+		await h.settle();
+		h.updated(WAITING_TURN);
+		await h.settle();
+		expect(relay.keyed().at(-1)).toBe("yourTurn");
+	});
+
+	test("attention: mixed outcomes keep the bypass until a pass reaches every eligible device", async () => {
+		const { h, relay } = realHarness();
+		h.devices.set("ipad", {
+			device: { ...device("ipad", "alice"), sendTokenCiphertext: "ipad-token" },
+			role: "member",
+		});
+		relay.refuseKey = true;
+		await h.publisher.follow(h.row("phone"));
+		await h.publisher.follow(h.row("ipad", "s1", "slot-2"));
+		h.updated(WAITING_PERMISSION); // the phone is refused the key; the ipad is then sent keyless at once
+		await h.settle();
+		relay.posts.length = 0;
+		// Retry tick: the phone is sent; the ipad is over budget for 20 s (shorter than the floor).
+		relay.script = (token) =>
+			token === "ipad-token"
+				? { kind: "budget", budget: "activity", retryAfterSec: 20 }
+				: { kind: "accepted", pushId: null };
+		await tick(h, PUBLISHER_INTERVAL_MS);
+		expect(relay.posts.map((p) => p.token).sort()).toEqual(["ipad-token", "stored"]);
+		relay.posts.length = 0;
+		await tick(h, PUBLISHER_INTERVAL_MS); // 15 s into the 20 s hold
+		expect(relay.posts).toHaveLength(0);
+		relay.script = () => ({ kind: "accepted", pushId: null });
+		await tick(h, PUBLISHER_INTERVAL_MS); // past the hold: both devices again, keyless
+		expect(relay.posts.map((p) => p.token).sort()).toEqual(["ipad-token", "stored"]);
+		expect(relay.posts.every((p) => !("attention" in p.request.contentState))).toBe(true);
+		relay.posts.length = 0;
+		h.toolEvent();
+		await tick(h, PUBLISHER_INTERVAL_MS); // complete: the floor applies again
+		expect(relay.posts).toHaveLength(0);
+	});
+
+	test("attention: a sent device alongside a skipped one, and alongside a permanently rejected one, completes the retry", async () => {
+		for (const other of ["skipped", "rejected"] as const) {
+			const { h, relay } = realHarness();
+			h.devices.set("ipad", {
+				device: { ...device("ipad", "alice"), sendTokenCiphertext: "ipad-token" },
+				role: "member",
+			});
+			relay.refuseKey = true;
+			await h.publisher.follow(h.row("phone"));
+			await h.publisher.follow(h.row("ipad", "s1", "slot-2"));
+			h.updated(WAITING_PERMISSION);
+			await h.settle();
+			relay.posts.length = 0;
+			if (other === "skipped") {
+				(h.devices.get("ipad") as { device: PushDevice }).device.sendTokenCiphertext = "";
+			} else {
+				relay.script = (token) =>
+					token === "ipad-token"
+						? { kind: "rejected", status: 400, error: "bad_request" }
+						: { kind: "accepted", pushId: null };
+			}
+			await tick(h, PUBLISHER_INTERVAL_MS); // the retry: phone sent, ipad terminal
+			expect(relay.posts.some((p) => p.token === "stored")).toBe(true);
+			relay.posts.length = 0;
+			h.toolEvent();
+			await tick(h, PUBLISHER_INTERVAL_MS); // not retried again: the floor applies
+			expect({ other, posts: relay.posts.length }).toEqual({ other, posts: 0 });
+		}
 	});
 });

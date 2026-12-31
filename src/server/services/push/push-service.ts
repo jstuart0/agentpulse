@@ -253,7 +253,7 @@ export class WorkPool {
 interface PendingActivity {
 	device: PushDevice;
 	update: ActivityUpdate;
-	resolvers: ((outcome: ActivityOutcome) => void)[];
+	resolve: (outcome: ActivityOutcome) => void;
 }
 
 export class PushService {
@@ -283,6 +283,8 @@ export class PushService {
 	// The Live Activity line: one waiting entry per (device, slot), newest wins.
 	private readonly activityWaiting = new Map<string, PendingActivity>();
 	private activityRunning = 0;
+	/** The `device|slot` keys with a delivery in flight: one at a time per activity, so posts reach the relay in order. */
+	private readonly activityInFlight = new Set<string>();
 	private readonly activityBuckets = new LruMap<{ tokens: number; at: number }>(CATEGORY_MAX_KEYS);
 
 	/** Remembers how long the relay asked us to wait, so the next push isn't sent only to be refused again. */
@@ -616,8 +618,8 @@ export class PushService {
 
 	/**
 	 * A Live Activity update for one device. Updates for the same slot that are
-	 * still waiting are merged (the newest wins; an `end` is never overwritten by
-	 * an update), the device is held to the relay's own activity rate, and the work
+	 * still waiting are merged (the newest wins and holds the only waiter, the ones it
+	 * replaces resolve `coalesced` at once; an `end` is never overwritten by an update), the device is held to the relay's own activity rate, and the work
 	 * runs on its own workers.
 	 */
 	sendActivityUpdate(device: PushDevice, update: ActivityUpdate): Promise<ActivityOutcome> {
@@ -639,8 +641,11 @@ export class PushService {
 					resolve({ deviceId: device.id, slot, status: "coalesced" });
 					return;
 				}
+				// The newest update alone carries the delivery's outcome; the one it replaces is told now,
+				// so a burst behind a held post holds one waiter, not one per update.
+				waiting.resolve({ deviceId: device.id, slot, status: "coalesced" });
 				waiting.update = update;
-				waiting.resolvers.push(resolve);
+				waiting.resolve = resolve;
 			});
 		}
 		if (
@@ -662,7 +667,7 @@ export class PushService {
 			return Promise.resolve({ deviceId: device.id, slot, status: "rate_limited" });
 		}
 		return new Promise((resolve) => {
-			this.activityWaiting.set(key, { device, update, resolvers: [resolve] });
+			this.activityWaiting.set(key, { device, update, resolve });
 			this.pumpActivities();
 		});
 	}
@@ -682,11 +687,14 @@ export class PushService {
 	}
 
 	private pumpActivities(): void {
-		while (this.activityRunning < ACTIVITY_CONCURRENCY) {
-			const next = this.activityWaiting.entries().next();
-			if (next.done) return;
-			const [key, entry] = next.value;
+		// A key with a delivery in flight is skipped, and its next update stays in `activityWaiting`
+		// (where later updates merge into it) until that delivery settles. Other keys run up to the
+		// concurrency limit.
+		for (const [key, entry] of this.activityWaiting) {
+			if (this.activityRunning >= ACTIVITY_CONCURRENCY) return;
+			if (this.activityInFlight.has(key)) continue;
 			this.activityWaiting.delete(key);
+			this.activityInFlight.add(key);
 			this.activityRunning += 1;
 			this.deliverActivity(entry)
 				.catch((err: unknown): ActivityOutcome => {
@@ -697,10 +705,11 @@ export class PushService {
 					return { deviceId: entry.device.id, slot: entry.update.slot, status: "unavailable" };
 				})
 				.then((outcome) => {
-					for (const resolve of entry.resolvers) resolve(outcome);
+					entry.resolve(outcome);
 				})
 				.finally(() => {
 					this.activityRunning -= 1;
+					this.activityInFlight.delete(key);
 					this.pumpActivities();
 				});
 		}

@@ -58,6 +58,7 @@ import {
 	assertCanPinSession,
 	assertCanRenameSession,
 	bindIngestKey,
+	canReadSession,
 	judgeForeignKeyWrite,
 } from "../services/authorization.js";
 import { BindRefusal } from "../services/bind-refusal.js";
@@ -129,6 +130,7 @@ import {
 } from "../services/session-usage-aggregate.js";
 import { bumpUsageAccessVersion } from "../services/session-usage-version.js";
 import { resetUsage, usageDetailFor, usageSummariesFor } from "../services/session-usage.js";
+import { openWatcherSessionIds } from "../services/watcher-open.js";
 import { computeChecksum } from "../util/checksum.js";
 import { OwnTurnBusyError } from "../util/own-turn.js";
 import { InvalidAgentTypeQueryError, parseAgentTypeQuery } from "./agent-type-query.js";
@@ -468,6 +470,19 @@ async function withDetailUsage<T extends { ownerUserId?: string | null }>(
 }
 
 /**
+ * `watcherOpen` for the detail read, only for a caller who may read the session (S12): an
+ * unreadable session says nothing about its requests. One indexed read.
+ */
+async function watcherOpenFields(
+	c: Context,
+	sessionId: string,
+	ownerUserId: string | null,
+): Promise<{ watcherOpen?: boolean }> {
+	if (!canReadSession(await getRequestActor(c), { ownerUserId })) return {};
+	return { watcherOpen: (await openWatcherSessionIds([sessionId])).has(sessionId) };
+}
+
+/**
  * Tell every open dashboard the session changed, in the shape every other
  * session update takes (owner fields included, the recorded key never). A
  * session that no longer exists broadcasts nothing.
@@ -546,6 +561,32 @@ sessionsRouter.get("/sessions", async (c) => {
 			);
 		}
 		operational = operationalParam as ActiveOperationalStatus;
+	}
+
+	// S12: the Blocked set (an open permission wait or an open watcher request). Only `blocked` is
+	// defined; it is its own question, so it is not combined with a status, an operational filter or a
+	// projection.
+	const attentionParam = c.req.query("attention");
+	let attention: "blocked" | undefined;
+	if (attentionParam !== undefined) {
+		if (attentionParam !== "blocked") {
+			return c.json(
+				{ error: "invalid_attention", value: echoed(attentionParam), allowed: ["blocked"] },
+				400,
+			);
+		}
+		attention = "blocked";
+		const conflicting =
+			status !== undefined
+				? "status"
+				: operational
+					? "operational"
+					: c.req.query("fields") !== undefined
+						? "fields"
+						: undefined;
+		if (conflicting) {
+			return c.json({ error: "unsupported_combination", params: ["attention", conflicting] }, 400);
+		}
 	}
 
 	// The dashboard's tabs: exactly what the matching stats count describes. They
@@ -640,6 +681,8 @@ sessionsRouter.get("/sessions", async (c) => {
 			agentType,
 			projectId,
 			operational,
+			attention,
+			viewer: await getRequestActor(c),
 			q,
 			excludeScratch,
 			owner,
@@ -695,7 +738,11 @@ sessionsRouter.get("/sessions/stats", async (c) => {
 		if (groupBy === "host") {
 			return c.json({ ownerScope, hostFilter, ...(await getStatsByHost(options)) });
 		}
-		return c.json({ ownerScope, hostFilter, ...(await getStats(options)) });
+		return c.json({
+			ownerScope,
+			hostFilter,
+			...(await getStats({ ...options, viewer: await getRequestActor(c) })),
+		});
 	});
 });
 
@@ -854,6 +901,7 @@ sessionsRouter.get("/sessions/:sessionId", async (c: Context) => {
 	// nullable needs no second code path.
 	const session = {
 		...detail.session,
+		...(await watcherOpenFields(c, sessionId, detail.session.ownerUserId ?? null)),
 		...(omit.has("claudeMd")
 			? {
 					claudeMdContent: null,

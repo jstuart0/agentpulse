@@ -1346,7 +1346,8 @@ describe("Live Activity updates", () => {
 		release();
 		await Promise.all(held);
 		const results = await Promise.all([first, second, ended]);
-		expect(results.every((r) => r.status === "sent")).toBe(true);
+		// The two it replaced were told at once; the end, which replaced them, carries the delivery.
+		expect(results.map((r) => r.status)).toEqual(["coalesced", "coalesced", "sent"]);
 		const toS = relay.seen.filter((s) => s.body.slot === "s");
 		expect(toS).toHaveLength(1);
 		expect(toS[0]?.body).toMatchObject({ event: "end", contentState: { toolCount: 3 } });
@@ -1995,6 +1996,90 @@ describe("reading the stored send token does not block the event loop", () => {
 				.slice(-8)
 				.sort(),
 		).toEqual(devices.map((_, i) => `Bearer token-${i}`).sort());
+	}, 60_000);
+});
+
+describe("Live Activity posts for one activity go one at a time, newest last", () => {
+	test("the relay sees the first post, then the newest, never the middle one; another slot is not held up", async () => {
+		let releaseFirst: () => void = () => undefined;
+		const held = new Promise<void>((r) => {
+			releaseFirst = r;
+		});
+		const posted: string[] = [];
+		const poster: RelayPoster = {
+			postAlert: async () => ({ kind: "accepted", pushId: null }),
+			postLiveActivity: async (_token, request) => {
+				const n = (request.contentState as { n: number }).n;
+				posted.push(`${request.slot}:${n}`);
+				if (request.slot === "a" && n === 1) await held;
+				return { kind: "accepted", pushId: null };
+			},
+		};
+		const { service } = makeService(poster);
+		const { device } = await makeDevice();
+		const send = (slot: string, n: number) =>
+			service.sendActivityUpdate(device, {
+				slot,
+				generation: 1,
+				event: "update",
+				contentState: { n },
+			});
+
+		const first = send("a", 1);
+		await new Promise((r) => setTimeout(r, 20));
+		const middle = send("a", 2);
+		const newest = send("a", 3);
+		const other = send("b", 9);
+		await other;
+		// The held post is still in flight; the second slot went through; the middle update is merged away.
+		expect(posted).toEqual(["a:1", "b:9"]);
+		expect(service.stats().activitiesWaiting).toBe(1);
+
+		releaseFirst();
+		await Promise.all([first, middle, newest]);
+		expect(posted).toEqual(["a:1", "b:9", "a:3"]);
+		expect((await middle).status).toBe("coalesced");
+		expect((await newest).status).toBe("sent");
+	});
+});
+
+describe("a burst behind a held Live Activity post", () => {
+	test("each superseded update resolves at once; only the newest waits for the delivery", async () => {
+		let releaseFirst: () => void = () => undefined;
+		const held = new Promise<void>((r) => {
+			releaseFirst = r;
+		});
+		const posted: number[] = [];
+		const poster: RelayPoster = {
+			postAlert: async () => ({ kind: "accepted", pushId: null }),
+			postLiveActivity: async (_token, request) => {
+				const n = (request.contentState as { n: number }).n;
+				posted.push(n);
+				if (n === 0) await held;
+				return { kind: "accepted", pushId: null };
+			},
+		};
+		const { service } = makeService(poster);
+		const { device } = await makeDevice();
+		const send = (n: number) =>
+			service.sendActivityUpdate(device, {
+				slot: "a",
+				generation: 1,
+				event: "update",
+				contentState: { n },
+			});
+		const first = send(0);
+		await new Promise((r) => setTimeout(r, 20));
+		const burst = Array.from({ length: 50 }, (_, i) => send(i + 1));
+		const early = await Promise.all(burst.slice(0, 49));
+		// Resolved while the first post is still held.
+		expect(early.every((o) => o.status === "coalesced")).toBe(true);
+		expect(posted).toEqual([0]);
+
+		releaseFirst();
+		expect((await burst[49])?.status).toBe("sent");
+		await first;
+		expect(posted).toEqual([0, 50]);
 	}, 60_000);
 });
 

@@ -242,6 +242,14 @@ export const CAPABILITY_FEATURES: readonly CapabilityFeature[] = [
 		value: true,
 	},
 	{
+		// S12 (append-only registry): session rows carry `waitKind` and `watcherOpen`, `GET /sessions?attention=blocked`
+		// lists the Blocked set, and `stats.attention` counts it. What a caller may see is per row (an absent
+		// `watcherOpen` means unknown), so this says the server can, not that this caller gets every part.
+		name: "sessionAttention",
+		proof: { kind: "route", method: "GET", path: "/sessions" },
+		value: true,
+	},
+	{
 		// The "Your turn" push is sent once, after the agent has settled, and an every-turn push (`turn_ended`) is a
 		// separate opt-in. Same availability as every push feature: a configured relay.
 		name: "settledTurnPush",

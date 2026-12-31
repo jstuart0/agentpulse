@@ -210,6 +210,7 @@ describe("GET /capabilities", () => {
 				claudeForkMcp: true,
 				claudeForkSubagents: true,
 				updateStatus: true,
+				sessionAttention: true,
 			});
 			expect(Object.keys(body.auth).sort()).toEqual(["insecureCookies", "required", "scopes"]);
 			expect(body.auth.insecureCookies).toBe(false);

@@ -108,7 +108,14 @@ describe("a plain read, from the first router and from the last", () => {
 	for (const mode of ["solo", "team"] as const) {
 		test(`${mode}: sessions stats`, async () => {
 			if (mode === "team") await setStoredMode("team");
-			expect(await costs(STATS)).toEqual({ cookie: 5, sso: 5, ownedKey: 4, ownerlessKey: 4 });
+			// S12: the viewer's role (one read for a key) and the watcher-held set (one read) join the count;
+			// in team mode an ownerless key's role also reads the kept-admin list.
+			expect(await costs(STATS)).toEqual({
+				cookie: 7,
+				sso: 7,
+				ownedKey: 6,
+				ownerlessKey: mode === "team" ? 7 : 6,
+			});
 		});
 
 		test(`${mode}: channels (identity resolved once, however many routers it crossed)`, async () => {

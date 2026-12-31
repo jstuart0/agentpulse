@@ -7,6 +7,19 @@ section with a `⚠ breaking` prefix so they're easy to spot.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Deploy order for session attention (S12): the relay first, then this server.** A relay that doesn't know the Live Activity `attention` key refuses it. The server then sends that device's states without the key and retries once without it, so the gap is 15-30 s plus any rate-limit hold. No migration. Known residual: a fresh Drizzle SQLite install has no index on `ai_hitl_requests(session_id)` (only legacy-init installs have one, and `main` has the same gap); the watcher lookup still avoids a full table scan, and the index is a follow-up.
+
+### Added (session attention, S12)
+
+- **Why a session waits.** Session rows, cards, `GET /sessions/:id` and the `session_created` / `session_updated` frames carry `waitKind` (`permission`, `agent` or `turn`, an open-valued string; only while the session is waiting) and `watcherOpen` (an open, unexpired watcher request). `watcherOpen` goes only to a caller who can read the session and is worked out on every read and frame, never stored; absent means unknown.
+- **`GET /sessions?attention=blocked`** lists the Blocked set (an open permission wait or an open watcher request), with `total` and `truncated`. Any other value 400s `invalid_attention`; combined with `operational`, `status` or `fields` it 400s `unsupported_combination`.
+- **`stats.attention`** in `GET /sessions/stats` is `{blocked, yourTurn, unknown, truncated}`. `unknown` counts waiting sessions whose watcher state was withheld from this caller.
+- **Live Activity pushes** gain an optional `attention` (`blocked` or `yourTurn`) on a waiting state. Updates are latest-wins and one is in flight per device and activity.
+- New capability `sessionAttention`.
+- **WebSocket.** `watcherOpen` is stamped on each frame and removed per recipient who can't read the session. When frames for a session queue up, one lookup covers the batch and every frame is still sent, in order. Authority refreshes take a per-socket ticket and fail closed, with a 5 s deadline. A socket whose key changes owner closes with 4003, now for unrestricted sockets as well as restricted ones.
+
 ## [0.15.0] — 2026-12-30
 
 ### Upgrade notes

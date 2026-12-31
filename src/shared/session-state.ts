@@ -222,6 +222,49 @@ export function getOperationalStatus(s: OperationalStatusInput): OperationalStat
 	return "idle";
 }
 
+/** Why a waiting session waits, in `getOperationalStatus`'s branch order. */
+export const WAIT_KINDS = ["permission", "agent", "turn"] as const;
+export type WaitKind = (typeof WAIT_KINDS)[number];
+
+/**
+ * Why the session is `waiting`, or null when it isn't. Follows the order of
+ * the waiting branches in `getOperationalStatus`: an outstanding permission
+ * wait, then an agent-reported `semanticStatus: "waiting"`, then a finished
+ * turn nobody has acknowledged (an unparsable turn timestamp counts, as it
+ * does there). Pure, from the row's own columns.
+ */
+export function getWaitKind(s: OperationalStatusInput): WaitKind | null {
+	if (getOperationalStatus(s) !== "waiting") return null;
+	if (hasOutstandingPermissionWait(s)) return "permission";
+	if (s.semanticStatus === "waiting") return "agent";
+	return "turn";
+}
+
+/** What an open watcher request means for the caller: seen, not seen, or not theirs to see. */
+export type WatcherKnowledge = "open" | "closed" | "withheld";
+
+export const ATTENTION_VALUES = ["blocked", "yourTurn", "unknown"] as const;
+export type Attention = (typeof ATTENTION_VALUES)[number];
+
+/**
+ * The Blocked / Your turn split (D25). Blocked is an open permission wait or
+ * an open watcher request; any other wait is Your turn; a wait whose watcher
+ * component was withheld from this caller is Unknown. Failed, working and
+ * completed sessions keep their own state whatever the watcher says, and an
+ * idle session is only ever attention when a request is open.
+ */
+export function getAttention(
+	s: OperationalStatusInput,
+	watcher: WatcherKnowledge,
+): Attention | null {
+	const op = getOperationalStatus(s);
+	if (op !== "waiting" && op !== "idle") return null;
+	if (watcher === "open") return "blocked";
+	if (op === "idle") return null;
+	if (getWaitKind(s) === "permission") return "blocked";
+	return watcher === "withheld" ? "unknown" : "yourTurn";
+}
+
 /** True when a human has to act before the session can continue. */
 export function needsAttention(s: OperationalStatusInput): boolean {
 	const status = getOperationalStatus(s);

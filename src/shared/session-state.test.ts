@@ -2,10 +2,13 @@ import { describe, expect, test } from "bun:test";
 import {
 	ACTIVE_OPERATIONAL_STATUSES,
 	type OperationalStatusInput,
+	type WatcherKnowledge,
 	compareOperational,
 	countOperationalStatuses,
 	filterByOperationalStatus,
+	getAttention,
 	getOperationalStatus,
+	getWaitKind,
 	hasExplicitWait,
 	isActiveOperationalSession,
 	isAlreadyAcknowledged,
@@ -541,5 +544,126 @@ describe("isAlreadyAcknowledged", () => {
 				make({ lastAgentTurnCompletedAt: "not-a-date", lastUserAcknowledgedAt: ACK_LATER }),
 			),
 		).toBe(false);
+	});
+});
+
+describe("getWaitKind", () => {
+	test("is null unless the session is waiting", () => {
+		expect(getWaitKind(make())).toBeNull();
+		expect(getWaitKind(make({ isWorking: true }))).toBeNull();
+		expect(
+			getWaitKind(make({ status: "failed", endedAt: STOP, metadata: PERMISSION_WAIT })),
+		).toBeNull();
+		expect(
+			getWaitKind(make({ lastAgentTurnCompletedAt: STOP, lastUserAcknowledgedAt: ACK_LATER })),
+		).toBeNull();
+	});
+
+	test("follows getOperationalStatus's branch order: permission, agent, turn", () => {
+		const all = make({
+			metadata: PERMISSION_WAIT,
+			semanticStatus: "waiting",
+			lastAgentTurnCompletedAt: STOP,
+		});
+		expect(getWaitKind(all)).toBe("permission");
+		expect(getWaitKind(make({ isWorking: true, metadata: PERMISSION_WAIT }))).toBe("permission");
+		expect(getWaitKind({ ...all, metadata: {} })).toBe("agent");
+		expect(getWaitKind({ ...all, metadata: {}, semanticStatus: null })).toBe("turn");
+		expect(getWaitKind(make({ lastAgentTurnCompletedAt: "not a time" }))).toBe("turn");
+	});
+});
+
+describe("getAttention", () => {
+	const WATCHERS: WatcherKnowledge[] = ["open", "closed", "withheld"];
+
+	// Each scenario names its operational class by hand; the oracle below is a lookup
+	// keyed on that class, not a copy of getAttention's branches.
+	const scenarios: Array<{ name: string; row: OperationalStatusInput; cls: string }> = [];
+	for (const life of ["active", "failed", "completed"] as const) {
+		for (const permission of [false, true]) {
+			for (const semantic of [null, "waiting"] as const) {
+				for (const turn of ["none", "unacked", "acked", "unparsable"] as const) {
+					for (const working of [false, true]) {
+						const row = make({
+							status: life,
+							endedAt: life === "active" ? null : STOP,
+							isWorking: working,
+							semanticStatus: semantic,
+							metadata: permission ? PERMISSION_WAIT : {},
+							lastAgentTurnCompletedAt:
+								turn === "none" ? null : turn === "unparsable" ? "garbage" : STOP,
+							lastUserAcknowledgedAt: turn === "acked" ? ACK_LATER : null,
+						});
+						let cls: string;
+						if (life === "failed") cls = "error";
+						else if (life === "completed") cls = "completed";
+						else if (permission) cls = "waiting-permission";
+						else if (working) cls = "working";
+						else if (semantic === "waiting") cls = "waiting-agent";
+						else if (turn === "unacked" || turn === "unparsable") cls = "waiting-turn";
+						else cls = "idle";
+						scenarios.push({
+							name: `${life}/perm=${permission}/sem=${semantic}/turn=${turn}/working=${working}`,
+							row,
+							cls,
+						});
+					}
+				}
+			}
+		}
+	}
+
+	const EXPECTED: Record<string, Record<WatcherKnowledge, string | null>> = {
+		error: { open: null, closed: null, withheld: null },
+		completed: { open: null, closed: null, withheld: null },
+		working: { open: null, closed: null, withheld: null },
+		idle: { open: "blocked", closed: null, withheld: null },
+		"waiting-permission": { open: "blocked", closed: "blocked", withheld: "blocked" },
+		"waiting-agent": { open: "blocked", closed: "yourTurn", withheld: "unknown" },
+		"waiting-turn": { open: "blocked", closed: "yourTurn", withheld: "unknown" },
+	};
+
+	test("the table over lifecycle x permission x semantic x turn/ack x working x watcher is set-equal with the expected table", () => {
+		const actual = new Set<string>();
+		const expected = new Set<string>();
+		for (const sc of scenarios) {
+			for (const w of WATCHERS) {
+				actual.add(`${sc.name}|${w}|${getAttention(sc.row, w)}`);
+				expected.add(`${sc.name}|${w}|${EXPECTED[sc.cls]?.[w]}`);
+			}
+		}
+		expect(scenarios.length * WATCHERS.length).toBeGreaterThanOrEqual(288);
+		expect(actual).toEqual(expected);
+		for (const cls of Object.keys(EXPECTED)) {
+			expect(scenarios.some((sc) => sc.cls === cls)).toBe(true);
+		}
+	});
+
+	test("an unacked turn with the watcher closed is yourTurn", () => {
+		expect(getAttention(make({ lastAgentTurnCompletedAt: STOP }), "closed")).toBe("yourTurn");
+	});
+
+	test("an agent wait with the watcher closed is yourTurn", () => {
+		expect(getAttention(make({ semanticStatus: "waiting" }), "closed")).toBe("yourTurn");
+	});
+
+	test("a turn with the watcher withheld is unknown, an unparsable one too", () => {
+		expect(getAttention(make({ lastAgentTurnCompletedAt: STOP }), "withheld")).toBe("unknown");
+		expect(getAttention(make({ lastAgentTurnCompletedAt: "garbage" }), "withheld")).toBe("unknown");
+	});
+
+	test("an error session with a permission wait is null", () => {
+		const failed = make({ status: "failed", endedAt: STOP, metadata: PERMISSION_WAIT });
+		for (const w of WATCHERS) expect(getAttention(failed, w)).toBeNull();
+	});
+
+	test("working with an open watcher is null", () => {
+		expect(getAttention(make({ isWorking: true }), "open")).toBeNull();
+	});
+
+	test("an acked turn with an open watcher is blocked", () => {
+		const acked = make({ lastAgentTurnCompletedAt: STOP, lastUserAcknowledgedAt: ACK_LATER });
+		expect(getAttention(acked, "open")).toBe("blocked");
+		expect(getAttention(acked, "closed")).toBeNull();
 	});
 });

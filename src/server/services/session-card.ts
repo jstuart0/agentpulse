@@ -22,6 +22,8 @@ export const SESSION_CARD_FIELDS = [
 	"agentType",
 	"status",
 	"operationalStatus",
+	"waitKind",
+	"watcherOpen",
 	"cwd",
 	"model",
 	"projectId",

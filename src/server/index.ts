@@ -61,7 +61,8 @@ import { startTelemetry } from "./services/telemetry.js";
 import { startTranscriptSync } from "./services/transcript-sync.js";
 import { startUpdateCheck } from "./services/update-check.js";
 import { validateForwardauthProviderConfig } from "./services/user-identity.js";
-import { initWsBroadcaster, startHeartbeat, wsHandlers } from "./ws/handler.js";
+import { stampWatcherOpen } from "./services/watcher-open.js";
+import { composeAnnotations, initWsBroadcaster, startHeartbeat, wsHandlers } from "./ws/handler.js";
 
 // ── Graceful drain state ──────────────────────────────────────────────────────
 //
@@ -268,7 +269,7 @@ startHeartbeat();
 
 // A-M3: Wire the WS broadcaster as a subscriber on the session bus.
 // Must run after Bun.serve() so the WS broadcast function is ready.
-initWsBroadcaster(sessionBus, { annotate: stampMachine });
+initWsBroadcaster(sessionBus, { annotate: composeAnnotations(stampMachine, stampWatcherOpen) });
 
 // Start anonymous telemetry (opt-out with AGENTPULSE_TELEMETRY=off)
 startTelemetry();

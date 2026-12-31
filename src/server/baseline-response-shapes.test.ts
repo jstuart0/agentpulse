@@ -433,7 +433,12 @@ describe("sessions and api-keys endpoints for a manage caller — baseline shape
 		const listBody = (await listRes.json()) as { sessions: Array<{ id: string }> };
 		const listedSession = listBody.sessions.find((s) => s.id === dbId);
 		expect(listedSession).toBeDefined();
-		expect(normalize(listedSession)).toEqual({ ...sessionShape, machine: null, managed: false });
+		expect(normalize(listedSession)).toEqual({
+			...sessionShape,
+			machine: null,
+			managed: false,
+			watcherOpen: false,
+		});
 
 		expect(normalize(detailBody)).toEqual({
 			controlActions: [],
@@ -459,7 +464,7 @@ describe("sessions and api-keys endpoints for a manage caller — baseline shape
 				},
 			],
 			reportedByKey: { name: `baseline-snapshot-session-key-${RUN_SUFFIX}`, serviceKey: false },
-			session: { ...sessionShape, managedSession: null },
+			session: { ...sessionShape, managedSession: null, watcherOpen: false },
 		});
 
 		const keysRes = await app.request("/api/v1/api-keys", {
