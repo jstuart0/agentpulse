@@ -911,6 +911,13 @@ export interface DashboardStats {
 	 */
 	tabCounts: SessionTabCounts;
 	/**
+	 * The Recent tab's sizes: Completed-tab sessions last active within each window
+	 * (server clock), the very sets `GET /sessions?tab=recent&window=` lists. Not part
+	 * of `tabCounts`, which partition `total`. Optional: an older server won't send it,
+	 * and a client then has no Recent tab to offer.
+	 */
+	recentCounts?: Record<"24h" | "7d" | "30d", number>;
+	/**
 	 * Sessions that ended today (the server's local calendar day), by how: finished
 	 * without failing, and failed. A session that ended yesterday and was
 	 * reanimated today counts only when it ends again. Optional: an older server

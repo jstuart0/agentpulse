@@ -59,7 +59,7 @@ export function ownerChip(session: OwnedSession, ctx: OwnerChipContext): OwnerCh
 export function ownerChipVisible(
 	featureOn: boolean,
 	owner: OwnerParam,
-	groupBy: "project" | "user" | "agent" | "machine",
+	groupBy: "project" | "user" | "agent" | "machine" | "day",
 ): boolean {
 	return featureOn && owner === OWNER_ALL && groupBy !== "user";
 }

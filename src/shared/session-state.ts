@@ -89,6 +89,24 @@ export type ActiveOperationalStatus = (typeof ACTIVE_OPERATIONAL_STATUSES)[numbe
  */
 export const SESSION_LIST_TABS = ["active", "completed", "archived"] as const;
 export type SessionListTab = (typeof SESSION_LIST_TABS)[number];
+
+/**
+ * The Recent tab's windows: the Completed tab's sessions whose last activity is
+ * this recent, judged on the server's clock. `GET /sessions?tab=recent&window=`
+ * lists one and `recentCounts` in the stats counts all three. Recent is a view of
+ * Completed, not a fourth part of the partition above.
+ */
+export const RECENT_WINDOWS = ["24h", "7d", "30d"] as const;
+export type RecentWindow = (typeof RECENT_WINDOWS)[number];
+export const DEFAULT_RECENT_WINDOW: RecentWindow = "24h";
+export const RECENT_WINDOW_MS: Record<RecentWindow, number> = {
+	"24h": 24 * 60 * 60 * 1000,
+	"7d": 7 * 24 * 60 * 60 * 1000,
+	"30d": 30 * 24 * 60 * 60 * 1000,
+};
+export function isRecentWindow(value: string): value is RecentWindow {
+	return (RECENT_WINDOWS as readonly string[]).includes(value);
+}
 export type OperationalStatus = ActiveOperationalStatus | "completed";
 
 /** Lower rank sorts first: attention-needing sessions, then working, then the rest. */

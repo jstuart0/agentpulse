@@ -15,6 +15,7 @@ import {
 	OWNER_SCOPE,
 	SESSION_STATUS_ENUM,
 } from "../enums.js";
+import { ToolInputError } from "../errors.js";
 import { capList, capText } from "../output.js";
 import { assertHostFilterEchoed, assertOwnerScopeEchoed, resolveHostFilter } from "../scopes.js";
 import { registerReadTool } from "../server.js";
@@ -105,9 +106,11 @@ export function registerSessionsTools(ctx: ToolContext, flags: ScopeFlags): void
 		{
 			name: "list_sessions",
 			description:
-				"List AgentPulse sessions across the fleet, optionally filtered by status/agent type/project/operational state, or by owner. Compact rows; each includes a `managed` boolean indicating whether control tools (stop/prompt/retry) can target it, who owns it (`ownerUserId`, `ownerKind`: user/service/unassigned), and (when the server supports it) `operationalStatus` — waiting/working/idle/error/completed. `owner` is `me` (the key's owner), a user id, `unassigned`, `service`, or `all` (default); `total` counts the same scoped set. The server must confirm the scope it applied (`ownerScope` in the response); an older server ignores `owner`, so a response that doesn't confirm it is refused instead of returning everyone's sessions. `host` narrows to one machine by its exact name (the supervisor's host for a supervisor-launched session, else the name its relay reported; each row's `machine`), and `no_host` to the sessions with no machine at all. A machine name is self-declared and for display and filtering only: it says nothing about who may see or change a session. The server must confirm the filter it applied (`hostFilter`), and a response that doesn't is refused.",
+				"List AgentPulse sessions across the fleet, optionally filtered by status/agent type/project/operational state, or by owner. `tab` picks one of the dashboard's lists instead: `active`, `completed`, `archived`, or `recent` (finished sessions last active within `window`: `24h` by default, `7d` or `30d`, judged on the server's clock); it can't be combined with `status` or `operational`. Compact rows; each includes a `managed` boolean indicating whether control tools (stop/prompt/retry) can target it, who owns it (`ownerUserId`, `ownerKind`: user/service/unassigned), and (when the server supports it) `operationalStatus` — waiting/working/idle/error/completed. `owner` is `me` (the key's owner), a user id, `unassigned`, `service`, or `all` (default); `total` counts the same scoped set. The server must confirm the scope it applied (`ownerScope` in the response); an older server ignores `owner`, so a response that doesn't confirm it is refused instead of returning everyone's sessions. `host` narrows to one machine by its exact name (the supervisor's host for a supervisor-launched session, else the name its relay reported; each row's `machine`), and `no_host` to the sessions with no machine at all. A machine name is self-declared and for display and filtering only: it says nothing about who may see or change a session. The server must confirm the filter it applied (`hostFilter`), and a response that doesn't is refused.",
 			inputSchema: {
 				status: SESSION_STATUS_ENUM.optional(),
+				tab: z.enum(["active", "recent", "completed", "archived"]).optional(),
+				window: z.enum(["24h", "7d", "30d"]).optional(),
 				agent_type: OBSERVED_AGENT_TYPE_ENUM.optional(),
 				project_id: z.string().optional(),
 				// Filters by the derived operational state (AGEN) rather than
@@ -124,9 +127,14 @@ export function registerSessionsTools(ctx: ToolContext, flags: ScopeFlags): void
 		async (args, client) => {
 			const limit = args.limit ?? 20;
 			const offset = args.offset ?? 0;
+			if (args.window !== undefined && args.tab !== "recent") {
+				throw new ToolInputError('`window` applies only with tab: "recent".');
+			}
 			const host = resolveHostFilter(args);
 			const { sessions, total, ownerScope, hostFilter } = await client.getSessions({
 				status: args.status,
+				tab: args.tab,
+				window: args.window,
 				agentType: args.agent_type,
 				projectId: args.project_id,
 				operational: args.operational,

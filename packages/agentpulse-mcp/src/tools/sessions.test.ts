@@ -290,6 +290,47 @@ describe("get_session — 500-event trim (test-contract 6-8)", () => {
 	});
 });
 
+describe("list_sessions — tab and window", () => {
+	test("tab and window reach the client as given", async () => {
+		let seen: unknown;
+		const ctx = newContext(
+			fakeClient({
+				getSessions: async (params) => {
+					seen = params;
+					return { sessions: [], total: 0 };
+				},
+			}),
+		);
+		registerSessionsTools(ctx, { hasObserve: true, hasManage: false });
+		const mcpClient = await connect(ctx);
+		await mcpClient.callTool({
+			name: "list_sessions",
+			arguments: { tab: "recent", window: "7d" },
+		});
+		expect(seen).toMatchObject({ tab: "recent", window: "7d" });
+	});
+
+	test("window without tab recent is refused before any request", async () => {
+		let called = false;
+		const ctx = newContext(
+			fakeClient({
+				getSessions: async () => {
+					called = true;
+					return { sessions: [], total: 0 };
+				},
+			}),
+		);
+		registerSessionsTools(ctx, { hasObserve: true, hasManage: false });
+		const mcpClient = await connect(ctx);
+		const result = await mcpClient.callTool({
+			name: "list_sessions",
+			arguments: { tab: "completed", window: "7d" },
+		});
+		expect(result.isError).toBe(true);
+		expect(called).toBe(false);
+	});
+});
+
 describe("list_sessions — pagination (test-contract 9-10, 12)", () => {
 	test("a full page (returned === limit, more exist per total) → continuation hint present", async () => {
 		const sessions = Array.from({ length: 20 }, (_, i) => baseSession({ sessionId: `s${i}` }));

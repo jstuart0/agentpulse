@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
 	type ActiveOperationalStatus,
@@ -36,6 +36,11 @@ import {
 import { useUserStore } from "../stores/user-store.js";
 import { useUsersStore } from "../stores/users-store.js";
 import { SessionCard } from "./SessionCard.js";
+
+// Finished work by day is its own chunk: only Recent and Completed (Current layout) draw it.
+const DayGroupedGrid = lazy(() =>
+	import("./FinishedWork.js").then((m) => ({ default: m.DayGroupedGrid })),
+);
 
 /**
  * Sort-relevant fields as a single comparable string, so a plain
@@ -102,7 +107,7 @@ function useRecentChangeHold(sessions: readonly Session[]): () => boolean {
  * enter/leave/focus/blur, and a timer forces one more at the bound so a
  * resting pointer can't hold the order past MAX_POINTER_HOLD_MS.
  */
-function useHeldSortOrder(sorted: readonly Session[]) {
+export function useHeldSortOrder(sorted: readonly Session[]) {
 	const orderRef = useRef<string[]>([]);
 	const interactingRef = useRef(false);
 	const interactStartRef = useRef<number | null>(null);
@@ -175,6 +180,11 @@ interface SessionGridProps {
 	machineView?: MachineGridProps;
 	/** The Current layout: grouped cards leave out what their header says, a group of one is a compact row, and a waiting card has no "Mark as seen" button. */
 	current?: boolean;
+	/**
+	 * Grouped by Day (Recent and Completed): whether the whole list is loaded, which
+	 * is what lets the last section state its count. Read only when the grouping is Day.
+	 */
+	daySections?: { allLoaded: boolean };
 }
 
 export interface MachineGridProps {
@@ -257,6 +267,7 @@ export function SessionGrid({
 	team,
 	machineView,
 	current = false,
+	daySections,
 }: SessionGridProps) {
 	const intelligence = useSessionIntelligence(sessions);
 	const viewerUserId = useUserStore((s) => s.userId);
@@ -359,6 +370,19 @@ export function SessionGrid({
 	}
 
 	const groupBy = team?.groupBy ?? machineView?.groupBy ?? "project";
+	if (groupBy === "day") {
+		return (
+			<Suspense fallback={null}>
+				<DayGroupedGrid
+					sessions={ordered}
+					allLoaded={daySections?.allLoaded ?? true}
+					intelligence={intelligence}
+					chipFor={chipFor}
+					interactionHandlers={interactionHandlers}
+				/>
+			</Suspense>
+		);
+	}
 	const { groups, flat } = groupDashboardSessions(
 		ordered,
 		groupBy,

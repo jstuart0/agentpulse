@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, like, lte, or } from "drizzle-orm";
+import { and, desc, eq, inArray, like, lte, or } from "drizzle-orm";
 import type { ActiveOperationalStatus } from "../../../shared/session-state.js";
 import { getDb } from "../../db/client.js";
 import { sessions } from "../../db/schema/index.js";
@@ -6,7 +6,11 @@ import { OwnTurnBusyError } from "../../util/own-turn.js";
 import type { CachedProject } from "../projects/cache.js";
 import { getSearchBackend } from "../search/index.js";
 import type { SearchFilters, SearchHit } from "../search/types.js";
-import { classifySessions, findSessionsByOperational } from "../session-tracker.js";
+import {
+	classifySessions,
+	findSessionsByOperational,
+	lastActivityAtOrAfter,
+} from "../session-tracker.js";
 
 /**
  * What a question can ask for: the lifecycle filters the search backends
@@ -298,7 +302,7 @@ async function querySessionsDirect(
 		clauses.push(eq(sessions.status, filters.sessionStatus));
 	}
 	if (filters.cwd) clauses.push(like(sessions.cwd, `%${filters.cwd}%`));
-	if (filters.since) clauses.push(gte(sessions.lastActivityAt, filters.since));
+	if (filters.since) clauses.push(lastActivityAtOrAfter(filters.since));
 	if (filters.until) clauses.push(lte(sessions.lastActivityAt, filters.until));
 
 	const rows = await getDb()

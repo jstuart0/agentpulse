@@ -1,10 +1,11 @@
 import { ChevronDown, HelpCircle } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import {
 	ACTIVE_OPERATIONAL_STATUSES,
 	type ActiveOperationalStatus,
+	type RecentWindow,
 	compareOperational,
 	countOperationalStatuses,
 	getOperationalStatus,
@@ -73,9 +74,12 @@ import {
 } from "./dashboard-empty.js";
 import {
 	type GroupBy,
+	finishedGroupByStorageKey,
 	groupByStorageKey,
 	hostStatsByKey,
+	isFinishedTab,
 	machineKeysWithSessions,
+	parseFinishedGroupBy,
 	parseGroupBy,
 } from "./dashboard-groups.js";
 import {
@@ -93,6 +97,15 @@ import {
 	viewControlsVisible,
 	waitingOnOtherMachines,
 } from "./dashboard-machines.js";
+import {
+	effectiveTab,
+	parseRecentWindow,
+	recentAnnouncement,
+	recentCount,
+	recentHint,
+	recentTabAvailable,
+	recentWindowStorageKey,
+} from "./dashboard-recent.js";
 import {
 	type ViewKind,
 	nextRefreshDelay,
@@ -144,6 +157,18 @@ const LIVE_REFRESH_DEBOUNCE_MS = 500;
 /** A steady stream of updates can't postpone the stats refresh past this. */
 const LIVE_REFRESH_MAX_WAIT_MS = 5000;
 
+// The finished-work views (Current layout's Recent and Completed tabs) are their own chunk.
+const loadFinishedWork = () => import("../components/FinishedWork.js");
+const RecentWindowControl = lazy(() =>
+	loadFinishedWork().then((m) => ({ default: m.RecentWindowControl })),
+);
+const RecentEmptyState = lazy(() =>
+	loadFinishedWork().then((m) => ({ default: m.RecentEmptyState })),
+);
+const RecentOlderNote = lazy(() =>
+	loadFinishedWork().then((m) => ({ default: m.RecentOlderNote })),
+);
+
 export function DashboardPage() {
 	const navigate = useNavigate();
 	const ui = useOwnershipUi();
@@ -175,17 +200,42 @@ export function DashboardPage() {
 	const teamLayout = ui.showScope;
 	const viewerUserId = useUserStore((s) => s.userId);
 	const directory = useUsersStore((s) => s.byId);
-	const [groupBy, setGroupByState] = useState<GroupBy>(() =>
+	// The tab the person picked (see effectiveTab below for the one shown).
+	const pickedTab = useDashboardScopeStore((s) => s.tab);
+	// Recent and Completed (finished work) keep their own grouping, Day unless changed,
+	// so regrouping finished work never regroups the Active tab, and the other way round.
+	const finishedTab = currentLayout && isFinishedTab(pickedTab);
+	const [activeGroupBy, setActiveGroupByState] = useState<GroupBy>(() =>
 		parseGroupBy(browserStorage()?.getItem(groupByStorageKey(viewerUserId)) ?? null),
 	);
+	const [finishedGroupBy, setFinishedGroupByState] = useState<GroupBy>(() =>
+		parseFinishedGroupBy(
+			browserStorage()?.getItem(finishedGroupByStorageKey(viewerUserId)) ?? null,
+		),
+	);
+	const groupBy = finishedTab ? finishedGroupBy : activeGroupBy;
 	function setGroupBy(next: GroupBy) {
-		setGroupByState(next);
+		if (finishedTab) setFinishedGroupByState(next);
+		else setActiveGroupByState(next);
 		try {
-			browserStorage()?.setItem(groupByStorageKey(viewerUserId), next);
+			browserStorage()?.setItem(
+				finishedTab ? finishedGroupByStorageKey(viewerUserId) : groupByStorageKey(viewerUserId),
+				next,
+			);
 		} catch {
 			// Storage refused the write: the choice still holds for this visit.
 		}
 	}
+	const [recentWindow, setRecentWindowState] = useState<RecentWindow>(() =>
+		parseRecentWindow(browserStorage()?.getItem(recentWindowStorageKey(viewerUserId)) ?? null),
+	);
+	const [recentNote, setRecentNote] = useState("");
+	// Fetched while the person reads the dashboard, so switching to Recent or Completed doesn't wait for it.
+	useEffect(() => {
+		if (!currentLayout) return;
+		const t = setTimeout(() => void loadFinishedWork().catch(() => {}), 1500);
+		return () => clearTimeout(t);
+	}, [currentLayout]);
 	const ownerGroupStats = useOwnerGroupStats(scope, ui.showGroupBy && groupBy === "user");
 	// The machines the filter offers and the Group by Machine headers' counts: one
 	// request for both, always about every machine in the owner scope on screen.
@@ -220,7 +270,6 @@ export function DashboardPage() {
 	// The tab, the status card and the search text live in the dashboard scope store, so the session list beside
 	// session pages describes the same view. The status filter is single-select, driven by the four status cards,
 	// and only meaningful on the Active tab; selecting a card switches to it.
-	const filter = useDashboardScopeStore((s) => s.tab);
 	const setFilter = useDashboardScopeStore((s) => s.setTab);
 	const statusFilter = useDashboardScopeStore((s) => s.statusFilter);
 	const setStatusFilter = useDashboardScopeStore((s) => s.setStatusFilter);
@@ -278,9 +327,17 @@ export function DashboardPage() {
 	);
 	// Every tab (Active with no status card selected, Completed, Archived, All) lists the
 	// whole scope from the server, so a tab is never empty while its badge is not.
+	const statsNow = useSessionStore((s) => s.stats);
+	const filter = effectiveTab(pickedTab, { current: currentLayout, stats: statsNow });
 	const listedTab: ListedTab | null =
 		filter === "active" && statusFilter ? null : (filter as ListedTab);
-	const tabList = useTabSessionList(listedTab, isGridInteracting, debouncedSearch, scopeForLists);
+	const tabList = useTabSessionList(
+		listedTab,
+		isGridInteracting,
+		debouncedSearch,
+		scopeForLists,
+		recentWindow,
+	);
 
 	// The poll asks everything at one moment; what else depends on that moment
 	// (the per-owner headers, a selected status list) is refreshed with it.
@@ -356,6 +413,7 @@ export function DashboardPage() {
 			status: statusFilter,
 			stats,
 			searching: searchTerm.length > 0 || projectId !== null,
+			recentWindow,
 		}),
 		countsVersion: stats,
 		refresh: () => countedList?.scheduleRefresh(),
@@ -657,6 +715,16 @@ export function DashboardPage() {
 		setFilter(tab);
 		if (tab !== "active") setStatusFilter(null);
 	}
+	// Focus stays on the control; the polite region says what the list became.
+	function chooseRecentWindow(next: RecentWindow) {
+		setRecentWindowState(next);
+		try {
+			browserStorage()?.setItem(recentWindowStorageKey(viewerUserId), next);
+		} catch {
+			// Storage refused the write: the choice still holds for this visit.
+		}
+		setRecentNote(recentAnnouncement(next, recentCount(stats, next)));
+	}
 	const selectedActiveSession =
 		activeSessions.find((session) => session.sessionId === selectedActiveSessionId) ??
 		activeSessions[0] ??
@@ -745,7 +813,12 @@ export function DashboardPage() {
 
 	// Team views only. Others' active sessions are the unscoped count minus this view's.
 	const othersActive = owner === OWNER_ME ? othersActiveCount(othersStats, activeTotal) : 0;
-	const tabBadge = tabBadgeCount(filter, stats, filter === "active" ? statusFilter : null);
+	const tabBadge = tabBadgeCount(
+		filter,
+		stats,
+		filter === "active" ? statusFilter : null,
+		recentWindow,
+	);
 	const machineEmpty = machineEmptyState({
 		host,
 		tab: filter,
@@ -813,10 +886,13 @@ export function DashboardPage() {
 						: "text-muted-foreground hover:text-foreground"
 				}`
 			}
-			tabs={["active", "completed", "archived", "all"].map((f) => {
+			tabs={(currentLayout && recentTabAvailable(stats)
+				? ["active", "recent", "completed", "archived", "all"]
+				: ["active", "completed", "archived", "all"]
+			).map((f) => {
 				// The server's tab counts, correct beyond whatever page is loaded.
 				// Undefined (stats not here yet) hides the badge: a zero would be a claim.
-				const count = tabBadgeCount(f, stats, null);
+				const count = tabBadgeCount(f, stats, null, recentWindow);
 				return {
 					id: f,
 					title: tabHint(f) ?? undefined,
@@ -839,7 +915,17 @@ export function DashboardPage() {
 			})}
 		/>
 	);
-	const hintEl = tabHint(filter) && <p className="-mt-1 text-xs text-hint">{tabHint(filter)}</p>;
+	const hintEl =
+		filter === "recent" ? (
+			<div className="-mt-1 flex flex-wrap items-center gap-x-3 gap-y-2">
+				<Suspense fallback={<div aria-hidden="true" className="h-[46px] w-56 md:h-[30px]" />}>
+					<RecentWindowControl value={recentWindow} onChange={chooseRecentWindow} />
+				</Suspense>
+				<p className="text-xs text-hint">{recentHint(recentWindow)}</p>
+			</div>
+		) : (
+			tabHint(filter) && <p className="-mt-1 text-xs text-hint">{tabHint(filter)}</p>
+		);
 	const searchEl = (
 		<div className="flex flex-wrap items-center gap-3">
 			<div className="relative w-full min-w-0 md:w-auto md:min-w-[9rem] md:max-w-xs md:flex-1 md:basis-44">
@@ -897,7 +983,11 @@ export function DashboardPage() {
 			}) ? (
 				<DashboardViewControls
 					groupBy={groupByNow}
-					groupOptions={groupByOptions({ team: ui.showGroupBy, machineControl })}
+					groupOptions={groupByOptions({
+						team: ui.showGroupBy,
+						machineControl,
+						finished: finishedTab,
+					})}
 					onGroupByChange={setGroupBy}
 					machine={
 						machineControl
@@ -1002,6 +1092,11 @@ export function DashboardPage() {
 			<div aria-live="polite" className="sr-only">
 				{machineNote}
 			</div>
+			{currentLayout && (
+				<div aria-live="polite" className="sr-only">
+					{recentNote}
+				</div>
+			)}
 
 			{scopeMismatch ? (
 				<div
@@ -1384,50 +1479,82 @@ export function DashboardPage() {
 							gridInteractingRef.current = false;
 						}}
 					>
-						<SessionGrid
-							current={currentLayout}
-							sessions={filtered}
-							isLoading={gridIsLoading}
-							quietWhenEmpty={listFailed || tabState === "more" || tabState === "recount"}
-							filter={filter === "active" && statusFilter ? statusFilter : filter}
-							searchQuery={search}
-							machineView={{
-								groupBy: groupByNow,
-								stats: machineCountsByKey,
-								machineKeys: machineKeysWithSessions(
-									machineStats.groups,
-									filter,
-									filter === "active" ? statusFilter : null,
-								),
-								otherMachines: machineStats.groupsTruncated
-									? { machines: machineStats.otherMachines, sessions: machineStats.otherTotal }
-									: null,
-								tab: filter,
-								statusFilter,
-								searchActive,
-								currentHost: host,
-								emptyState: machineEmpty,
-								onShowAllOfHost: showAllOfHost,
-								onViewAllMachines: viewAllMachines,
-							}}
-							team={
-								ui.showGroupBy
-									? {
-											groupBy: groupByNow,
-											owner,
-											tab: filter,
-											statusFilter,
-											ownerStats: ownerGroupStats.groups,
-											showOwnerChip: ownerChipVisible(ui.showOwnerChip, owner, groupBy),
-											emptyState,
-											searchActive,
-											onShowAllOf: showAllOf,
-											onViewEveryone: viewEveryone,
-										}
-									: undefined
-							}
-						/>
+						{filter === "recent" && tabState === "empty" ? (
+							<Suspense fallback={null}>
+								<RecentEmptyState
+									window={recentWindow}
+									search={search}
+									completedTotal={stats?.tabCounts?.completed}
+									onWiden={(next) => {
+										chooseRecentWindow(next);
+										focusList();
+									}}
+									onSeeAllCompleted={() => {
+										selectTab("completed");
+										focusList();
+									}}
+								/>
+							</Suspense>
+						) : (
+							<SessionGrid
+								current={currentLayout}
+								daySections={listedTab ? { allLoaded: !tabList.canLoadMore } : undefined}
+								sessions={filtered}
+								isLoading={gridIsLoading}
+								quietWhenEmpty={listFailed || tabState === "more" || tabState === "recount"}
+								filter={filter === "active" && statusFilter ? statusFilter : filter}
+								searchQuery={search}
+								machineView={{
+									groupBy: groupByNow,
+									stats: machineCountsByKey,
+									machineKeys: machineKeysWithSessions(
+										machineStats.groups,
+										filter,
+										filter === "active" ? statusFilter : null,
+									),
+									otherMachines: machineStats.groupsTruncated
+										? { machines: machineStats.otherMachines, sessions: machineStats.otherTotal }
+										: null,
+									tab: filter,
+									statusFilter,
+									searchActive,
+									currentHost: host,
+									emptyState: machineEmpty,
+									onShowAllOfHost: showAllOfHost,
+									onViewAllMachines: viewAllMachines,
+								}}
+								team={
+									ui.showGroupBy
+										? {
+												groupBy: groupByNow,
+												owner,
+												tab: filter,
+												statusFilter,
+												ownerStats: ownerGroupStats.groups,
+												showOwnerChip: ownerChipVisible(ui.showOwnerChip, owner, groupBy),
+												emptyState,
+												searchActive,
+												onShowAllOf: showAllOf,
+												onViewEveryone: viewEveryone,
+											}
+										: undefined
+								}
+							/>
+						)}
 					</div>
+					{filter === "recent" && tabState === "rows" && !tabList.canLoadMore && !searchActive && (
+						<Suspense fallback={null}>
+							<RecentOlderNote
+								window={recentWindow}
+								recent={tabBadge}
+								completed={stats?.tabCounts?.completed}
+								onShow={() => {
+									selectTab("completed");
+									focusList();
+								}}
+							/>
+						</Suspense>
+					)}
 					{listedTab &&
 						tabState === "rows" &&
 						(tabList.canLoadMore || searchActive || ui.showScope) && (
