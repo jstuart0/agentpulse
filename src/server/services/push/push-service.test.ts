@@ -1964,10 +1964,13 @@ describe("reading the stored send token does not block the event loop", () => {
 			}),
 		);
 		const { service } = makeService(liveClient(relay.url), { readSendToken: decryptSecretAsync });
-		const sendAll = (tag: string) =>
+		const { service: blockingService } = makeService(liveClient(relay.url), {
+			readSendToken: async (ciphertext) => decryptSecret(ciphertext),
+		});
+		const sendAll = (tag: string, via = service) =>
 			Promise.all(
 				devices.map((d, i) =>
-					service.sendToDevices([d], { type: "permission_wait", sessionId: `${tag}-${i}` }),
+					via.sendToDevices([d], { type: "permission_wait", sessionId: `${tag}-${i}` }),
 				),
 			);
 
@@ -1976,14 +1979,26 @@ describe("reading the stored send token does not block the event loop", () => {
 		decryptSecret(encryptSecret("calibrate"));
 		const syncCost = performance.now() - t0;
 
-		const cold = { stall: 0, ms: 0 };
-		const start = performance.now();
-		cold.stall = await longestStall(async () => {
-			const outcomes = await sendAll("cold");
-			expect(outcomes.every(([o]) => o?.status === "sent")).toBe(true);
-		});
-		cold.ms = performance.now() - start;
-		expect(cold.stall).toBeLessThan(Math.max(15, syncCost * 0.5));
+		const limit = Math.max(15, syncCost * 0.5);
+
+		// The best of up to three cold rounds, each with fresh salts. A read that blocks stalls the loop in
+		// every round; a busy CI machine pausing this process (seen as 19.9 ms against 19.8) does not.
+		const cold = { stall: Number.POSITIVE_INFINITY, ms: 0 };
+		for (let round = 0; round < 3 && cold.stall >= limit; round++) {
+			for (const [i, d] of devices.entries()) d.sendTokenCiphertext = encryptSecret(`token-${i}`);
+			const start = performance.now();
+			const stall = await longestStall(async () => {
+				const outcomes = await sendAll(`cold-${round}`);
+				expect(outcomes.every(([o]) => o?.status === "sent")).toBe(true);
+			});
+			cold.ms = performance.now() - start;
+			cold.stall = Math.min(cold.stall, stall);
+		}
+		expect(cold.stall).toBeLessThan(limit);
+
+		// Negative control: the same sends through the blocking read go over the limit, so the check above can fail.
+		const blockedStall = await longestStall(() => sendAll("blocking", blockingService));
+		expect(blockedStall).toBeGreaterThan(limit);
 
 		const warmStart = performance.now();
 		const outcomes = await sendAll("warm");
