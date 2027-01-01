@@ -72,6 +72,13 @@ describePostgresOnly("on Postgres, at the trap shape", () => {
 		await H.seedReadySummary(SID, { throughEventId: ids[4000], firstEventId: ids[0] });
 		return ids[4000];
 	}
+	// Earlier test files empty `events` with DELETE, which leaves dead rows and pages behind. Those
+	// make a walk of the primary key look dearer to the planner, which then avoids the trap. TRUNCATE
+	// starts every fixture here on an empty file, whatever ran before.
+	beforeEach(async () => {
+		const db = getDb() as unknown as { execute: (q: unknown) => Promise<unknown> };
+		await db.execute(sql`TRUNCATE events`);
+	});
 	// The fixture leaves 156,000 rows and statistics saying so; the next test file in the same
 	// database must not inherit either.
 	afterEach(async () => {
